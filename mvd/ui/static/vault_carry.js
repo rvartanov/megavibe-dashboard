@@ -55,6 +55,7 @@ function bindBring(ctx, box, page) {
   let left = []; // what still waits for the person
   const items = new Map(); // what each row shows: only that is ever added or skipped
   let added = 0;
+  const lost = []; // what of the items that were added did not come along
   let round = null; // goes on where the passkey question stopped it
   const changed = () => { round = null; page.clear(); status.textContent = ""; };
 
@@ -71,6 +72,19 @@ function bindBring(ctx, box, page) {
     now.forEach((one, i) => items.set(list.children[i], one));
   };
   const rowOf = (one) => [...items.keys()].find((li) => items.get(li) === one);
+  const lostText = (all) => all.length ? t("vault.bring.without", { names: all.join("; ") }) : "";
+  // Set aside; when its value is in the vault already, its details are not.
+  const drop = (one) => {
+    if (one.made) lost.push(`${one.name}: ${detailsOf(one).flatMap(Object.keys).map(called).join(", ")}`);
+    settled(one);
+  };
+  const called = (field) => t(`vault.detail.${field.replace("secret_", "")}`);
+  // In the parts that the vault takes or refuses together.
+  const detailsOf = (one) => [
+    { kind: one.kind, ...(one.user ? { user: one.user } : {}) },
+    ...(one.address ? [{ address: one.address }] : []),
+    ...(one.notes ? [{ secret_notes: one.notes }] : []),
+  ];
   const settled = (one) => {
     left = left.filter((other) => other !== one);
     const li = rowOf(one);
@@ -79,25 +93,37 @@ function bindBring(ctx, box, page) {
   };
   // Done with everything in the file: the page again, with what is new in it.
   const next = async (text) => {
+    if (!box.isConnected) { // another block drew the page again meanwhile
+      page.status([text, left.length ? t("vault.bring.again") : t("vault.bring.throw_away")].filter(Boolean).join(" "));
+      return;
+    }
     draw();
     if (left.length) {
       status.textContent = text;
       list.querySelector("input")?.focus();
       return;
     }
-    await page.redraw([t("vault.bring.done", { count: added }), t("vault.bring.throw_away")].join(" "));
+    await page.redraw([t("vault.bring.done", { count: added }), lostText(lost), t("vault.bring.throw_away")].filter(Boolean).join(" "));
   };
 
   file.addEventListener("change", async () => {
     changed();
+    for (const one of [...items.values()]) if (one.made) drop(one);
     left = [];
     draw();
     said.textContent = "";
     const chosen = file.files[0];
     if (!chosen) return;
-    const text = chosen.size > LARGEST ? "" : await chosen.text().catch(() => "");
+    const bytes = chosen.size > LARGEST ? new ArrayBuffer(0) : await chosen.arrayBuffer().catch(() => new ArrayBuffer(0));
     if (file.files[0] !== chosen) return; // another file since
-    const found = itemsFrom(text);
+    let found;
+    try {
+      // Strict: a letter that cannot be read would change a password without a word.
+      found = itemsFrom(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    } catch {
+      said.textContent = t("vault.bring.not_utf8");
+      return;
+    }
     if (!found) {
       said.textContent = t("vault.bring.not_known");
       return;
@@ -106,6 +132,7 @@ function bindBring(ctx, box, page) {
     said.textContent = [
       t("vault.bring.found", { count: left.length }),
       found.empty ? t("vault.bring.empty", { count: found.empty }) : "",
+      found.broken.length ? t("vault.bring.broken", { rows: found.broken.join(", ") }) : "",
       found.other.length ? t("vault.bring.other", { names: found.other.join(", ") }) : "",
     ].filter(Boolean).join(" ");
     draw();
@@ -125,8 +152,8 @@ function bindBring(ctx, box, page) {
   });
   form.querySelector("[data-skip]").addEventListener("click", () => {
     changed();
-    for (const one of [...items.values()]) settled(one);
-    next("");
+    for (const one of [...items.values()]) drop(one);
+    next(lostText(lost));
   });
 
   // First the value, then its details: after a passkey question only what is left to save.
@@ -139,14 +166,22 @@ function bindBring(ctx, box, page) {
       for (const field of rowOf(one).querySelectorAll("[name]")) field.disabled = true;
       added += 1;
     }
-    const details = Object.fromEntries(["kind", "user", "address"].filter((f) => one[f]).map((f) => [f, one[f]]));
-    if (one.notes) details.secret_notes = one.notes;
+    const save = (details) => send(ctx, `${API}/secrets/details`, "PUT", { ...place, ...details });
+    const refusedOne = (error) => error.status === 400 || error.status === 422;
+    const parts = detailsOf(one);
     try {
-      await send(ctx, `${API}/secrets/details`, "PUT", { ...place, ...details });
+      await save(Object.assign({}, ...parts));
     } catch (error) {
-      if (error.signin || needsPasskey(error)) throw error;
-      settled(one);
-      return { without: place.name };
+      // Any other error may pass: the item stays in the list with its details.
+      if (!refusedOne(error)) throw error;
+      const gone = [];
+      for (const part of parts) {
+        await save(part).catch((why) => {
+          if (!refusedOne(why)) throw why;
+          gone.push(...Object.keys(part).map(called));
+        });
+      }
+      if (gone.length) lost.push(`${place.name}: ${gone.join(", ")}`);
     }
     settled(one);
     return {};
@@ -169,12 +204,11 @@ function bindBring(ctx, box, page) {
         const { done, failed } = await doing();
         round = null;
         // What was not ticked stays behind; what was refused stays here, to change.
-        for (const one of [...items.values()]) if (one.off) settled(one);
-        const without = done.map((one) => one.without).filter(Boolean);
+        for (const one of [...items.values()]) if (one.off) drop(one);
         fields.disabled = file.disabled = false;
         await next([
           t("vault.bring.added", { count: done.length }),
-          without.length ? t("vault.bring.without", { names: without.join(", ") }) : "",
+          lostText(lost),
           failed.length ? t("vault.select.some_failed", { count: failed.length, names: failed.map((f) => f.item.name).join(", "), why: page.errorText(failed[0].error) }) : "",
         ].filter(Boolean).join(" "));
       } finally {
@@ -213,7 +247,7 @@ function bindTake(ctx, box, page) {
         if (form.elements.secret.value !== passphrase) return;
         const bytes = Uint8Array.from(atob(found.file), (c) => c.charCodeAt(0));
         link = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
-        made.innerHTML = `<div class="ds-callout ds-callout--success"><div class="ds-callout__body"><p>${esc([t("vault.take.made", { count: found.items }), found.left_out ? t("vault.take.left_out", { count: found.left_out }) : ""].filter(Boolean).join(" "))}</p></div></div>
+        made.innerHTML = `<div class="ds-callout ds-callout--success"><div class="ds-callout__body"><p>${esc([t("vault.take.made", { count: found.items }), found.left_out ? t("vault.take.left_out", { count: found.left_out }) : "", found.unreadable.length ? t("vault.take.unreadable", { names: found.unreadable.map((one) => `${one.folder} / ${one.name}`).join(", ") }) : ""].filter(Boolean).join(" "))}</p></div></div>
           <div class="mvd-form-actions"><a class="ds-btn ds-btn--primary" href="${link}" download="${esc(found.name)}">${esc(t("vault.take.save"))}</a></div>`;
         made.querySelector("a").focus();
       } finally {

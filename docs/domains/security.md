@@ -345,23 +345,28 @@ as with "Add an item": first the value, then its details, each with its own righ
 
 - Columns are known by the names that common programs use (`name` or `title`, `url` or `login_uri`, `username`, `password`,
   `notes`, `totp`, `folder`). What is in other columns does not come along; the page names those columns.
-- The code for one-time passwords goes to the notes. A row without a password but with notes becomes a note.
+- A row that does not fit the first line is not read, and the page gives its number. The file has to be UTF-8, or a password could change.
+- What there is more than one of, such as a second address, goes to the notes, and so does the code for one-time passwords. A row without a password but with notes becomes a note.
 - From an address, a user name, a password and what follows a question mark are left out.
+- Details that the vault refuses are named, to copy by hand. When something else goes wrong the item stays in the list, and only what is left is sent.
 - An item that is there already is never changed: it stays in the list, to give another name.
 
 The CSV file holds every password for anyone to read. Delete it afterwards, also from the bin of the device.
 
 ## Exporting the vault
 
-`POST /export` with `{"passphrase"}` (16 to 256 characters) gives `{"file","name","items","left_out"}`: a KeePass file (KDBX 4, base64), which KeePassXC and other
+`POST /export` with `{"passphrase"}` (16 to 256 characters) gives `{"file","name","items","left_out","unreadable"}`: a KeePass file (KDBX 4, base64), which KeePassXC and other
 programs open without MVD. It is sealed with AES-256 and a key made from the passphrase with Argon2id. MVD keeps neither the file nor the
 passphrase.
 
-- Only for a person in the browser, with a passkey sign-in from the last five minutes and `security.vault.export`. No role, template or
-  agent has that right by itself.
+- Only for a person in the browser, with a passkey sign-in from the last five minutes and `security.vault.export`. An update gives that
+  right to nobody, and no template or wildcard has it. `mvd init` and `mvd init --top-up` give it to the first administrator, like every risky action.
 - In it are the items on which the person has both that right and `security.secret.read`, both free: not where a read asks first or
-  is reported. `left_out` counts the other items they see. Folders become groups, and the details and notes come along.
+  is reported. `left_out` counts the other items they see, and `unreadable`
+  names those that are damaged. Folders become groups, and the details and notes come along.
 - Not in it: earlier values, the bin, and the folder `mvd/`. It is no [backup](../backup.md).
+- Control characters in a value are in the file as they are; some programs drop them.
+- One export at a time: another meanwhile gets a 429.
 - Every item in it has a line in the audit log (`security.vault.export`).
 
 ## MCP tools

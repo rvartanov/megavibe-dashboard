@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import secrets
+import sqlite3
 from datetime import UTC, datetime
 from typing import Any
 
@@ -32,6 +34,7 @@ from mvd.core.audit import AuditChain
 from mvd.core.context import Core
 from mvd.security import kdbx
 from mvd.security.details import Facts
+from mvd.security.service import Settings
 from mvd.security.vault import Vault
 
 __all__ = ["client", "core", "settings", "vault"]  # fixtures
@@ -125,6 +128,22 @@ def test_a_person_takes_along_what_they_may_read(
     assert not any(PHRASE in str(e) for e in AuditChain(core.store).entries())
 
 
+def test_a_damaged_item_does_not_hold_up_the_others(
+    core: Core, client: TestClient, vault: Vault, settings: Settings
+) -> None:
+    auth = person(core, client, LIST, READ, EXPORT)
+    before = ask(client, auth).json()
+    vault.put("demo", "damaged", "x")
+    assert settings.directory is not None
+    with sqlite3.connect(settings.directory / "store.sqlite3") as conn:
+        conn.execute(
+            "UPDATE entries SET value = x'00' WHERE rowid = (SELECT max(rowid) FROM entries)"
+        )
+    found = ask(client, auth).json()
+    assert found["unreadable"] == [{"folder": "demo", "name": "damaged"}]
+    assert found["items"] == before["items"]
+
+
 @pytest.mark.parametrize("missing", [READ, EXPORT])
 def test_it_takes_both_rights(core: Core, client: TestClient, vault: Vault, missing: str) -> None:
     answer = ask(client, person(core, client, *({LIST, READ, EXPORT} - {missing})))
@@ -154,7 +173,16 @@ def test_it_is_for_a_person_with_a_fresh_passkey(
     assert answer.status_code == 403
     assert answer.json()["detail"]["code"] == "person_only"
     auth = person(core, client, LIST, READ, EXPORT)
-    assert ask(client, auth, "too short").status_code == 422
+    for sent in ("too short", "\ud800" * 20, 12345678901234567, {"a": "secret-in-it"}, None):
+        answer = client.post(
+            f"{API}/export",
+            content=json.dumps({"passphrase": sent}),
+            headers={**auth, "Content-Type": "application/json"},
+        )
+        assert answer.status_code == 400
+        assert set(answer.json()["detail"]) == {"code", "message"}
+        assert "too short" not in answer.text
+        assert "in-it" not in answer.text
     with core.store.transaction() as conn:
         conn.execute("UPDATE web_session SET created_at = '2020-01-01T00:00:00+00:00'")
     answer = ask(client, auth)

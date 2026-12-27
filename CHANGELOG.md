@@ -138,8 +138,8 @@
 - De kluispagina heeft "Indelen per rol": MVD stelt voor elk geheim een plek voor op basis van wie het de laatste 30 dagen las, en een mens bevestigt per groepje, tien tegelijk. Oude adressen blijven werken en niemand krijgt meer toegang (#329).
 - The Vault page imports the CSV file of a password manager: you see what is in it, choose a folder per item and add what you want. The file stays in your browser (#329).
 - De kluispagina importeert het CSV-bestand van een wachtwoordbeheerder: je ziet wat erin staat, kiest per geheim een map en voegt toe wat je wilt. Het bestand blijft in je browser (#329).
-- With the new right `security.vault.export` a person can take the vault along as an encrypted KeePass file, which opens without MVD too. Nobody gets this right by itself (#329).
-- Met het nieuwe recht `security.vault.export` kan een mens de kluis meenemen als versleuteld KeePass-bestand, dat ook zonder MVD opengaat. Niemand krijgt dit recht vanzelf (#329).
+- With the new right `security.vault.export` a person can take the vault along as an encrypted KeePass file, which opens without MVD too. An update gives it to nobody; `mvd init` and `mvd init --top-up` give it to the first administrator (#329).
+- Met het nieuwe recht `security.vault.export` kan een mens de kluis meenemen als versleuteld KeePass-bestand, dat ook zonder MVD opengaat. Een update geeft het aan niemand; `mvd init` en `mvd init --top-up` geven het aan de eerste beheerder (#329).
 
 ## 0.0.1-alpha.1 - 23-12-2026
 - MVD has version numbers from now on, and release steps: `docs/releases.md` (#236). The first is 0.0.1-alpha.1, shown in Settings > About.

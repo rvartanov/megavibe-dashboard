@@ -17,10 +17,11 @@ import base64
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
@@ -30,14 +31,32 @@ from mvd.security import actions, kdbx
 from mvd.security.actions import item_scope
 from mvd.security.looking import visible
 from mvd.security.places import Places
+from mvd.security.vault import VaultError
 
 SHORTEST = 16  # characters of the passphrase: the file can be guessed at for years
+LONGEST = 256
 
 
 class Export(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # Anything goes here and is looked at in the route: the answer to a body of another form
+    # repeats what was sent.
+    passphrase: Any = Field(default=None, repr=False)
 
-    passphrase: str = Field(min_length=SHORTEST, max_length=256, repr=False)
+
+def usable(passphrase: object) -> str:
+    if (
+        not isinstance(passphrase, str)
+        or not SHORTEST <= len(passphrase) <= LONGEST
+        or any("\ud800" <= c <= "\udfff" for c in passphrase)
+    ):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            {
+                "code": "passphrase",
+                "message": f"the passphrase is a text of {SHORTEST} to {LONGEST} characters",
+            },
+        )
+    return passphrase
 
 
 def export(
@@ -65,23 +84,22 @@ def export(
         value, notes = places.vault.get(folder, name), places.vault.notes(folder, name)
         return kdbx.Entry(folder, name, value, facts, notes)
 
-    entries = [
-        perform(
-            core,
-            who,
-            actions.VAULT_EXPORT,
-            lambda at=(folder, name): entry(*at),  # type: ignore[misc]
-            scope,
-            detail="export",
-        )
-        for folder, name, scope in chosen
-    ]
+    entries, unreadable = [], []
+    for folder, name, scope in chosen:
+        step = partial(entry, folder, name)
+        try:
+            entries.append(perform(core, who, actions.VAULT_EXPORT, step, scope, detail="export"))
+        except VaultError:  # damaged, or moved a moment ago: the others still come along
+            unreadable.append({"folder": folder, "name": name})
+    if not entries:
+        raise VaultError("no item can be read")
     day = now.date().isoformat()
     return {
         "file": base64.b64encode(kdbx.seal(entries, passphrase, f"MVD {day}", now)).decode("ascii"),
         "name": f"vault-{day}.kdbx",
         "items": len(entries),
-        "left_out": len(seen) - len(entries),
+        "left_out": len(seen) - len(chosen),
+        "unreadable": unreadable,
     }
 
 
@@ -104,5 +122,15 @@ def routes(
                 {"code": "person_only", "message": "this file is for a person in the browser"},
             )
         confirm(request, who)
-        with one_at_a_time, errors():
-            return export(core, who, places(), body.passphrase, datetime.now(UTC))
+        passphrase = usable(body.passphrase)
+        if not one_at_a_time.acquire(blocking=False):
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                "another export is being made",
+                headers={"Retry-After": "30"},
+            )
+        try:
+            with errors():
+                return export(core, who, places(), passphrase, datetime.now(UTC))
+        finally:
+            one_at_a_time.release()
