@@ -53,6 +53,7 @@ covers its items; a grant or an exception can also be for one item. `GET /places
 | `security.secret.move` | risky | move an item to another place; needed at the old and the new one ([below](#moving-an-item)) |
 | `security.secret.remove` | risky | move an item to the bin, restore it, and remove an empty folder ([below](#removing-an-item)) |
 | `security.secret.erase` | risky | erase an item in the bin for good; only a person decides |
+| `security.vault.export` | risky | take every value one may read along in one encrypted file ([below](#exporting-the-vault)); only a person decides |
 | `security.alias.remove` | risky | let the old address of a moved item go; only a person decides |
 | `security.token.manage` | risky | issue and revoke vault tokens (compatibility API, later) |
 | `security.github.read`, `.write`, `.workflows` | risky | get a GitHub token for one repository, on the scope `github:<owner>/<repository>` ([below](#github-tokens-per-role)) |
@@ -85,6 +86,7 @@ Under `/api/security`, JSON:
 - `POST /secrets/uses` `{"items":[{"folder","name"}],"replaced"?}`: who read these items last, and their old
   addresses. `POST /secrets/remove` `{"folder","name"}`: `{"id","erase_at"}`; `GET /bin`,
   `POST /bin/<id>/restore`, `DELETE /bin/<id>` and `DELETE /folders/<folder>` ([below](#removing-an-item)).
+- `POST /export` `{"passphrase"}`: the vault as an encrypted file ([below](#exporting-the-vault)).
 - `GET /reach?folder=&name=`: which roles, groups, people and agents reach a folder or an item, and
   how. It needs `core.role.read`; without `core.principal.read` it only counts those that are not a role.
 - `GET /roles/<id>`: what one role reaches. `GET /places?folder=`: the scopes of a folder and its items.
@@ -333,6 +335,34 @@ gone`. MVD erases nothing by itself
 whose value is back at its address; a person can. In the vault file a removed item sits in a hidden folder under a random name. Security migration 4 came
 with this: an older MVD refuses the database, so going back means restoring the copy of the vault and of MVD's
 database from before the upgrade, together. An existing install gives nobody the two new actions by itself.
+
+## Importing from a password manager
+
+"Import from a password manager" on the Vault page reads a CSV file as password managers export it, for somebody who may store
+values. The browser reads the file; it is never sent or kept. The page shows per item the name, user name, address and the folder it was in, never a
+value, 25 at a time. A person ticks what comes along, changes a name where needed and chooses a folder for all or per item. Each is then added
+as with "Add an item": first the value, then its details, each with its own right and its own line in the audit log.
+
+- Columns are known by the names that common programs use (`name` or `title`, `url` or `login_uri`, `username`, `password`,
+  `notes`, `totp`, `folder`). What is in other columns does not come along; the page names those columns.
+- The code for one-time passwords goes to the notes. A row without a password but with notes becomes a note.
+- From an address, a user name, a password and what follows a question mark are left out.
+- An item that is there already is never changed: it stays in the list, to give another name.
+
+The CSV file holds every password for anyone to read. Delete it afterwards, also from the bin of the device.
+
+## Exporting the vault
+
+`POST /export` with `{"passphrase"}` (16 to 256 characters) gives `{"file","name","items","left_out"}`: a KeePass file (KDBX 4, base64), which KeePassXC and other
+programs open without MVD. It is sealed with AES-256 and a key made from the passphrase with Argon2id. MVD keeps neither the file nor the
+passphrase.
+
+- Only for a person in the browser, with a passkey sign-in from the last five minutes and `security.vault.export`. No role, template or
+  agent has that right by itself.
+- In it are the items on which the person has both that right and `security.secret.read`, both free: not where a read asks first or
+  is reported. `left_out` counts the other items they see. Folders become groups, and the details and notes come along.
+- Not in it: earlier values, the bin, and the folder `mvd/`. It is no [backup](../backup.md).
+- Every item in it has a line in the audit log (`security.vault.export`).
 
 ## MCP tools
 
@@ -583,7 +613,7 @@ reach it, moving it, and removing it to the bin. When the passkey sign-in is old
 for a passkey confirmation in place and then repeats the step.
 
 The folder `mvd/` shows a shield and "Used by MVD itself": its item names without a page or Add,
-and a link to Settings. Under a folder stands who can reach it; at the bottom [what to look at](#what-to-look-at), [arranging by role](#arranging-the-vault-by-role), the bin and the old addresses. Items
+and a link to Settings. Under a folder stands who can reach it; at the bottom [what to look at](#what-to-look-at), [arranging by role](#arranging-the-vault-by-role), [importing](#importing-from-a-password-manager), [exporting](#exporting-the-vault), the bin and the old addresses. Items
 of a folder can be chosen together, to remove or to move; removing first shows who read them last, and can be undone at once. The page of a role
 has a card Vault: which folders and items the role reaches, reading only or also changing, and whether
 it is free, reports or asks first. The page uses the API above and holds no rights of its

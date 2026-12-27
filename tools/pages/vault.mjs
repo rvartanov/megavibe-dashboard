@@ -311,6 +311,82 @@ try {
   await page.locator("#vault-status").filter({ hasText: "1 moved to shared/mail." }).waitFor();
   await arrange.getByText("In place already: 1").waitFor();
   assert.equal(await arrange.locator("[data-group]").filter({ hasText: "program-a" }).count(), 0);
+
+  // Items of another password manager: only what is ticked goes to the vault.
+  const bring = page.locator("[data-bring]");
+  await bring.locator("summary").click();
+  const csv = [
+    "folder,favorite,type,name,notes,fields,login_uri,login_username,login_password,login_totp",
+    'Home,1,login,Shop,"two\nlines, and a ""quote""",,https://me:pw@shop.example.test/in?token=x,person-a,"made,up",otpauth://totp/a',
+    "Home,,login,Shop,,,,person-b,made-up-2,",
+    "Home,,note,Wifi,the note,,,,,",
+    "Home,,login,Empty,,,,,,",
+  ].join("\n");
+  await bring.locator("[data-file]").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("no such file") });
+  await bring.getByText("This is not a CSV file").waitFor();
+  await bring.locator("[data-file]").setInputFiles({ name: "items.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+  await bring.getByText("Found: 3.").waitFor();
+  assert.match(await bring.locator("[data-said]").textContent(), /Rows without a value: 1\..*columns favorite, type\./);
+  assert.ok(!(await bring.innerHTML()).includes("made"), "no value is shown");
+  await bring.locator("[name=all]").selectOption("infra");
+  const names = bring.locator("[name=name]");
+  assert.deepEqual(await names.evaluateAll((all) => all.map((one) => one.value)), ["Shop", "Shop (person-b)", "Wifi"]);
+  await bring.locator("li [type=checkbox]").nth(1).uncheck();
+  await picture("bring");
+  // Thirty more: what is not on the page yet is never added, also not after a question halfway.
+  const thirty = ["name,password", ...Array.from({ length: 30 }, (_, i) => `n${i},made-up`)].join("\n");
+  const put = [];
+  await page.route("**/api/security/secrets", (route) => {
+    put.push(route.request().postDataJSON().name);
+    return put.length === 3 ? route.fulfill(ask) : route.fulfill(put.at(-1) === "n5" ? { status: 409, json: { detail: "the item exists" } } : { json: { saved: true } });
+  });
+  await page.route("**/api/security/secrets/details", (route) => route.fulfill({ json: { saved: true } }));
+  await bring.locator("[data-file]").setInputFiles({ name: "thirty.csv", mimeType: "text/csv", buffer: Buffer.from(thirty) });
+  await bring.getByText("25 of 30 left").waitFor();
+  await bring.locator("[type=submit]").click();
+  await bring.getByText("Confirm with your passkey").first().waitFor();
+  assert.equal(await bring.locator("li").count(), 23);
+  await bring.locator("[type=submit]").click();
+  await bring.getByText("Added: 22.").waitFor();
+  await bring.getByText("6 of 6 left").waitFor();
+  assert.deepEqual(await names.evaluateAll((all) => all.map((one) => one.value)), ["n5", "n25", "n26", "n27", "n28", "n29"]);
+  assert.equal(put.filter((one) => /n2[5-9]/.test(one)).length, 0);
+  await page.unroute("**/api/security/secrets");
+  await page.unroute("**/api/security/secrets/details");
+  await bring.locator("[data-file]").setInputFiles({ name: "items.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+  await bring.getByText("Found: 3.").waitFor();
+  await bring.locator("[name=all]").selectOption("demo");
+  await bring.locator("[name=all]").selectOption("infra");
+  await bring.locator("li [type=checkbox]").nth(1).uncheck();
+
+  // The passkey is asked for after the value was stored: the details follow, the value is not sent twice.
+  await page.route("**/api/security/secrets/details", (route) => route.fulfill(ask), { times: 1 });
+  await bring.locator("[type=submit]").click();
+  await bring.getByText("Confirm with your passkey").first().waitFor();
+  assert.equal(await names.first().isDisabled(), true);
+  await bring.locator("[type=submit]").click();
+  await page.locator("#vault-status").filter({ hasText: "Import finished, added: 26. Now delete the CSV file" }).waitFor();
+  const kept = await page.evaluate(async () => {
+    const ask = (path, body) => fetch(`/api/security/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
+    const shop = { folder: "infra", name: "Shop" };
+    return [await ask("secrets/read", shop), await ask("secrets/details", shop), await ask("secrets/notes", shop), await ask("secrets/read", { folder: "infra", name: "Wifi" })];
+  });
+  assert.equal(kept[0].value, "made,up");
+  assert.deepEqual([kept[1].user, kept[1].address, kept[1].kind], ["person-a", "https://shop.example.test/in", "login"]);
+  assert.equal(kept[2].notes, 'two\nlines, and a "quote"\n\notpauth://totp/a');
+  assert.equal(kept[3].value, "the note");
+
+  // The vault as an encrypted file.
+  const take = page.locator("[data-take]");
+  await take.locator("summary").click();
+  await take.locator("[data-make]").click();
+  await take.locator("[type=checkbox]").check();
+  await take.locator("[type=submit]").click();
+  const save = take.locator("a[download]");
+  await save.waitFor();
+  await picture("take");
+  const [file] = await Promise.all([page.waitForEvent("download"), save.click()]);
+  assert.match(file.suggestedFilename(), /^vault-\d{4}-\d\d-\d\d\.kdbx$/);
   assert.deepEqual(problems, []);
   console.log(`${name} vault: cleared out, undone, erased and moved`);
 } finally {
