@@ -1,7 +1,8 @@
 # ADR 0028: Who, role and right: access that a person can read
 
 - Status: proposed, 27-12-2026; nothing is built. The choices below wait for the maintainer
-- Changes: [ADR 0003](0003-roles-and-entities.md) decisions 1, 2, 3, 9 and 19 (see "What changes in ADR 0003")
+- Changes: [ADR 0003](0003-roles-and-entities.md) decisions 1, 2, 3, 4, 9, 15 and 19 (see "What changes in ADR 0003"), and that a key renews itself
+  ([ADR 0027](0027-modules.md) decision 34)
 - Belongs with: [ADR 0027](0027-modules.md) (modules, and which services one sees), [ADR 0012](0012-vault-by-role.md) (vault by role),
   ADR 0003 decision 11 (machine access)
 - Nederlands: [0028-who-roles-connections.nl.md](0028-who-roles-connections.nl.md)
@@ -58,8 +59,8 @@ What somebody may do = all their roles together + their single rights. There is 
    a machine or with MVD itself is shown as "comes with it". From five single rights on, the page offers to make a role of them.
 5. **What came through a role is not handed on**, as now. Three checks lean today on "acts without a role", and each gets a name of its own, so that adding up opens nothing:
    - *A person in their own session.* An action that a person decides still asks for approval when the right comes through a role.
-   - *A right of one's own.* Only single rights count for approving somebody else's proposal, for giving, and for changing a mode.
-   - *An AI never gives* rights, roles or keys, whatever its way in. Asking and proposing stay.
+   - *A right of one's own.* Only single rights count for approving somebody else's proposal, for giving, and for changing a mode. The Concierge's role is the one exception (decision 10).
+   - *An AI never gives* rights, roles or keys, whatever its way in, except under a standing order of a person. Asking and proposing stay.
 
    Nobody gives themselves anything. A risky right is given by its exact name, by a person.
 
@@ -81,15 +82,20 @@ What somebody may do = all their roles together + their single rights. There is 
 8. **Replacing a key, address or sign-in keeps the who**: the same name, rights, tasks and conversations. The old one stops at once, or after 24 hours at most when you choose that. When an app
    connects again, the screen first asks whether it is one that exists; the new sign-in then takes the place of the old. A person can have several passkeys, as now.
    Where an app or key is used, on one device or on five, MVD does not ask or show; ending it ends it everywhere.
+   - A key that was replaced counts as revoked and cannot be extended: it may have leaked.
+   - Ending or replacing a way in never ends a role or right. Today ending the sign-in of an app ends its role too.
+   - It works for every key. Today a key without a role cannot be replaced.
 9. **A secret address is a key itself.** It is shown once, never in the log or in an error, and can be replaced or revoked at any time. MVD offers it only for a client that
    takes nothing else. Nothing is ticked beforehand, risky rights are not offered with it, and it always has an end: 30 days filled in, a year at most. What works today keeps working (decision 22).
+   Core refuses it and not only the screen: no new address for a who with a risky right, and no risky right, by itself or through a role, for a who with an address.
 10. **"Connection of" (ADR 0003 decision 19) goes.** Two tokens are two, also when the same AI is behind them. That is wanted: a service
-    can sign in through MCP while one session of it gets a token of its own, for a day and with less or other rights. What it does today changes with it, and the page lists that beforehand:
+    can sign in through MCP while one session of it gets a token of its own, for a day and with less or other rights. What "connection of" does today goes with it, and the page lists that beforehand:
     - a task counts only for the one it is given to; open tasks that are now shared are shown, to give them to one;
     - each is paused and removed by itself.
 
-    MVD then does not know that two belong to one AI. That is why deciding on what another one asked never comes with a role or package: it is a single right, given by name (decision 5), and a risky
-    action still waits for a person.
+    MVD then does not know that two belong to one AI, so one could approve what the other asked. Two rules prevent that:
+    - deciding on what another one asked is a single right, given by name, and never in a package. Only the Concierge's role has it too, as now;
+    - **an AI, also as the Concierge, never approves a risky action: that goes to a person.** This is new; today the Concierge can when its role holds the right without "ask first".
 11. **A conversation stays with whoever is in it.** A new token does not take over the conversations of another; replacing (decision 8) does keep them.
 
 ### C. Readable rights
@@ -108,7 +114,7 @@ What somebody may do = all their roles together + their single rights. There is 
     | Files | | send, fetch | drop boxes | |
     | Modules (ADR 0027) | per module | per module | | per action |
     | Concierge and AI | cases and its state | ask, stop the AI | cases | let the AI go on again |
-    | MVD itself | who and roles | | requests and proposals | accounts, rights, roles and what they are told, keys, settings |
+    | MVD itself | who and roles | | | deciding proposals, accounts, rights, roles and what they are told, keys, settings |
     | One's own account | always, for everyone | always, for everyone | | |
 
     - A package can be limited to a place: a folder, a machine, a space, a module.
@@ -124,8 +130,11 @@ What somebody may do = all their roles together + their single rights. There is 
     - **Take part when invited**: read and write there. Somebody who is not in it sees nothing, not even that it exists.
     - **A conversation of a group** is one that is marked with a group, a space as MVD calls it today. The right "takes part in group X", in a role or by itself, lets somebody read and write in all its
       conversations without an invitation. When the role or right ends, that stops at once. A private conversation of two never belongs to a group.
+    - Whoever is in a group conversation only through the right invites nobody: the invitation would outlive the right. Only who has that right starts one there. A private conversation of two never gets a third.
+    - Whoever joins reads the whole history, as now. The screen says so before you invite.
 
-    What keeps this safe: a message never gives a right and is never a yes; the limits per sender stay (20 a minute, 500 a day, no repeats); somebody can be muted; whoever is paused or expired says nothing.
+    What keeps this safe: a message never gives a right and is never a yes; the limits per sender stay (20 a minute, 500 a day, no repeats); whoever is paused or expired says nothing.
+    **Muting is new** and is built before talking opens for everyone: each person or AI can mute a sender for themselves, which stops the notice and the wake; the maintainer can stop a sender for everyone.
     The account of a machine does not talk. A key that is limited to certain actions today stays limited.
     **Conversations that exist now stay by invitation**, also those in a space. The maintainer marks one as a group conversation, and sees who can then read it, with its whole history.
 
@@ -193,17 +202,18 @@ What somebody may do = all their roles together + their single rights. There is 
 
 ### F. How long
 
-26. **Three things can have an end**: a way in (key, address or sign-in of an app), a role somebody has, and a single right. You choose each on its own: 1 hour, 1 day, 30 days, 90 days, a date, or no end.
+26. **Three things can have an end**: a way in (key, address or sign-in of an app), a role somebody has, and a single right. You choose each on its own: 1 hour, 1 day, 30 days, 90 days, a date, or no end (never for a secret address).
 27. **Each of the three can also stop after a number of days without use.** This is off unless you choose it. *Use* is an action that succeeded and that this right was needed for; connecting or
     asking for the list of tools is not. When several roles or rights cover an action, it counts for each. A role is used when one of its rights is. The days start when it was given or
     when you turned this on, whichever is later.
 28. **The earliest end counts.** Whoever has a role until March and a key until January is out in January.
 29. **What ended stops at the next call and stays visible**, with "expired on" and a button **Extend**. Only a person extends, in a fresh strong sign-in, when they could give it now. A key that ended works
-    again after that; a key that was revoked never does. Ends can be changed later on the page of whoever has it, without connecting again.
+    again after that; a key that was revoked or replaced never does. Ends can be changed later on the page of whoever has it, without connecting again.
+    **A key may still replace itself, but the new one keeps the same end.** Today an AI renews its own key for as long again, so an end of a day would mean nothing. This also changes ADR 0027 decision 34.
 30. **One notice beforehand**, a week before, or a day before when it lasts less than two weeks; nothing for what lasts a day or less. It goes to the maintainer through the usual messages and is not repeated.
 31. **Machines and what comes with MVD never stop for not being used.** Programs only when you choose so: a yearly job would otherwise fail at the moment it is needed.
 32. **An end never makes something looser.** A right in mode "ask first" or "report" gets no end while another right covers the same, because the freer one would then remain. Ending such a
-    right or role by hand is checked as a loosening. And nobody gives a right for longer than they hold it themselves.
+    right or role by hand is checked as a loosening. This also goes for stopping when unused, and is checked again whenever a right, role, mode or end is added or changed, and in the change-over. And nobody gives a right for longer than they hold it themselves.
 
 | | Exists today | New |
 | --- | --- | --- |
@@ -221,11 +231,13 @@ What somebody may do = all their roles together + their single rights. There is 
 | 1 | An AI has no rights of its own; an assignment is the only way | Roles and single rights, for everyone |
 | 2 | Acts as one role or as itself, never both | Acts as itself, with everything together |
 | 1, 3 | Groups and umbrella groups | Take no new ones, later gone |
+| 4 | Ending an assignment ends its approvals and orders | Stays, also when a single right ends |
 | 9 | An MCP connection is an entity, in three ways | Stays. The name is asked |
+| 15 | The Concierge decides on proposals its role covers | Not on risky actions: those go to a person |
 | 19 | "Connection of" puts several under one agent | Goes: every token is one by itself |
 
 The rules for approvals, proposals, delegation, standing orders and "only a person decides" stay. What they are tied to changes: an approval, a proposal, a standing order and an
-order to a machine belong to **one who**, not to a role they have. Deciding as the Concierge rests on that role alone. A signed token (ADR 0007) still names one role, chosen from the roles of that who, and counts the rights of that role only; without a role there is no such token for a service that asks for one.
+order to a machine belong to **one who**, and also record the role or right they were given for: they end when that ends. Deciding as the Concierge rests on that role alone. A signed token (ADR 0007) still names one role, chosen from the roles of that who, and counts the rights of that role only; without a role there is no such token for a service that asks for one.
 
 ## Order
 
@@ -233,10 +245,11 @@ Each step is its own change. Steps 1 and 3 to 5 touch access and get a review by
 
 1. **The one answer** (decision 13), with the calculation of today, and the reading command of decision 21. Nothing changes in what anybody may do.
 2. **The pages**, on that answer: Who, per who, per role, who can reach this; packages for showing. This already takes away most of the confusion.
-3. **Sorts, names and the one screen for connecting**, with the services of ADR 0027. Splitting (decision 23) starts here, with the comparison.
+3. **Sorts, names and the one screen for connecting**, with the services of ADR 0027. Splitting (decision 23) starts here, with the comparison, and "connection of" ends after the shared open tasks are given to one.
+   The rule that an AI approves no risky action (decision 10) comes first.
    Until step 4, connecting works on a role as it does now.
 4. **Adding up**, in the same release as the first who that connects without a role, and part F: ends, not used, and the note with a single right.
-5. **Packages for giving**, talking for everyone with the conversations of a group, and the end of groups. The comparison runs again.
+5. **Packages for giving**, muting and then talking for everyone with the conversations of a group, and the end of groups. The comparison runs again.
 
 Machine access per role (ADR 0003 decision 11) and the vault by role (ADR 0012) use this same answer and these pages, and get none of their own.
 

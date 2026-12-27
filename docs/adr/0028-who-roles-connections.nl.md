@@ -1,7 +1,8 @@
 # ADR 0028: Wie, rol en recht: toegang die een mens kan lezen
 
 - Status: voorstel, 27-12-2026; er is niets gebouwd. De keuzes hieronder wachten op de beheerder
-- Wijzigt: [ADR 0003](0003-roles-and-entities.nl.md) besluit 1, 2, 3, 9 en 19 (zie "Wat er in ADR 0003 verandert")
+- Wijzigt: [ADR 0003](0003-roles-and-entities.nl.md) besluit 1, 2, 3, 4, 9, 15 en 19 (zie "Wat er in ADR 0003 verandert"), en dat een sleutel zichzelf verlengt
+  ([ADR 0027](0027-modules.nl.md) besluit 34)
 - Hoort bij: [ADR 0027](0027-modules.nl.md) (modules, en welke diensten iemand ziet), [ADR 0012](0012-vault-by-role.nl.md) (kluis per rol),
   ADR 0003 besluit 11 (toegang tot machines)
 - English: [0028-who-roles-connections.md](0028-who-roles-connections.md)
@@ -58,8 +59,8 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
    een machine of bij MVD zelf hoort, heet "hoort erbij". Vanaf vijf losse rechten biedt de pagina aan om er een rol van te maken.
 5. **Wat via een rol kwam, geef je niet door**, zoals nu. Drie controles leunen nu op "handelt zonder rol". Elk krijgt een eigen naam, zodat het optellen niets openzet:
    - *Een mens in de eigen sessie.* Een actie waar een mens over beslist, vraagt nog steeds om goedkeuring als het recht via een rol komt.
-   - *Een eigen recht.* Alleen losse rechten tellen bij het goedkeuren van een voorstel van een ander, bij geven en bij het wijzigen van een stand.
-   - *Een AI geeft nooit* rechten, rollen of sleutels, hoe hij ook binnenkomt. Vragen en voorstellen blijft.
+   - *Een eigen recht.* Alleen losse rechten tellen bij het goedkeuren van een voorstel van een ander, bij geven en bij het wijzigen van een stand. De rol van de Concierge is de enige uitzondering (besluit 10).
+   - *Een AI geeft nooit* rechten, rollen of sleutels, hoe hij ook binnenkomt, behalve onder een doorlopende opdracht van een mens. Vragen en voorstellen blijft.
 
    Niemand geeft zichzelf iets. Een riskant recht wordt bij zijn precieze naam gegeven, door een mens.
 
@@ -81,15 +82,20 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
 8. **Een sleutel, adres of aanmelding vervangen houdt de wie**: dezelfde naam, rechten, taken en gesprekken. De oude stopt meteen, of na hoogstens 24 uur als je dat kiest. Koppelt een app
    opnieuw, dan vraagt het scherm eerst of het een bestaande is; de nieuwe aanmelding komt dan in de plaats van de oude. Een mens kan meerdere passkeys hebben, zoals nu.
    Waar een app of sleutel wordt gebruikt, op één apparaat of op vijf, vraagt en toont MVD niet; beëindigen geldt overal.
+   - Een vervangen sleutel telt als ingetrokken en is niet te verlengen: hij kan gelekt zijn.
+   - Een ingang beëindigen of vervangen beëindigt nooit een rol of recht. Nu eindigt met de aanmelding van een app ook zijn rol.
+   - Het werkt voor elke sleutel. Nu is een sleutel zonder rol niet te vervangen.
 9. **Een geheim adres is zelf de sleutel.** Het is één keer te zien, staat nooit in het logboek of in een foutmelding, en is altijd te vervangen of in te trekken. MVD biedt het alleen aan voor een
    client die niets anders aankan. Er is vooraf niets aangevinkt, riskante rechten worden er niet bij aangeboden, en het heeft altijd een einde: 30 dagen ingevuld, hoogstens een jaar. Wat nu werkt, blijft werken (besluit 22).
+   De kern weigert het, niet alleen het scherm: geen nieuw adres voor een wie met een riskant recht, en geen riskant recht, los of via een rol, voor een wie met een adres.
 10. **"Verbinding van" (ADR 0003 besluit 19) verdwijnt.** Twee tokens zijn er twee, ook als dezelfde AI erachter zit. Dat is de bedoeling: een dienst
-    kan via MCP inloggen terwijl één sessie ervan een eigen token krijgt, voor een dag en met minder of andere rechten. Wat het nu doet, verandert mee, en de pagina toont dat vooraf:
+    kan via MCP inloggen terwijl één sessie ervan een eigen token krijgt, voor een dag en met minder of andere rechten. Wat "verbinding van" nu doet, verdwijnt mee, en de pagina toont dat vooraf:
     - een taak telt alleen voor wie hem krijgt; open taken die nu gedeeld zijn, komen in beeld om ze aan één te geven;
     - elk wordt apart gepauzeerd en verwijderd.
 
-    MVD weet dan niet dat twee bij één AI horen. Daarom komt beslissen over wat een ander vroeg nooit met een rol of pakket mee: het is een los recht, bij naam gegeven (besluit 5), en een riskante
-    actie wacht nog steeds op een mens.
+    MVD weet dan niet dat twee bij één AI horen, dus de een zou kunnen goedkeuren wat de ander vroeg. Twee regels voorkomen dat:
+    - beslissen over wat een ander vroeg is een los recht, bij naam gegeven, en zit nooit in een pakket. Alleen de rol van de Concierge heeft het ook, zoals nu;
+    - **een AI, ook als Concierge, keurt nooit een riskante actie goed: dat gaat naar een mens.** Dit is nieuw; nu kan de Concierge het als zijn rol het recht heeft zonder "eerst vragen".
 11. **Een gesprek blijft bij wie erin zit.** Een nieuw token neemt de gesprekken van een ander niet over; vervangen (besluit 8) houdt ze wel.
 
 ### C. Leesbare rechten
@@ -108,7 +114,7 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
     | Bestanden | | sturen, ophalen | dropboxen | |
     | Concierge en AI | zaken en zijn toestand | vragen, de AI stoppen | zaken | de AI weer laten doorgaan |
     | Modules (ADR 0027) | per module | per module | | per actie |
-    | MVD zelf | wie en rollen | | vragen en voorstellen | accounts, rechten, rollen en wat ze te horen krijgen, sleutels, instellingen |
+    | MVD zelf | wie en rollen | | | beslissen over voorstellen, accounts, rechten, rollen en wat ze te horen krijgen, sleutels, instellingen |
     | Je eigen account | altijd, voor iedereen | altijd, voor iedereen | | |
 
     - Een pakket kan aan een plek vastzitten: een map, een machine, een ruimte, een module.
@@ -125,8 +131,11 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
     - **Meedoen op uitnodiging**: daar lezen en schrijven. Wie er niet in zit, ziet niets, ook niet dat het gesprek bestaat.
     - **Een gesprek van een groep** is een gesprek waar een groep bij staat; MVD noemt dat nu een ruimte. Met het recht "doet mee in groep X", in een rol of los, lees en schrijf je in al die
       gesprekken zonder uitnodiging. Stopt de rol of het recht, dan stopt dat meteen. Een privégesprek van twee hoort nooit bij een groep.
+    - Wie alleen door het recht in een groepsgesprek zit, nodigt niemand uit: de uitnodiging zou het recht overleven. Alleen wie dat recht heeft, begint er een. Een privégesprek van twee krijgt nooit een derde.
+    - Wie erbij komt, leest de hele geschiedenis, zoals nu. Het scherm zegt dat voor je uitnodigt.
 
-    Wat dit veilig houdt: een bericht geeft nooit een recht en is nooit een ja; de grenzen per afzender blijven (20 per minuut, 500 per dag, geen herhaling); je kunt iemand dempen; wie gepauzeerd of verlopen is, zegt niets.
+    Wat dit veilig houdt: een bericht geeft nooit een recht en is nooit een ja; de grenzen per afzender blijven (20 per minuut, 500 per dag, geen herhaling); wie gepauzeerd of verlopen is, zegt niets.
+    **Dempen is nieuw** en wordt gebouwd voordat praten voor iedereen opengaat: elk mens en elke AI kan een afzender voor zichzelf dempen, dan komt er geen melding en wordt niemand gewekt; de beheerder kan een afzender voor iedereen stoppen.
     Het account van een machine praat niet. Een sleutel die nu tot bepaalde acties beperkt is, blijft beperkt.
     **Gesprekken die er nu zijn, blijven op uitnodiging**, ook die in een ruimte. De beheerder maakt er een groepsgesprek van, en ziet dan wie het kan lezen, met de hele geschiedenis.
 
@@ -195,17 +204,18 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
 
 ### F. Hoelang
 
-26. **Drie dingen kunnen een einde hebben**: een ingang (sleutel, adres of aanmelding van een app), een rol die iemand heeft, en een los recht. Je kiest het voor elk apart: 1 uur, 1 dag, 30 dagen, 90 dagen, een datum, of geen einde.
+26. **Drie dingen kunnen een einde hebben**: een ingang (sleutel, adres of aanmelding van een app), een rol die iemand heeft, en een los recht. Je kiest het voor elk apart: 1 uur, 1 dag, 30 dagen, 90 dagen, een datum, of geen einde (nooit bij een geheim adres).
 27. **Elk van de drie kan ook stoppen na een aantal dagen zonder gebruik.** Dat staat uit, tenzij je het kiest. *Gebruik* is een actie die lukte en waar dit recht voor nodig was; verbinden of
     de lijst met tools opvragen telt niet. Dekken meer rollen of rechten een actie, dan telt het voor elk. Een rol is gebruikt als een van zijn rechten is gebruikt. De dagen beginnen toen het werd gegeven of
     toen je dit aanzette, het laatste van de twee.
 28. **Het vroegste einde telt.** Wie een rol tot maart heeft en een sleutel tot januari, komt er vanaf januari niet meer in.
 29. **Wat verlopen is, stopt bij de volgende aanroep en blijft zichtbaar**, met "verlopen op" en een knop **Verlengen**. Alleen een mens verlengt, met een verse sterke login, en alleen wat hij nu zou mogen geven. Een
-    verlopen sleutel werkt daarna weer; een ingetrokken sleutel nooit. Je wijzigt een einde later op de pagina van wie het heeft, zonder opnieuw te koppelen.
+    verlopen sleutel werkt daarna weer; een ingetrokken of vervangen sleutel nooit. Je wijzigt een einde later op de pagina van wie het heeft, zonder opnieuw te koppelen.
+    **Een sleutel mag zichzelf nog steeds vervangen, maar de nieuwe houdt hetzelfde einde.** Nu verlengt een AI zijn eigen sleutel met dezelfde duur, en dan betekent een einde van een dag niets. Dit wijzigt ook ADR 0027 besluit 34.
 30. **Eén bericht vooraf**, een week ervoor, of een dag ervoor als het korter duurt dan twee weken; niets bij een dag of korter. Het gaat naar de beheerder via de gewone berichten en komt niet nog eens.
 31. **Machines en wat bij MVD hoort, stoppen nooit omdat ze niet zijn gebruikt.** Programma's alleen als jij dat kiest: een jaarlijkse taak zou anders mislukken op het moment dat je hem nodig hebt.
 32. **Een einde maakt nooit iets losser.** Een recht met stand "eerst vragen" of "melden" krijgt geen einde zolang een ander recht hetzelfde dekt, want dan blijft het vrijere over. Zo'n
-    recht of rol met de hand beëindigen wordt gecontroleerd als versoepelen. En niemand geeft een recht langer dan hij het zelf heeft.
+    recht of rol met de hand beëindigen wordt gecontroleerd als versoepelen. Dit geldt ook voor stoppen bij niet gebruiken, en wordt opnieuw gecontroleerd bij elke wijziging van een recht, rol, stand of einde, en bij de overgang. En niemand geeft een recht langer dan hij het zelf heeft.
 
 | | Bestaat nu | Nieuw |
 | --- | --- | --- |
@@ -223,11 +233,13 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
 | 1 | Een AI heeft zelf geen rechten; een toewijzing is de enige weg | Rollen en losse rechten, voor iedereen |
 | 2 | Handelt als één rol of als zichzelf, nooit allebei | Handelt als zichzelf, met alles samen |
 | 1, 3 | Groepen en koepelgroepen | Geen nieuwe meer, later weg |
+| 4 | Een toewijzing beëindigen beëindigt zijn goedkeuringen en opdrachten | Blijft, ook als een los recht eindigt |
 | 9 | Een MCP-koppeling is een entiteit, op drie manieren | Blijft. De naam wordt gevraagd |
+| 15 | De Concierge beslist over voorstellen die zijn rol dekt | Niet over riskante acties: die gaan naar een mens |
 | 19 | "Verbinding van" zet er meer onder één agent | Verdwijnt: elk token staat op zichzelf |
 
 De regels voor goedkeuren, voorstellen, delegeren, doorlopende opdrachten en "alleen een mens beslist" blijven. Waar ze aan vastzitten verandert: een goedkeuring, een voorstel, een doorlopende opdracht en een
-opdracht aan een machine horen bij **één wie**, niet bij een rol die hij heeft. Beslissen als Concierge rust alleen op die rol. Een ondertekend token (ADR 0007) noemt nog steeds één rol, gekozen uit de rollen van die wie, en telt alleen de rechten van die rol; zonder rol is er geen token voor een dienst die om een rol vraagt.
+opdracht aan een machine horen bij **één wie**, en onthouden ook de rol of het recht waarvoor ze zijn gegeven: ze eindigen als dat eindigt. Beslissen als Concierge rust alleen op die rol. Een ondertekend token (ADR 0007) noemt nog steeds één rol, gekozen uit de rollen van die wie, en telt alleen de rechten van die rol; zonder rol is er geen token voor een dienst die om een rol vraagt.
 
 ## Volgorde
 
@@ -235,10 +247,11 @@ Elke stap is een eigen wijziging. Stap 1 en 3 tot en met 5 raken de toegang en w
 
 1. **Het ene antwoord** (besluit 13), met de berekening van nu, en de leesopdracht van besluit 21. Er verandert niets in wat iemand mag.
 2. **De pagina's**, op dat antwoord: Wie, per wie, per rol, wie kan hierbij; pakketten om te tonen. Dit haalt de meeste verwarring al weg.
-3. **Soorten, namen en het ene scherm voor koppelen**, met de diensten van ADR 0027. Het splitsen (besluit 23) begint hier, met de vergelijking.
+3. **Soorten, namen en het ene scherm voor koppelen**, met de diensten van ADR 0027. Het splitsen (besluit 23) begint hier, met de vergelijking, en "verbinding van" eindigt nadat de gedeelde open taken aan één zijn gegeven.
+   De regel dat een AI geen riskante actie goedkeurt (besluit 10) komt als eerste.
    Tot stap 4 werkt koppelen op een rol, zoals nu.
 4. **Optellen**, in dezelfde uitgave als de eerste die koppelt zonder rol, en deel F: einde, niet gebruikt, en de notitie bij een los recht.
-5. **Pakketten om te geven**, praten voor iedereen met gesprekken van een groep, en het einde van groepen. De vergelijking draait opnieuw.
+5. **Pakketten om te geven**, dempen en daarna praten voor iedereen met gesprekken van een groep, en het einde van groepen. De vergelijking draait opnieuw.
 
 Toegang tot machines per rol (ADR 0003 besluit 11) en de kluis per rol (ADR 0012) gebruiken ditzelfde antwoord en deze pagina's, en krijgen geen eigen.
 
