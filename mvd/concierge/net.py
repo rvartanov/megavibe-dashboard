@@ -68,9 +68,15 @@ class News:
 
 
 def news_of(
-    case: Case, care: Care, told: Callable[[str], bool], on_since: datetime, now: datetime
+    case: Case,
+    care: Care,
+    told: Callable[[str], bool],
+    heard: bool,
+    on_since: datetime,
+    now: datetime,
 ) -> News | None:
-    """``on_since``: when the agents came first. People heard of an older case when it opened."""
+    """``heard``: this person knows of the problem and not yet of its end; only then is the end
+    news. ``on_since``: when the agents came first. People heard of an older case when it opened."""
     late, opened = f"case:{case.id}:late", datetime.fromisoformat(case.opened_at)
     older = opened < on_since
     if care.done and care.signal_at and care.signal_at > care.done.at:
@@ -82,8 +88,8 @@ def news_of(
         ref = f"case:{case.id}:done:{done.at.isoformat()}"
         news = News(ref, "push.event.solved", "mail.head.solved", SOLVED, care.acts, done.at)
         if case.closed_at is None:
-            return news if now - done.at >= LAST_WORD else None
-        if told(ref):
+            return news if heard and now - done.at >= LAST_WORD else None
+        if heard and told(ref):
             return news  # for who did not hear it yet, and no second one about the end
     if case.closed_at is None:
         if care.needs is not None:
@@ -95,10 +101,10 @@ def news_of(
         line = "mail.story.untaken" if care.taken_at is None else "mail.story.silent"
         return News(late, "push.event.case", "mail.head.case", line, care.acts)
     by = case.closed_by or ACTOR
-    if older or by_person(by):
+    if older or by_person(by) or not heard:
         return None
     over = datetime.fromisoformat(case.closed_at)
-    end = ended(care, over, by != ACTOR, told(late), now)
+    end = ended(care, over, by != ACTOR, now)
     ref = f"case:{case.id}:over"
     if end is End.SOLVED:
         return News(ref, "push.event.solved", "mail.head.solved", SOLVED, care.acts, over)
@@ -106,6 +112,13 @@ def news_of(
         line = "mail.story.passed"
         return News(ref, "push.event.recovered", "mail.head.one_ok", line, care.acts, over)
     return None
+
+
+def _heard(core: Core, person: Principal, case: Case) -> bool:
+    """Whether the last this person was told of the case was the problem, not how it ended."""
+    begin = f"case:{case.id}:"
+    last = core.push.last_told(person.id, begin)
+    return last is not None and not last.startswith((f"{begin}done:", f"{begin}over"))
 
 
 def _mail(core: Core, case: Case, title: str, news: News, now: datetime) -> tuple[str, str, str]:
@@ -185,7 +198,8 @@ def tell(
                     log.warning("who is on a case is not known: %s", type(exc).__name__)
                     care = Care()
                 care = since(care, datetime.fromisoformat(case.opened_at))
-                news = news_of(case, care, core.push.told, on_since, moment)
+                heard = _heard(core, person, case)
+                news = news_of(case, care, core.push.told, heard, on_since, moment)
                 if news is None or core.push.told(news.ref, person.id):
                     continue
                 if not core.push.quiet_now(person.id, moment):

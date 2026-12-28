@@ -579,15 +579,15 @@ notice.
 
 Settings › Notices, **Who hears of a problem first**, has two choices. "The people below at once"
 (the default) is as above. With "The Concierge and the agents first" a problem goes to them
-through its [case](concierge.md), and people hear one thing:
+through its [case](concierge.md), and people hear of it when:
 
-- **It is solved**: a mail in blocks (see below), from the words the case, its tasks or the incident
-  were closed with; without those, from the last note about work on it. After a
-  recovery the mail waits at most half an hour for such a last word. Who closed the incident
-  themselves gets no mail.
 - **Only they can go on**: the note says what they have to do (`state` `person` on a note). It goes
   out at once, once; at night it waits for the morning unless the severity is 1.
 - **Nobody is on it**: the net below. It is plain times, without AI.
+- **It is over**, only after one of the two above, and always at severity 1. When it was solved that is
+  a mail in blocks (see below), from the words the case, its tasks or the incident were closed with;
+  without those, from the last note about work on it. After a recovery the mail waits at most half an
+  hour for such a last word. Who closed the incident themselves gets no mail.
 
 | Severity | Nobody took it up | Somebody did, and is silent since |
 |---|---|---|
@@ -602,9 +602,9 @@ A task on waiting with a due date is quiet until that day has passed, at most 14
 severity 1. A signal, a plain note, a first look and the fixed words of MVD itself do not count.
 When MVD cannot find out who is on it, nobody is.
 
-A problem that passes by itself, with nobody having done anything, is no mail at severity 2 and 3
-when nobody was told of it; the case stays in MVD. At severity 1, or when people had been told, one
-mail says that it passed. A paused check waits.
+A problem of severity 2 or 3 that ends before people were told of it is no mail, whether it was solved
+or passed by itself; the problem and its case stay in MVD. A notice goes to everyone on the list, so
+"told" is kept per problem and not per person. A paused check waits.
 
 The mail starts with one sentence on how it stands, then short blocks with a heading: What you have
 to do (as steps, always first), What was wrong, Cause, Solution, Who and When. An empty block is

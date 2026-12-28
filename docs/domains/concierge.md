@@ -77,11 +77,12 @@ mail about how it ended. A closing note is short and names its parts (`What was 
 case itself.
 
 With the agents first a new case is no push any more. People hear of it when nobody took it up in an
-hour, when whoever did is silent for four hours, when only they can go on, and by mail how it was
-solved and who did what. A case that closes by itself with nobody having done anything is told only
-when people had heard of it. When every task that links to a case is closed, and one of them as done
+hour, when whoever did is silent for four hours, or when only they can go on. Who got such a notice
+also hears how it ended: by mail how it was solved and who did what, or that it passed by itself. Who
+heard nothing of the case hears nothing of its end either; it stays on the Concierge page. When the
+work was told as done and the case is seen again, that counts as a new problem. When every task that links to a case is closed, and one of them as done
 with a word on what was done, the work counts as solved half an hour later, also while the case is
-still open: people get that one mail, and no word that nobody took it up. A refused or dropped task,
+still open: who heard of the case gets that one mail, and there is no word that nobody took it up. A refused or dropped task,
 or one closed without a word, does not count. A new signal, or a note that only a person can go on,
 starts it again. These are plain rules of the server, without AI, and outside the quiet
 hours of the person. Problems of monitoring follow the times of their severity; unusual reads of the

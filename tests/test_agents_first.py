@@ -95,6 +95,12 @@ class Estate:
             self.run("healthy")
         assert self.service.ledger.open_incidents() == []
 
+    def heard(self) -> None:
+        """Nobody took it up in time, so the person knows of it."""
+        self.run(after=HOUR)
+        assert translate("mail.story.untaken", "en") in self.last
+        self.mails.clear()
+
     @property
     def case(self) -> str:
         return self.cases.of_incident(1)[0]
@@ -288,8 +294,9 @@ def test_over_by_itself_is_one_mail_at_severity_1_or_when_it_was_told(
 
 
 def test_solved_by_an_agent_says_who_did_what(estate: Estate) -> None:
-    _device(estate.core, estate.boss, Browser())
     estate.fail()
+    estate.heard()
+    _device(estate.core, estate.boss, Browser())
     estate.note("I am on it.", WORKING)
     estate.recover()
     assert estate.mails == []  # the last word may still come
@@ -304,8 +311,51 @@ def test_solved_by_an_agent_says_who_did_what(estate: Estate) -> None:
     assert len(estate.mails) == 1
 
 
+@pytest.mark.parametrize("by_hand", [False, True])
+def test_solved_before_anyone_heard_of_it_is_no_mail(estate: Estate, by_hand: bool) -> None:
+    _device(estate.core, estate.boss, Browser())
+    estate.fail()
+    estate.note("The disk was full; I removed old logs.", WORKING)
+    if by_hand:
+        estate.run("healthy")
+        estate.service.close_incident(1, "Moved to another host", "agent:one")
+    else:
+        estate.recover()
+    estate.run(after=HOUR)
+    estate.run(after=24 * HOUR)
+    assert (estate.mails, queued(estate.core, estate.boss)) == ([], [])
+    assert estate.service.ledger.pending_notices() == []
+    texts = [str(e.body.get("note")) for e in estate.cases.entries(estate.case)]
+    assert "The disk was full; I removed old logs." in texts  # it stays in MVD
+
+
+def test_who_had_to_do_something_hears_that_it_is_solved(estate: Estate) -> None:
+    estate.fail()
+    estate.note("Sign in to the host again.", PERSON)
+    estate.run()
+    assert len(estate.mails) == 1
+    estate.note("The sign-in worked.", WORKING)
+    estate.recover()
+    estate.run(after=HOUR)
+    assert len(estate.mails) == 2
+    assert estate.mails[-1].subject.endswith("Solved: Example web app")
+
+
+def test_solved_at_severity_1_is_told_always(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    estate = Estate(tmp_path, monkeypatch, severity=1)
+    estate.fail()
+    estate.note("I restarted it.", WORKING)
+    estate.recover()
+    estate.run(after=HOUR / 2)
+    assert len(estate.mails) == 1
+    assert "SOLUTION\nI restarted it." in estate.last
+
+
 def test_without_a_last_word_the_mail_goes_after_half_an_hour(estate: Estate) -> None:
     estate.fail()
+    estate.heard()
     estate.note("I restarted it.", WORKING)
     estate.recover()
     estate.run(after=HOUR / 2)
@@ -314,6 +364,7 @@ def test_without_a_last_word_the_mail_goes_after_half_an_hour(estate: Estate) ->
 
 def test_the_word_a_task_is_closed_with_is_in_the_mail(estate: Estate) -> None:
     estate.fail()
+    estate.heard()
     links = [{"kind": "case", "ref": estate.case}]
     made = estate.tasks.create(estate.boss, "Look at it", owner="one", links=links)
     estate.recover()
@@ -337,6 +388,7 @@ def test_closed_by_hand_by_an_agent_is_told_and_by_the_person_is_not(
         root.mkdir()
         estate = Estate(root, monkeypatch)
         estate.fail()
+        estate.heard()
         estate.run("healthy")
         estate.service.close_incident(1, "Moved to another host", actor)
         estate.run()

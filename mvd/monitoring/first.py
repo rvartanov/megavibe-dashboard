@@ -1,9 +1,10 @@
 """Agents first: which notices of a problem go out, and which wait or are not needed.
 
 With ``monitoring.notices.first`` on ``agents`` a problem goes to the agents through its case, and
-people hear one thing at the end: how it was solved, what only they can do, or that nobody is on
-it (:mod:`mvd.core.care` has the times). Every notice still goes into the outbox with the
-incident; here is decided what happens to it. So nothing is lost when this is turned off again.
+people hear of it when only they can go on or when nobody is on it (:mod:`mvd.core.care` has the
+times), and only then, or at severity 1, also how it ended. Every notice still goes into the
+outbox with the incident; here is decided what happens to it. So nothing is lost when this is
+turned off again.
 
 Everything here is pure: no clock, no database.
 """
@@ -72,13 +73,13 @@ def _closed(
     by = incident.closed_by or RECOVERY_ACTOR
     if by_person(by) or not any(n.kind == "recovered" for n in waiting):
         return Decision(drop=waiting)  # whoever closed it knows
+    if told_at is None and incident.severity != 1:
+        return Decision(drop=waiting)  # nobody heard of it, so its end is no news
     closed_at = datetime.fromisoformat(incident.closed_at or incident.opened_at)
     by_hand = by != RECOVERY_ACTOR
-    end = ended(care, closed_at, by_hand, told_at is not None or incident.severity == 1, now)
+    end = ended(care, closed_at, by_hand, now)
     if end is End.WAIT:
         return Decision()
-    if end is End.NOTHING:
-        return Decision(drop=waiting)
     if end is End.PASSED:
         return _choose(waiting, Story(How.PASSED, care.acts))
     acts = care.acts
