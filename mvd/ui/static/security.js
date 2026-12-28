@@ -93,7 +93,10 @@ function folderCard(ctx, folder, reserved, count) {
     <div class="mvd-folder__body" aria-live="polite"></div></details></li>`;
 }
 
+let visits = 0;  // how often somebody came to this page; drawing it again is no visit
+
 export async function showSecurity(ctx) {
+  visits += 1;
   const item = itemFromHash();
   const said = notice.text;
   notice.text = "";
@@ -119,7 +122,8 @@ async function showVault(ctx, { view = "", folder: first = "", said = "" } = {})
   // An answer that comes after the person went to another page changes nothing there.
   const here = location.hash;
   const mine = ++drawn;
-  const left = () => location.hash !== here;
+  const visit = visits;
+  const left = () => location.hash !== here || visit !== visits;
   const late = () => left() || mine !== drawn;  // the page was asked for again meanwhile
   await Promise.all(ICONS.map(ctx.loadIcon));
   let folders;

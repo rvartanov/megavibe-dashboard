@@ -107,14 +107,14 @@ async function samePerson() {
 }
 
 async function confirmWithPasskey() {
-  // Until it is known whose passkey it was, the page takes nothing: a tap would go under that name.
+  // Until it is known whose passkey it was, nothing here takes a tap: it would go under that name.
   const at = document.activeElement;
-  main.inert = true;
+  document.body.inert = true;
   try {
     await signInWithPasskey();
     await samePerson();
   } finally {
-    main.inert = false;
+    document.body.inert = false;
     if (at?.isConnected) at.focus();
   }
 }

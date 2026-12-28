@@ -114,9 +114,9 @@ export function passkeyStep(ctx, root, { say, under }) {
   return { run, drop, box, waitsFor: (form) => retryForm === form };
 }
 
-/** Put a text that is still on its way on the clipboard. Safari only allows that when the
+/* Put a text that is still on its way on the clipboard. Safari only allows that when the
     clipboard is asked at the tap itself, so it gets the promise. */
-export async function copyLater(text) {
+async function copyLater(text, still) {
   if (window.ClipboardItem && navigator.clipboard?.write) {
     const blob = text.then((found) => new Blob([found], { type: "text/plain" }));
     blob.catch(() => null);
@@ -127,7 +127,9 @@ export async function copyLater(text) {
       await text;  // its own error says more than the clipboard's
     }
   }
-  await navigator.clipboard.writeText(await text);
+  const found = await text;
+  still();
+  await navigator.clipboard.writeText(found);
 }
 
 // The last tap on a Copy, anywhere in the vault: a slower answer to an earlier one never replaces it.
@@ -142,13 +144,14 @@ export async function copyText(text) {
 /** Copy what ``read`` asks the server for, as a step of the page; ``tell`` says how it went. */
 export async function copyStep(ctx, read, tell, failed = "vault.item.copy_failed") {
   const mine = ++copies;
-  const still = async () => {
+  const still = () => { if (mine !== copies) throw new Error("something else was copied since"); };
+  const found = async () => {
     const text = await read();
-    if (mine !== copies) throw new Error("something else was copied since");
+    still();
     return text;
   };
   try {
-    await copyLater(still());
+    await copyLater(found(), still);
     tell(ctx.t("vault.copied"));
   } catch (error) {
     if (error.status || error.signin) throw error;

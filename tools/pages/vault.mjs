@@ -141,7 +141,7 @@ try {
     await copy("test-key").locator("[data-copy-item]").click();
     await copy("shop").locator("[data-copy-item]").click();
     await copy("shop").locator("[data-confirm]").click();
-    assert.equal(await page.evaluate(() => document.querySelector("main").inert), true); // no other tap meanwhile
+    assert.equal(await page.evaluate(() => document.body.inert), true); // no other tap meanwhile
     slow();
     await copy("test-key").getByText("Confirm with your passkey").waitFor();
     await pressed();
