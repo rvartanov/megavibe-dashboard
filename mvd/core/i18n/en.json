@@ -3277,7 +3277,7 @@
   "vault.confirm.done": "Confirmed.",
   "vault.confirm.failed": "The passkey confirmation did not work. Try again.",
   "vault.confirm.needed": "Confirm with your passkey to see or change a value.",
-  "vault.confirm.stopped": "Confirmed, but nothing was saved: the form was closed or renewed. Fill it in again.",
+  "vault.confirm.stopped": "Confirmed, but this step was not done: the form was closed or changed. Check it and save again.",
   "vault.copied": "Copied.",
   "vault.copy": "Copy",
   "vault.count": "{count} items",

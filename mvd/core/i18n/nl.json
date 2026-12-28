@@ -3277,7 +3277,7 @@
   "vault.confirm.done": "Bevestigd.",
   "vault.confirm.failed": "Bevestigen met je passkey lukte niet. Probeer het opnieuw.",
   "vault.confirm.needed": "Bevestig met je passkey om een waarde te zien of te wijzigen.",
-  "vault.confirm.stopped": "Bevestigd, maar er is niets opgeslagen: het formulier is gesloten of ververst. Vul het opnieuw in.",
+  "vault.confirm.stopped": "Bevestigd, maar deze stap is niet uitgevoerd: het formulier is gesloten of veranderd. Kijk het na en sla opnieuw op.",
   "vault.copied": "Gekopieerd.",
   "vault.copy": "Kopiëren",
   "vault.count": "{count} items",
