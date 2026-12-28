@@ -24,7 +24,9 @@ function canText(ctx, can) {
 }
 
 const canWithMode = (ctx, one) =>
-  one.mode === "free" ? canText(ctx, one.can) : `${canText(ctx, one.can)} (${ctx.t(`access.mode.${one.mode}`).toLowerCase()})`;
+  new Set(Object.values(one.modes)).size > 1
+    ? Object.entries(one.modes).map(([what, mode]) => canWithMode(ctx, { can: [what], mode, modes: {} })).join(", ")
+    : one.mode === "free" ? canText(ctx, one.can) : `${canText(ctx, one.can)} (${ctx.t(`access.mode.${one.mode}`).toLowerCase()})`;
 
 const kindIcon = (ctx, one) => quietIcon(ctx, KIND_ICON[one.kind] || "key-round", ctx.t(`vault.kind.${one.kind}`));
 

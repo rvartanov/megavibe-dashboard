@@ -671,3 +671,14 @@ def test_who_is_paused_or_done_does_not_fill_a_role(core: Core) -> None:
                     (one.id,),
                 )
     assert _filled_by(core, role.id) == ["agent-on"]
+
+
+def test_reach_says_how_for_each_thing_apart(core: Core, client: TestClient) -> None:
+    agent(core, "agent-a", (READ, None))
+    found = core.identities.by_name("agent-a")
+    assert found is not None
+    core.permissions.grant(found, by=found, pattern=WRITE, mode=Mode.APPROVE, bootstrap=True)
+    boss = person(core, client, "core.role.read", "core.principal.read")
+    rows = client.get(f"{API}/reach", params=ITEM, headers=boss).json()["holders"]
+    [row] = [r for r in rows if r["name"] == "agent-a"]
+    assert (row["mode"], row["modes"]) == ("approve", {"read": "free", "write": "approve"})
