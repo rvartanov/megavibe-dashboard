@@ -1054,6 +1054,7 @@
   "confirm_you.cancel": "Annuleren",
   "confirm_you.failed": "Bevestigen met je passkey lukte niet. Probeer het opnieuw of log op een andere manier in.",
   "confirm_you.other": "Anders inloggen",
+  "confirm_you.other_person": "Die passkey hoort bij een ander account. Er is niets veranderd: je bent nog als jezelf ingelogd. Gebruik een passkey van je eigen account.",
   "confirm_you.passkey": "Bevestigen met passkey",
   "confirm_you.title": "Bevestig dat jij het bent",
   "confirm_you.why": "Voor deze stap moet je kort geleden zijn ingelogd.",

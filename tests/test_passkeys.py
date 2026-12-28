@@ -391,6 +391,45 @@ def test_a_challenge_is_single_use(core: Core) -> None:
     assert other.post(f"{SESSION}/passkey", json=again, headers=headers).status_code == 401
 
 
+def confirm(client: TestClient, device: Device, person_id: str) -> Any:
+    headers = {"Origin": MVD}
+    opts = client.post(f"{SESSION}/passkey/options", headers=headers).json()
+    body = {"credential": device.get(opts), "confirms": person_id}
+    return client.post(f"{SESSION}/passkey", json=body, headers=headers)
+
+
+def test_a_step_is_confirmed_only_with_a_passkey_of_the_same_person(core: Core) -> None:
+    first, who = signed_in(core)
+    second, other = signed_in(core, "person-b")
+    mine, theirs = Device(tag=1), Device(tag=2)
+    add_passkey(first, mine)
+    add_passkey(second, theirs)
+    before = first.cookies["__Host-mvd_session"]
+    refused = confirm(first, theirs, who.id)
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == {"code": "other_person"}
+    # Nobody's session changed: no cookie, and the page goes on as the first person.
+    assert "__Host-mvd_session" not in refused.headers.get("set-cookie", "")
+    assert first.cookies["__Host-mvd_session"] == before
+    assert first.get("/api/core/me").json()["id"] == who.id
+    entry = next(e for e in core.audit.recent(10) if e.action == "core.session.start")
+    assert (entry.actor, entry.outcome) == (other.actor, "denied")
+    assert confirm(first, mine, who.id).status_code == 200
+    assert first.get("/api/core/me").json()["id"] == who.id
+
+
+def test_a_page_of_somebody_who_is_gone_confirms_nothing(core: Core) -> None:
+    """Another person signed in in this browser: the old page may not end their session."""
+    first, who = signed_in(core)
+    mine = Device()
+    add_passkey(first, mine)
+    second, other = signed_in(core, "person-b")
+    refused = confirm(second, mine, who.id)
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == {"code": "other_session"}
+    assert second.get("/api/core/me").json()["id"] == other.id
+
+
 def test_a_failed_check_still_uses_up_the_challenge(core: Core) -> None:
     client, _ = signed_in(core)
     device = Device()

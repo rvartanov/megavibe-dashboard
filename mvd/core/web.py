@@ -69,6 +69,7 @@ from mvd.core.outbox import SEND as MAIL_SEND
 from mvd.core.packages import Part
 from mvd.core.passkeys import (
     CHALLENGE_MINUTES,
+    OtherPerson,
     PasskeyError,
     PasskeyFailed,
     PasskeyInvalid,
@@ -865,6 +866,9 @@ class StandingOrderRequest(BaseModel):
 class PasskeyAnswer(BaseModel):
     credential: dict[str, Any]
     remember: bool = False  # stay signed in on this device
+    # Who the page is open for (a principal id), when this confirms a step there instead of
+    # signing in: another person's passkey is then refused, and nobody's session changes.
+    confirms: str | None = Field(default=None, max_length=100)
 
 
 class NewPasskey(BaseModel):
@@ -1336,6 +1340,13 @@ def router(core: Core) -> APIRouter:
         background: BackgroundTasks,
     ) -> dict[str, Any]:
         own_origin_if_given(request)
+        if body.confirms is not None:
+            old = request.cookies.get(COOKIE)
+            # Looking is no visit: it never keeps somebody's session alive.
+            live = core.sessions.live(old, touch=False) if old else None
+            if live is not None and live.principal.id != body.confirms:
+                # Somebody else signed in in this browser since the page was opened.
+                raise HTTPException(status.HTTP_409_CONFLICT, {"code": "other_session"})
         remember = remembers(request, body.remember)
         try:
             sid, who, expires = core.passkeys.login(
@@ -1345,7 +1356,11 @@ def router(core: Core) -> APIRouter:
                 remember=remember,
                 device=device_name(request.headers.get("user-agent")),
                 replaces=request.cookies.get(COOKIE),
+                confirms=body.confirms,
             )
+        except OtherPerson as exc:
+            audit_failed_auth(request, "passkey of somebody else", exc.principal)
+            raise HTTPException(status.HTTP_409_CONFLICT, {"code": "other_person"}) from None
         except PasskeyFailed as exc:
             raise sign_in_failed(request, "passkey", exc.principal) from None
         except PasskeyError as exc:

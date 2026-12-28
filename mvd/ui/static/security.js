@@ -16,7 +16,7 @@ import { addPanel, bindAddPanels } from "/static/add_panel.js";
 import { roleShown } from "/static/actor.js";
 import { bindList, listPart } from "/static/vault_list.js";
 import { itemFromHash, showItem } from "/static/vault_item.js";
-import { API, MAKES, bindFields, changedFields, confirmTop, detailFields, errorText, fillPassword, itemLink, makeButtons, needsPasskey, notice, passkeyStep, refused } from "/static/vault_step.js";
+import { API, MAKES, bindFields, changedFields, confirmTop, detailFields, errorText, fillPassword, itemLink, makeButtons, needsPasskey, newVisit, notice, passkeyStep, refused, visits } from "/static/vault_step.js";
 
 // Only icons the vendored design system ships; a new one goes into the design system first.
 const ICONS = ["bot", "layout-grid", "key-round", "shield", "user-round"];
@@ -93,10 +93,8 @@ function folderCard(ctx, folder, reserved, count) {
     <div class="mvd-folder__body" aria-live="polite"></div></details></li>`;
 }
 
-let visits = 0;  // how often somebody came to this page; drawing it again is no visit
-
 export async function showSecurity(ctx) {
-  visits += 1;
+  newVisit();
   const item = itemFromHash();
   const said = notice.text;
   notice.text = "";
@@ -183,7 +181,7 @@ async function showVault(ctx, { view = "", folder: first = "", said = "" } = {})
 
   // Looked up each time: the page may have been drawn again, or left.
   const status = (text) => {
-    const line = document.getElementById("vault-status");
+    const line = left() ? null : document.getElementById("vault-status");
     if (line) line.textContent = text;
   };
   // The answer shows where the person tapped, or at the top for steps without a row.

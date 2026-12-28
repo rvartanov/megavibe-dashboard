@@ -109,6 +109,8 @@ settings, sessions and actions on machines, public routes) and adding a device f
 messages ask for the passkey again, and a
 message to the Concierge is a question, not an instruction. The page asks this in place
 ("Confirm that it is you") and then carries on; you stay signed in.
+Only a passkey of the same person counts there: the page sends whom it is open for (`confirms`),
+and MVD answers 409 to a passkey of another account, without a new session or cookie.
 
 **Your devices** under Account lists where you are signed in (browser and system, last use,
 remembered or not) and signs one out, or all others. That works at once, also from a device

@@ -148,7 +148,43 @@ try {
     await copy("shop").getByText("Copied.").waitFor();
     assert.deepEqual(asked, ["test-key", "shop", "shop"]);
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), made);
-    // Somebody else's passkey: the page starts again, and nothing is read for them.
+    // Somebody else's passkey: MVD refuses it, the page says so and stays, and nothing is read.
+    asked.length = 0;
+    const sent = [];
+    await page.route("**/api/core/session/passkey", (route) => {
+      sent.push(route.request().postDataJSON().confirms);
+      return route.fulfill({ status: 409, json: { detail: { code: "other_person" } } });
+    }, { times: 1 });
+    await page.unroute("**/api/security/secrets/read");
+    await page.route("**/api/security/secrets/read", (route) => { asked.push("shop"); return route.fulfill(old403); });
+    await copy("shop").locator("[data-copy-item]").click();
+    await copy("shop").locator("[data-confirm]").click();
+    await pressed();
+    await page.getByText("belongs to another account").first().waitFor();
+    assert.deepEqual(asked, ["shop"]);
+    assert.equal(sent[0], (await page.evaluate(() => fetch("/api/core/me").then((r) => r.json()))).id);
+    assert.equal(await page.evaluate(() => document.body.inert), false);
+    // The question in a dialog, for every other page: once the person went elsewhere, their yes
+    // does not do the step again.
+    const tried = [];
+    await page.route("**/services/photos/disable", (route) => { tried.push(1); return route.fulfill({ status: 403, json: { detail: { code: "strong_sign_in" } } }); });
+    const vaultAt = page.url();
+    for (const leaves of [false, true]) {
+      await page.evaluate(() => { location.hash = "#/services"; });
+      const photos = page.locator("[data-service=photos]");
+      await photos.locator("details").first().evaluate((one) => { one.open = true; });
+      await photos.locator("[data-toggle=disable]").click();
+      await page.locator("[data-you=passkey]").click();
+      if (leaves) await page.evaluate(() => { location.hash = "#/account"; });
+      await pressed();
+      await page.locator(".mvd-confirm-you").waitFor({ state: "detached" });
+      await page.waitForTimeout(300);
+      assert.equal(tried.length, leaves ? 3 : 2);
+    }
+    await page.unroute("**/services/photos/disable");
+    await page.evaluate((at) => { location.hash = new URL(at).hash; }, vaultAt);
+    await find.fill("old");
+    // If it is somebody else after all, the page starts again.
     asked.length = 0;
     await copy("shop").locator("[data-copy-item]").click();
     await copy("shop").locator("[data-confirm]").click();

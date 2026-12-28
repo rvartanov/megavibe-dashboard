@@ -6,7 +6,7 @@ import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 import { confirmPart, quietIcon, rights } from "/static/access.js";
 import { addRolePart, bindAddRole, bindMove, loadReach, loadRoles, moveForm, reachPart } from "/static/vault_reach.js";
 import { REMOVE } from "/static/vault_bin.js";
-import { API, HIDE_AFTER_MS, MAKES, bindFields, changedFields, confirmTop, copyStep, copyText, detailFields, errorText, fillPassword, hourText, itemLink, makeButtons, notice, passkeyStep, refused } from "/static/vault_step.js";
+import { API, HIDE_AFTER_MS, MAKES, bindFields, changedFields, confirmTop, copyStep, copyText, detailFields, errorText, fillPassword, hourText, itemLink, makeButtons, notice, passkeyStep, refused, visits } from "/static/vault_step.js";
 
 const NAMES = "security.folder.read";
 const post = (ctx, url, body) => ctx.json(url, { method: "POST", body: JSON.stringify(body) });
@@ -114,7 +114,8 @@ export async function showItem(ctx, ref, said = "") {
   const { t } = ctx;
   // An answer that comes after the person went to another page changes nothing there.
   const here = location.hash;
-  const left = () => location.hash !== here;
+  const visit = visits;
+  const left = () => location.hash !== here || visit !== visits;
   await Promise.all(["bot", "key-round", "shield", "user-round"].map(ctx.loadIcon));
   const back = `<p><a href="#/vault">${esc(t("vault.item.back"))}</a></p>`;
   let facts;

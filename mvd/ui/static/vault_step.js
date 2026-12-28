@@ -2,10 +2,14 @@
 // need, copying, and the fields of an item (mvd/security/details.py). Plain ES module, no build step.
 import { esc } from "/static/ds/js/nav.js";
 import { formatClock, formatDay } from "/static/ds/js/i18n.js";
+import { failedText } from "/static/confirm_you.js";
 import { WORDS } from "/static/vault_words.js";
 
 export const API = "/api/security";
 export const HIDE_AFTER_MS = 60_000;
+// How often somebody came to a page of the vault; drawing it again is no visit.
+export let visits = 0;
+export const newVisit = () => { visits += 1; };
 export const KINDS = ["login", "key", "file", "note"];
 // The server's reason when the passkey sign-in is too old (mvd/security/web.py CONFIRM_AGAIN).
 const CONFIRM_PREFIX = "seeing or changing a value needs a passkey sign-in";
@@ -58,6 +62,8 @@ export function passkeyStep(ctx, root, { say, under }) {
   let retry = null;
   let retryForm = null;
   let retryRow = null;
+  const visit = visits;
+  const at = location.hash;
   let runs = 0;
   // The callout goes back to the top whenever it is not needed or its row is redrawn, so a
   // redraw never takes it out of the page.
@@ -97,8 +103,8 @@ export function passkeyStep(ctx, root, { say, under }) {
     const asked = retry;
     try {
       await ctx.passkey();
-    } catch {
-      say(retryRow, ctx.t("vault.confirm.failed"));
+    } catch (error) {
+      say(retryRow, ctx.t(failedText(error, "vault.confirm.failed")));
       return;
     }
     box.hidden = true;
@@ -106,8 +112,8 @@ export function passkeyStep(ctx, root, { say, under }) {
     const form = retryForm;
     const row = retryRow;
     drop();
-    // Never repeat a write whose form was closed or emptied since.
-    const there = step && step === asked && (!form || (form.isConnected && !form.hidden));
+    // Never repeat a step whose page was left, or a write whose form was closed or emptied since.
+    const there = step && step === asked && root.isConnected && visit === visits && location.hash === at && (!form || (form.isConnected && !form.hidden));
     say(row, ctx.t(there ? "vault.confirm.done" : "vault.confirm.stopped"));
     if (there) await run(step, form, row);
   });
