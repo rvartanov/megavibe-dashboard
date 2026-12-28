@@ -25,6 +25,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import re
 import secrets
 import socket
@@ -42,6 +43,8 @@ from mvd.core.storage import Migration, Schema, Store, utc_now
 ACCESS_PREFIX = "mvda_"
 REFRESH_PREFIX = "mvdr_"
 CODE_PREFIX = "mvdc_"
+log = logging.getLogger(__name__)
+
 ACCESS_SECONDS = 15 * 60
 CODE_SECONDS = 60
 REQUEST_SECONDS = 10 * 60
@@ -413,7 +416,11 @@ def _client_fields(document: object, *, client_id: str | None) -> tuple[str, tup
     ):
         raise OAuthError("invalid_redirect_uri", "the client's redirect addresses are not usable")
     method = document.get("token_endpoint_auth_method", "none")
-    if method != "none":
+    # A metadata document serves many servers: it names the method it likes best, and may list
+    # the others it can do. MVD offers only "none", so that is the one such a client uses here.
+    others = document.get("token_endpoint_auth_methods_supported")
+    listed = client_id is not None and isinstance(others, list) and "none" in others
+    if method != "none" and not listed:
         raise OAuthError("invalid_client_metadata", "only public clients (no secret) are served")
     grants = document.get("grant_types", ["authorization_code"])
     if not isinstance(grants, list) or "authorization_code" not in grants:
@@ -483,7 +490,10 @@ class OAuth:
         try:
             document = json.loads(self._fetch(client_id))
             name, uris = _client_fields(document, client_id=client_id)
-        except Exception:  # noqa: BLE001 (a bad document or any transport failure: no client)
+        except Exception as exc:  # noqa: BLE001 (a bad document or any transport failure)
+            # The reason is for who runs MVD: outside it stays "unknown client".
+            reason = exc.description if isinstance(exc, OAuthError) else type(exc).__name__
+            log.warning("OAuth client %r is not used: %s", client_id[:200], reason)
             if len(self._failed) >= MAX_FAILED_FETCHES:
                 self._failed = {k: v for k, v in self._failed.items() if v > now}
             if len(self._failed) < MAX_FAILED_FETCHES:
