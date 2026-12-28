@@ -621,6 +621,8 @@ both. A new grant has mode `free` unless you choose another. The hard limits tha
 `#/vault` in the dashboard (menu Vault; the old `#/security` goes there) shows the folders a person may see, each with how many items they may see in it, and, when a folder opens, its
 item names. Search looks in names and in the details of an item, never in values or notes. Adding an item
 takes a name, a value and, if wanted, its details; MVD can make a strong password (24 letters and digits, in the browser).
+Add an item at the top of the page asks first where it belongs, and proposes the folder of each role (`roles/<role>`, made on the way). That gives
+the role no right: access is given on the page of the item, which opens next.
 
 Each item has a page of its own, `#/vault?folder=F&item=N`; an old address goes on to the new one. It shows the details,
 with Copy for the user name, since when the value is there ([as far as MVD knows](#what-to-look-at)), and the value and the notes only after a tap on Show; they hide themselves after a minute and are

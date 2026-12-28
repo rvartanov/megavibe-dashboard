@@ -5,13 +5,14 @@
 import { groupAttr } from "/static/ds/js/sections.js";
 import { esc } from "/static/ds/js/nav.js";
 import { figurePage } from "/static/brand.js";
-import { quietIcon, rights } from "/static/access.js";
+import { API as CORE, optional, quietIcon, rights } from "/static/access.js";
 import { aliasPart, loadReach, reachPart } from "/static/vault_reach.js";
 import { bindBin, bindPicking, binPart, emptyFolderPart, loadBin, pickBar, pickBox } from "/static/vault_bin.js";
 import { bindLook, lookPart } from "/static/vault_look.js";
 import { arrangePart, bindArrange } from "/static/vault_arrange.js";
 import { bindCarry, carryPart } from "/static/vault_carry.js";
 import { addPanel, bindAddPanels } from "/static/add_panel.js";
+import { roleShown } from "/static/actor.js";
 import { itemFromHash, showItem } from "/static/vault_item.js";
 import { API, bindFields, changedFields, confirmTop, detailFields, errorText, fillPassword, itemLink, makeButton, needsPasskey, notice, passkeyStep, refused } from "/static/vault_step.js";
 
@@ -38,14 +39,7 @@ function reservedBody(ctx, items) {
     ${items.length ? `<ul class="mvd-routes">${rows}</ul>` : `<p class="ds-muted">${esc(ctx.t("vault.folder.empty"))}</p>`}`;
 }
 
-function folderBody(ctx, folder, items, { reach, may }, index, hasInside) {
-  const list = items.length
-    ? `${pickBar(ctx, may)}<ul class="mvd-routes">${items.map((n) => itemRow(ctx, folder, n, { pick: true })).join("")}</ul>`
-    : `<p class="ds-muted">${esc(ctx.t("vault.folder.empty"))}</p>${hasInside ? "" : emptyFolderPart(ctx, folder, may)}`;
-  const who = reach ? `<details class="mvd-mon-more" data-reach><summary>${esc(ctx.t("vault.reach.folder"))}</summary><div aria-live="polite"></div></details>` : "";
-  // Adding comes before who can reach the folder: it is what people open a folder for, after reading.
-  return `${list}${addPanel({ id: `vault-add-${index}`, label: ctx.t("vault.add.title"), quiet: true, body: `<form class="mvd-route-form ds-card" data-add="${esc(folder)}">
-    <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.add.name"))}</span>
+const addFields = (ctx) => `<label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.add.name"))}</span>
     <input class="ds-input" name="name" required maxlength="128" autocomplete="off" spellcheck="false"><span class="ds-hint">${esc(ctx.t("vault.add.name_hint"))}</span></label>
     <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.add.value"))}</span>
     <textarea class="ds-input mvd-secret-input" name="secret" required maxlength="65536" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea></label>${makeButton(ctx)}
@@ -53,7 +47,31 @@ function folderBody(ctx, folder, items, { reach, may }, index, hasInside) {
     <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.detail.notes"))}</span>
     <textarea class="ds-input" name="notes" maxlength="8000" rows="2" autocomplete="off" spellcheck="false"></textarea><span class="ds-hint">${esc(ctx.t("vault.detail.notes_hint"))}</span></label>
     <span class="mvd-item__status" role="status"></span>
-    <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.save"))}</button></div></form>` })}${who}`;
+    <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.save"))}</button></div>`;
+
+// A new item from the top of the page. Its place comes first: what one role uses goes in the
+// folder of that role (ADR 0012), which is made when it is not there yet.
+const roleFolder = (role) => `roles/${role.name.trim().toLowerCase().replace(/[\s/*]+/g, "-").replace(/^[-.]+|[-.]+$/g, "")}`;
+
+function addAnywhere(ctx, folders, roles) {
+  const { t } = ctx;
+  const own = roles.map((role) => [roleFolder(role), roleShown(role.name)]);
+  const others = folders.filter((one) => !own.some(([folder]) => folder === one));
+  const group = (label, options) => (options.length ? `<optgroup label="${esc(label)}">${options.map(([value, text]) => `<option value="${esc(value)}">${esc(text)}</option>`).join("")}</optgroup>` : "");
+  return addPanel({ id: "vault-add-any", label: t("vault.add.title"), body: `<form class="mvd-route-form ds-card" data-add-any>
+    <label class="ds-field"><span class="ds-label">${esc(t("vault.add.where"))}</span>
+    <select class="ds-select" name="to" required><option value="">${esc(t("vault.add.choose"))}</option>${group(t("vault.add.one_role"), own)}${group(t("vault.folders"), others.map((one) => [one, one]))}</select><span class="ds-hint">${esc(t(roles.length ? "vault.add.where_hint" : "vault.add.where_plain"))}</span></label>
+    ${addFields(ctx)}</form>` });
+}
+
+function folderBody(ctx, folder, items, { reach, may }, index, hasInside) {
+  const list = items.length
+    ? `${pickBar(ctx, may)}<ul class="mvd-routes">${items.map((n) => itemRow(ctx, folder, n, { pick: true })).join("")}</ul>`
+    : `<p class="ds-muted">${esc(ctx.t("vault.folder.empty"))}</p>${hasInside ? "" : emptyFolderPart(ctx, folder, may)}`;
+  const who = reach ? `<details class="mvd-mon-more" data-reach><summary>${esc(ctx.t("vault.reach.folder"))}</summary><div aria-live="polite"></div></details>` : "";
+  // Adding comes before who can reach the folder: it is what people open a folder for, after reading.
+  return `${list}${addPanel({ id: `vault-add-${index}`, label: ctx.t("vault.add.title"), quiet: true, body: `<form class="mvd-route-form ds-card" data-add="${esc(folder)}">
+    ${addFields(ctx)}</form>` })}${who}`;
 }
 
 // A folder inside another shows its parents quietly, so the own name stands out.
@@ -75,7 +93,7 @@ export async function showSecurity(ctx) {
   const item = itemFromHash();
   const said = notice.text;
   notice.text = "";
-  if (item) return showItem(ctx, item);
+  if (item) return showItem(ctx, item, said);
   // From an item's page: its folder open again, and what was done there.
   return showFolders(ctx, { folder: new URLSearchParams(location.hash.split("?")[1] || "").get("folder"), said });
 }
@@ -103,7 +121,8 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
   }
   const { may } = await rights(ctx);
   const extra = { may, reach: may("core.role.read") };
-  const [old, bin] = await Promise.all([aliasPart(ctx, may), loadBin(ctx)]);
+  const [old, bin, roles] = await Promise.all([aliasPart(ctx, may), loadBin(ctx), extra.reach ? optional(ctx.json(`${CORE}/estate/roles`), []) : []]);
+  const own = folders.filter((f) => !reserved.includes(f));
   if (left()) return;
   // Everything lives in one page-local root: a new render or another page replaces it, and its
   // listeners go with it, so no old handler ever sends a second request.
@@ -113,14 +132,16 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
       <input class="ds-input" name="q" type="search" required maxlength="128" autocomplete="off"></label>
       <button class="ds-btn" type="submit">${ctx.icons.get("search") || ""} ${esc(ctx.t("vault.search.submit"))}</button></form>
     <div class="mvd-vault-found" aria-live="polite"></div>
+    ${may("security.secret.write") ? addAnywhere(ctx, own, roles.filter((role) => role.active)) : ""}
     <h2>${esc(ctx.t("vault.folders"))}</h2>
     ${folders.length ? `<ul class="mvd-tree mvd-folders">${folders.map((f) => folderCard(ctx, f, reserved.includes(f), counts[f])).join("")}</ul>` : `<p class="ds-muted">${esc(ctx.t("vault.folders.empty"))}</p>`}
     ${addPanel({ id: "vault-folder-new", label: ctx.t("vault.folder.new"), quiet: true, body: `<form class="mvd-route-form ds-card" data-new-folder>
       <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.folder.name"))}</span>
       <input class="ds-input" name="name" required maxlength="128" autocomplete="off" spellcheck="false"><span class="ds-hint">${esc(ctx.t("vault.folder.name_hint"))}</span></label>
-      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.folder.create"))}</button></div></form>` })}${lookPart(ctx)}${arrangePart(ctx, may)}${carryPart(ctx, may, folders.filter((f) => !reserved.includes(f)))}<div data-bin-box></div>${old}</div>`;
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.folder.create"))}</button></div></form>` })}${lookPart(ctx)}${arrangePart(ctx, may)}${carryPart(ctx, may, own)}<div data-bin-box></div>${old}</div>`;
   const root = ctx.main.querySelector(".mvd-vault");
   bindAddPanels(root);
+  for (const form of root.querySelectorAll("[data-add-any]")) bindFields(form);
   const folderDetails = [...root.querySelectorAll(".mvd-folder")];
 
   // Looked up each time: the page may have been drawn again, or left.
@@ -144,7 +165,7 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
     clear: dropRetry,
     status,
     errorText: (error) => errorText(ctx, error),
-    folders: folders.filter((f) => !reserved.includes(f)),
+    folders: own,
     reload: (folder) => loadFolder(cardOf(folder)),
     redraw: async (text) => {
       if (left()) return;
@@ -236,15 +257,23 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
   root.addEventListener("submit", async (event) => {
     const form = event.target;
     event.preventDefault();
-    if (form.matches("[data-add]")) {
+    if (form.matches("[data-add], [data-add-any]")) {
       await guarded(async () => {
-        const place = { folder: form.dataset.add, name: form.elements.name.value.trim() };
+        const place = { folder: form.dataset.add ?? form.elements.to.value, name: form.elements.name.value.trim() };
         // Once the item is there only its details are left to save: after a passkey question, or
         // after details that were refused. What was typed stays until all of it is kept.
         if (!form.dataset.made) {
+          if (!folders.includes(place.folder)) {
+            try {
+              await ctx.json(`${API}/folders`, { method: "POST", body: JSON.stringify({ name: place.folder }) });
+            } catch (error) {
+              if (error.detail !== "the folder exists") throw error;
+            }
+          }
           await ctx.json(`${API}/secrets`, { method: "PUT", body: JSON.stringify({ ...place, secret: form.elements.secret.value, create_only: true }) });
           form.dataset.made = "true";
           form.elements.name.readOnly = form.elements.secret.readOnly = true;
+          if (form.elements.to) form.elements.to.disabled = true;
           form.querySelector("[data-make]").disabled = true;
         }
         const details = changedFields(form);
@@ -254,6 +283,13 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
         } catch (error) {
           if (error.signin || needsPasskey(error)) throw error;
           say(form, ctx.t("vault.added_without", { name: place.name, why: error.status === 400 ? refused(ctx, form, error) : errorText(ctx, error) }));
+          return;
+        }
+        if (left()) return;
+        if (form.elements.to) {
+          // On its own page stands who can reach it, and there a role gets access.
+          notice.text = ctx.t("vault.added", { name: place.name });
+          location.hash = itemLink(place.folder, place.name);
           return;
         }
         status(ctx.t("vault.added", { name: place.name }));

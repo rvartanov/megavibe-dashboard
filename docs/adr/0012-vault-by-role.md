@@ -71,7 +71,7 @@ its subfolders), not per item.
 - `security.secret.move` is needed at both places. Only a person in their own name accepts that others get
   access, and only what they could give with a grant; an agent can only keep them out. Removing an old address is an action of its own
   (`security.alias.remove`) that a person decides.
-- Not built yet: the Vault page does not suggest a role's folder for a new secret, and binding an
+- Adding an item on the Vault page proposes the folder of each role. Not built yet: binding an
   imported credential to a role (decision 2) is part of the move itself (step e).
 
 ## Consequences

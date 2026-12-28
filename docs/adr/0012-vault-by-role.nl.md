@@ -76,7 +76,7 @@ dekt zijn submappen), niet per item.
 - `security.secret.move` is op beide plekken nodig. Alleen een mens die namens zichzelf handelt aanvaardt
   dat anderen toegang krijgen, en alleen wat die ook met een recht zou mogen geven; een agent kan hen alleen buiten houden. Een oud adres laten vervallen is een
   eigen actie (`security.alias.remove`) waarover een mens beslist.
-- Nog niet gebouwd: de kluispagina stelt voor een nieuw geheim nog geen map van een rol voor, en een
+- Een item toevoegen op de kluispagina stelt de map van elke rol voor. Nog niet gebouwd: een
   geïmporteerde credential aan een rol koppelen (besluit 2) hoort bij de verhuizing zelf (stap e).
 
 ## Gevolgen
