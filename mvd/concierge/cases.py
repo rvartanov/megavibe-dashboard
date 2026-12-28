@@ -429,10 +429,10 @@ class Cases:
                 signals.append(at)
             if entry.source != "note" or body.get("automatic"):
                 continue
-            if body.get("again") is True:
-                again = at
             state, look, final = body.get("state"), body.get("look"), body.get("final") is True
             did = body.get("did") is True if look else state != PERSON
+            if body.get("again") is True:
+                again, did = at, False  # why it is open again is no work on it
             text = str(body.get("note", "")) if words else ""
             act = Act(at, name_of(entry.author), text, did=did, final=final)
             acts.append(act)

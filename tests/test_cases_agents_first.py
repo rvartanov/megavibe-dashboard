@@ -405,3 +405,15 @@ def test_a_case_opened_again_is_told_again(night: Night) -> None:
     night.round(HOUR)
     assert "\nNow it was the cable." in night.mails[-1][1]
     assert len(night.mails) == 3
+
+
+def test_opening_a_case_again_is_no_work_on_it(night: Night) -> None:
+    case = night.heard()
+    night.cases.close(night.one, case, "It was the test of today.")
+    night.round()
+    night.cases.reopen(night.boss, case, "It is still silent.")
+    night.silent()
+    night.round(HOUR)
+    night.back()
+    night.round(HOUR)
+    assert translate("mail.story.passed", "en") in night.mails[-1][1]
