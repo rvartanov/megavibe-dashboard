@@ -647,3 +647,27 @@ def test_the_scopes_to_give_a_grant_on(core: Core, client: TestClient, vault: Va
     for folder in ("infra", "nowhere"):
         params = {"folder": folder}
         assert client.get(f"{API}/places", params=params, headers=looker).status_code == 404
+
+
+def test_who_is_paused_or_done_does_not_fill_a_role(core: Core) -> None:
+    from mvd.core.identity import Kind
+    from mvd.security.moving import _filled_by
+
+    boss = core.identities.add("boss-f", Kind.PERSON)
+    core.permissions.grant(boss, by=boss, role="admin", bootstrap=True)
+    role = core.roles.create_role("web-f", by=boss)
+    for name in ("agent-on", "agent-off", "agent-done"):
+        agent(core, name)
+        one = core.identities.by_name(name)
+        assert one is not None
+        core.roles.assign(role.id, by=boss, principal=one)
+        if name == "agent-off":
+            core.identities.set_active(one.id, False)
+        if name == "agent-done":
+            with core.store.atomic() as conn:
+                conn.execute(
+                    "UPDATE assignment SET ends_at = '2020-01-01T00:00:00+00:00'"
+                    " WHERE principal = ?",
+                    (one.id,),
+                )
+    assert _filled_by(core, role.id) == ["agent-on"]

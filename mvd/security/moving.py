@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
@@ -328,13 +329,16 @@ def _mode(held: dict[str, Mode]) -> str:
 
 
 def _filled_by(core: Core, role_id: str) -> list[str]:
+    """Who has the role now: not who is paused, or whose time in it is over."""
     names = []
+    now = datetime.now(UTC)
     for a in core.roles.assignments(role_id):
-        if a.ended_at is not None:
+        if a.ended_at is not None or (a.ends_at and datetime.fromisoformat(a.ends_at) <= now):
             continue
         if a.principal is not None:
             found = core.identities.get(a.principal)
-            names.append(found.name if found else a.principal)
+            if found is None or found.active:
+                names.append(found.name if found else a.principal)
         elif a.group is not None:
             group = core.roles.group(a.group)
             names.append(group.name if group else a.group)

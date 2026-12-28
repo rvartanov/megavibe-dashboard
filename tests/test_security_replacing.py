@@ -74,6 +74,23 @@ def test_who_has_read_the_new_value(
     assert has_new(uses(client, writer)) == {"agent-a": False, "agent-ab": False}
 
 
+def test_since_when_the_value_is_there(
+    core: Core, client: TestClient, monkeypatch: pytest.MonkeyPatch, two: list[dict[str, str]]
+) -> None:
+    writer = agent(core, "writer", (WRITE, None), (LIST, None))
+    before = uses(client, writer)
+    assert (before["exact"], before["old"]) == (False, False)
+    write(client, writer, "fresh")
+    after = uses(client, writer)
+    assert after["since"] == after["replaced"]
+    assert (after["exact"], after["old"]) == (True, False)
+    monkeypatch.setattr("mvd.security.removing.OLD_DAYS", 0)
+    assert uses(client, writer)["old"] is True
+    body = {"items": [ITEM]}
+    plain = client.post(f"{API}/secrets/uses", json=body, headers=writer).json()["items"][0]
+    assert "since" not in plain
+
+
 def test_the_notes_are_not_the_value(
     core: Core, client: TestClient, vault: Vault, two: list[dict[str, str]]
 ) -> None:

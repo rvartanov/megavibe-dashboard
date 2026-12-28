@@ -25,7 +25,7 @@ from mvd.core.web import CallerDep, perform, person_strong
 from mvd.security import actions
 from mvd.security.actions import folder_scope
 from mvd.security.bin import BinError, Binned
-from mvd.security.looking import Ages, value_reads
+from mvd.security.looking import OLD_DAYS, Ages, value_reads
 from mvd.security.moving import PRINCIPAL_READ, describe
 from mvd.security.places import InBin, Place, Places
 from mvd.security.reads import HISTORY_DAYS, HOUR
@@ -200,9 +200,12 @@ def uses(
     """Per item, of those the caller may see: which programs and agents read it in the last 30
     days, to the hour, and its old addresses. What a person looked at on the page is only in
     the audit log. With ``replaced`` also when the value was last replaced, if that is less than
-    those days ago, and who has read the new one."""
+    those days ago, who has read the new one, and since when the value is there (``since``,
+    ``exact`` and ``old`` as in :func:`mvd.security.looking.look`)."""
     places.settle()
-    recent = (datetime.now(UTC) - timedelta(days=HISTORY_DAYS)).isoformat()
+    now = datetime.now(UTC)
+    recent = (now - timedelta(days=HISTORY_DAYS)).isoformat()
+    old_since = now - timedelta(days=OLD_DAYS)
     ages = Ages(core) if replaced else None
     reads = value_reads(core, recent) if replaced else []
     old = _old_addresses(places)
@@ -237,6 +240,8 @@ def uses(
         if ages is not None:
             when = ages.replaced.get(mark, "")
             one["replaced"] = when if when > recent else None
+            one["since"], one["exact"] = ages.of(item.folder, mark)
+            one["old"] = datetime.fromisoformat(one["since"]) <= old_since
             if one["replaced"]:
                 marks = {mark, *(places.vault.item_mark(o["folder"], o["name"]) for o in before)}
                 actors = {actor for time, m, actor in reads if m in marks and time > when}

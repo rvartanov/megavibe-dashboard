@@ -78,7 +78,7 @@ async function showList(ctx) {
       ${nobody ? `<p class="ds-muted">${esc(t("agents.no_concierge"))}</p>` : ""}
       ${agents.length ? rows(agents) : `<p>${esc(t("agents.empty"))}</p>`}</section>
     ${machines.length ? `<section class="mvd-mon-section"><h2>${esc(t("who.machines"))}</h2>
-      <p>${esc(t("agents.machines_about"))} <a href="#/machines">${esc(t("domain.machines"))}</a></p>
+      <p>${esc(t("agents.machines_about"))} <a href="#/machines">${esc(t("who.to_machines"))}</a></p>
       <details class="mvd-mon-more"><summary>${esc(t("agents.machines", { count: machines.length }))}</summary>${rows(machines)}</details></section>` : ""}
     ${off.length ? `<details class="mvd-mon-more" data-off><summary>${esc(t("who.off", { count: off.length }))}</summary>
       ${removable && may("core.principal.manage") ? `<p><a class="ds-btn" href="${PAGE}/remove">${esc(t("agents.remove.several"))}</a></p>` : ""}${rows(off)}</details>` : ""}`;

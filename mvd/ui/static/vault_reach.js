@@ -3,7 +3,9 @@
 // ctx.t and esc().
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
-import { API as CORE, MODES, confirmPart, onEach, optional, quietIcon, send } from "/static/access.js";
+import { agentShown, roleShown } from "/static/actor.js";
+import { needsPasskey } from "/static/vault_step.js";
+import { API as CORE, MODES, confirmPart, errorText as givenError, onEach, optional, quietIcon, send } from "/static/access.js";
 
 const API = "/api/security";
 const NAMES = "security.folder.read";
@@ -29,20 +31,85 @@ const kindIcon = (ctx, one) => quietIcon(ctx, KIND_ICON[one.kind] || "key-round"
 export function reachPart(ctx, { holders, hidden }) {
   const { t } = ctx;
   const row = (one) => {
-    const name = `<strong>${esc(one.name)}</strong>`;
-    const linked = one.kind === "role" ? `<a href="#/roles/${esc(one.id.split(":")[1])}">${name}</a>` : name;
+    const name = `<strong>${esc(one.kind === "role" ? roleShown(one.name) : agentShown(one.name))}</strong>`;
+    const page = { role: "#/roles", person: "#/who", agent: "#/who" }[one.kind];
+    const linked = page ? `<a href="${page}/${esc(one.id.split(":")[1])}">${name}</a>` : name;
     const facts = [
       canWithMode(ctx, one),
-      one.filled_by?.length ? t("vault.reach.filled", { names: one.filled_by.join(", ") }) : "",
+      one.filled_by?.length ? t("vault.reach.filled", { names: one.filled_by.map(agentShown).join(", ") }) : "",
       one.active === false ? t("vault.reach.off") : "",
     ].filter(Boolean).join(" · ");
-    return `<li>${kindIcon(ctx, one)}<span>${linked} <span class="ds-muted">${esc(facts)}</span></span></li>`;
+    return `<li class="mvd-reach">${kindIcon(ctx, one)}<span>${linked} <span class="ds-muted">${esc(facts)}</span></span></li>`;
   };
   return `${holders.length ? `<ul class="mvd-role__list">${holders.map(row).join("")}</ul>` : `<p class="ds-muted">${esc(t("vault.reach.nobody"))}</p>`}
     ${hidden ? `<p class="ds-muted">${esc(t("vault.reach.hidden", { count: hidden }))}</p>` : ""}`;
 }
 
 export const loadReach = (ctx, place) => ctx.json(`${API}/reach?${new URLSearchParams(place)}`);
+
+// -- a role that may reach one item too --------------------------------------------------------
+
+// Nobody changes the rights of a role they fill; a role that is off would get nothing.
+export async function loadRoles(ctx, me) {
+  const roles = await optional(ctx.json(`${CORE}/estate/roles`), []);
+  return roles.filter((role) => role.active && !role.assignments.some((a) => !a.ended_at && a.principal === me.id));
+}
+
+// What each choice takes. A role gets only what it does not have yet.
+const LEVELS = { read: { names: NAMES, read: READ }, both: { names: NAMES, read: READ, write: WRITE } };
+const missing = (level, can) => Object.entries(LEVELS[level]).filter(([what]) => !can.includes(what)).map(([, pattern]) => pattern);
+const canOf = (holders, id) => holders.find((one) => one.id === `role:${id}`)?.can || [];
+
+export function addRolePart(ctx, roles, { holders }) {
+  const { t } = ctx;
+  const free = roles.filter((role) => missing("both", canOf(holders, role.id)).length);
+  if (!free.length) return "";
+  return `<details class="mvd-mon-more"><summary>${esc(t("vault.reach.add"))}</summary><form class="mvd-route-form" data-reach-add>
+    <label class="ds-field"><span class="ds-label">${esc(t("agents.key.role"))}</span>
+    <select class="ds-select" name="role" required>${option("", t("vault.reach.choose"))}${free.map((role) => option(role.id, roleShown(role.name))).join("")}</select><span class="ds-hint">${esc(t("vault.reach.add_hint"))}</span></label>
+    <label class="ds-field"><span class="ds-label">${esc(t("vault.role.level"))}</span>
+    <select class="ds-select" name="level">${option("read", t("vault.can.read"))}${option("both", t("vault.can.both"))}</select></label>
+    <label class="ds-field"><span class="ds-label">${esc(t("access.mode"))}</span>
+    <select class="ds-select" name="mode">${MODES.map((m) => option(m, t(`access.mode.${m}_long`))).join("")}</select></label>
+    <span class="mvd-item__status" role="status"></span>
+    <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("access.right.give"))}</button></div></form></details>`;
+}
+
+// All of it or nothing: half a right would look like the whole one.
+async function giveAll(ctx, url, patterns, scope, mode) {
+  const given = [];
+  try {
+    for (const pattern of patterns) given.push((await send(ctx, url, "POST", { pattern, scope, mode })).id);
+  } catch (error) {
+    for (const id of given) await optional(send(ctx, `${CORE}/grants/${encodeURIComponent(id)}`, "DELETE"), null);
+    throw error;
+  }
+}
+
+/** ``run`` and ``done`` as in :func:`bindMove`; ``done`` gets the name of the role. */
+export function bindAddRole(ctx, box, place, run, done) {
+  const form = box.querySelector("[data-reach-add]");
+  form?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const { role, level, mode } = Object.fromEntries(new FormData(form));
+    run(async () => {
+      // Looked up now: what the role has, and where the item is, can be another since.
+      const [{ holders }, { items }] = await Promise.all([loadReach(ctx, place), ctx.json(`${API}/places?${new URLSearchParams({ folder: place.folder })}`)]);
+      const patterns = missing(level, canOf(holders, role));
+      const scope = items.find((one) => one.name === place.name)?.scope;
+      const status = form.querySelector("[role=status]");
+      if (!scope) return void (status.textContent = ctx.t("vault.error.not_found"));
+      if (!patterns.length) return void (status.textContent = ctx.t("vault.reach.has"));
+      try {
+        await giveAll(ctx, `${CORE}/estate/roles/${encodeURIComponent(role)}/grants`, patterns, scope, mode);
+      } catch (error) {
+        if (error.signin || needsPasskey(error)) throw error;
+        return void (status.textContent = givenError(ctx, error));
+      }
+      await done(form.elements.role.selectedOptions[0].text);
+    }, form);
+  });
+}
 
 // -- moving one item ----------------------------------------------------------------------------
 
@@ -229,15 +296,6 @@ export function bindRoleVault(ctx, change, url) {
   on("[data-vault-add]", "submit", (el, data) => {
     const at = data.get("scope");
     const patterns = [NAMES, READ, ...(data.get("level") === "both" ? [WRITE, ...(at === scope.dataset.whole ? [CREATE] : [])] : [])];
-    change(async () => {
-      const given = [];
-      try {
-        for (const pattern of patterns) given.push((await send(ctx, url, "POST", { pattern, scope: at, mode: data.get("mode") })).id);
-      } catch (error) {
-        // All of it or nothing: half a right would look like the whole one.
-        for (const id of given) await optional(send(ctx, grant(id), "DELETE"), null);
-        throw error;
-      }
-    }, "access.right.given");
+    change(() => giveAll(ctx, url, patterns, at, data.get("mode")), "access.right.given");
   });
 }

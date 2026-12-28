@@ -623,10 +623,10 @@ item names. Search looks in names and in the details of an item, never in values
 takes a name, a value and, if wanted, its details; MVD can make a strong password (24 letters and digits, in the browser).
 
 Each item has a page of its own, `#/vault?folder=F&item=N`; an old address goes on to the new one. It shows the details,
-with Copy for the user name, and the value and the notes only after a tap on Show; they hide themselves after a minute and are
+with Copy for the user name, since when the value is there ([as far as MVD knows](#what-to-look-at)), and the value and the notes only after a tap on Show; they hide themselves after a minute and are
 never kept when the page changes. Copy puts the value on the clipboard without showing it, and counts as a read like Show. Below
-stand changing the value or the details (an explicit Save; line breaks are kept), who used the item, who can
-reach it, moving it, and removing it to the bin. When the passkey sign-in is older than five minutes, the page asks
+stand changing the value or the details (an explicit Save; line breaks are kept), who used the item (to the hour), who can
+reach it, with a form that lets a role reach this one item (the same grants as on the page of the role), moving it, and removing it to the bin. When the passkey sign-in is older than five minutes, the page asks
 for a passkey confirmation in place and then repeats the step.
 
 The folder `mvd/` shows a shield and "Used by MVD itself": its item names without a page or Add,

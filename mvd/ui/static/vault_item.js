@@ -4,9 +4,9 @@
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 import { confirmPart, quietIcon, rights } from "/static/access.js";
-import { bindMove, loadReach, moveForm, reachPart } from "/static/vault_reach.js";
+import { addRolePart, bindAddRole, bindMove, loadReach, loadRoles, moveForm, reachPart } from "/static/vault_reach.js";
 import { REMOVE } from "/static/vault_bin.js";
-import { API, HIDE_AFTER_MS, bindFields, changedFields, confirmTop, copyLater, detailFields, errorText, fillPassword, itemLink, notice, passkeyStep, refused } from "/static/vault_step.js";
+import { API, HIDE_AFTER_MS, bindFields, changedFields, confirmTop, copyLater, detailFields, errorText, fillPassword, hourText, itemLink, notice, passkeyStep, refused } from "/static/vault_step.js";
 
 const NAMES = "security.folder.read";
 const post = (ctx, url, body) => ctx.json(url, { method: "POST", body: JSON.stringify(body) });
@@ -33,6 +33,14 @@ function factsPart(ctx, facts) {
   ].join("");
 }
 
+// Since when the value is there. It comes from the audit log, after the page itself.
+function sincePart(ctx, one, kind) {
+  const { t } = ctx;
+  const when = formatDay(one.since);
+  const old = one.old && kind !== "note" ? ` <strong>${esc(t("vault.item.unchanged"))}</strong>` : "";
+  return `<div class="mvd-fact" data-since><dt>${esc(t("vault.item.since"))}</dt><dd>${esc(one.exact ? when : t("vault.item.or_earlier", { when }))}${old}</dd></div>`;
+}
+
 // A value or the notes: hidden until asked for. `part` is value or notes.
 const secretPart = (ctx, part, label, copy) => {
   const { t } = ctx;
@@ -46,7 +54,7 @@ const usedPart = (ctx, one) => {
   const { t } = ctx;
   const text = { true: "vault.replace.has_new", false: "vault.replace.has_old" };
   const used = one?.used || [];
-  const lines = used.map((u) => `<li>${esc(t(text[u.new] || "vault.select.used_by", { name: u.name || t("vault.select.somebody"), when: formatDateTime(u.at) }))}</li>`);
+  const lines = used.map((u) => `<li>${esc(t(text[u.new] || "vault.select.used_by", { name: u.name || t("vault.select.somebody"), when: hourText(ctx, u.at) }))}</li>`);
   const waiting = used.filter((u) => u.new === false).length;
   const after = one?.replaced ? `<p>${esc(t("vault.replace.when", { when: formatDateTime(one.replaced) }))} ${used.length ? esc(t(waiting ? "vault.replace.waiting" : "vault.replace.all_new", { count: waiting })) : ""}</p>` : "";
   const old = (one?.old_addresses || []).map((o) => `${o.folder} / ${o.name}`).join(", ");
@@ -115,7 +123,7 @@ export async function showItem(ctx, ref, said = "") {
   const place = { folder: facts.folder, name: facts.name };
   // Asked for at its old address: the page goes on at the one it has now.
   if (place.folder !== ref.folder || place.name !== ref.name) return void location.replace(itemLink(place.folder, place.name));
-  const { may } = await rights(ctx);
+  const { me, may } = await rights(ctx);
   if (left()) return;
   const secretLabel = t(facts.kind === "login" ? "vault.item.password" : "vault.add.value");
   ctx.main.innerHTML = `<div class="mvd-vault mvd-vault-item">${back}
@@ -145,6 +153,11 @@ export async function showItem(ctx, ref, said = "") {
   const say = (row, text) => { (row?.querySelector(".mvd-item__status") || root.querySelector("#vault-status")).textContent = text; };
   const step = passkeyStep(ctx, root, { say, under: (row) => row });
   if (said) root.querySelector("#vault-status").focus();  // the page was drawn again
+  // Said late or not at all: the item can be used without it.
+  post(ctx, `${API}/secrets/uses`, { items: [place], replaced: true }).then(({ items }) => {
+    const list = root.querySelector(".mvd-facts");
+    if (items[0]?.since && list) list.insertAdjacentHTML("beforeend", sincePart(ctx, items[0], facts.kind));
+  }).catch(() => null);
   const again = (text) => (left() ? null : showItem(ctx, place, text));
 
   // Show, and hide again after a minute: the value, the notes or an earlier value.
@@ -311,9 +324,13 @@ export async function showItem(ctx, ref, said = "") {
       }, null, row));
     }
   });
-  onOpen("[data-reach]", async (box) => {
-    box.innerHTML = reachPart(ctx, await loadReach(ctx, place));
-  });
+  onOpen("[data-reach]", (box) => fillReach(box));
+  async function fillReach(box, said = "") {
+    const [reach, roles] = await Promise.all([loadReach(ctx, place), may("core.grant.manage") ? loadRoles(ctx, me) : []]);
+    if (box.contains(step.box)) step.drop();
+    box.innerHTML = `${reachPart(ctx, reach)}${addRolePart(ctx, roles, reach)}<span class="mvd-item__status" role="status">${esc(said)}</span>`;
+    bindAddRole(ctx, box, place, (what, one) => step.run(what, one, one), (name) => fillReach(box, t("vault.reach.given", { name })));
+  }
   onOpen("[data-move-box]", async (box) => {
     const answer = may(NAMES) ? await ctx.json(`${API}/folders`) : { folders: [place.folder], reserved: [] };
     box.innerHTML = moveForm(ctx, place.folder, place.name, answer.folders.filter((f) => !answer.reserved.includes(f)));

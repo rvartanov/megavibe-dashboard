@@ -99,6 +99,8 @@ try {
   await change.waitFor({ state: "hidden" }); // drawn again
   await said("shop saved.");
   await item.locator("[data-used]").getByText("Replaced on").waitFor();
+  const today = await page.evaluate(() => new Date().toLocaleDateString("en-GB").replaceAll("/", "-"));
+  assert.equal(await item.locator("[data-since] dd").innerText(), today);
 
   // The value it replaced: seen, and put back.
   await item.locator("[data-versions] summary").first().click();
@@ -151,6 +153,28 @@ try {
   await item.getByText("Not read by a program").waitFor();
   await item.locator("[data-reach] summary").click();
   await item.locator("[data-reach] li").first().waitFor();
+  // A role gets access to this one item, and to nothing next to it.
+  const give = item.locator("[data-reach-add]");
+  await item.locator("[data-reach] details summary").click();
+  await give.locator("[name=role]").selectOption({ label: "Wiki writer" });
+  // Refused halfway: what was given already is taken back.
+  const gone = [];
+  await page.route("**/api/core/grants/*", (route) => { gone.push(route.request().method()); return route.continue(); });
+  let asks = 0;
+  await page.route("**/api/core/estate/roles/*/grants", (route) => (++asks === 2 ? route.fulfill({ status: 400, json: { detail: "made up" } }) : route.continue()));
+  await give.locator("[type=submit]").click();
+  await give.getByText("made up").waitFor();
+  assert.deepEqual(gone, ["DELETE"]);
+  await page.unroute("**/api/core/estate/roles/*/grants");
+  await page.unroute("**/api/core/grants/*");
+  await picture("reach-add");
+  await give.locator("[type=submit]").click();
+  await item.getByText("Wiki writer can reach this now.").waitFor();
+  await item.locator("[data-reach] li").filter({ hasText: "Wiki writer" }).getByText("Read", { exact: false }).waitFor();
+  const reached = (name) => page.evaluate((one) => fetch(`/api/security/reach?${new URLSearchParams({ folder: "old", name: one })}`).then((r) => r.json()), name);
+  assert.deepEqual((await reached("shop")).holders.find((one) => one.name === "writer")?.can, ["names", "read"]);
+  assert.equal((await reached("test-key")).holders.some((one) => one.name === "writer"), false);
+  await picture("reach");
   await item.locator("[data-move-box] summary").click();
   await item.locator("[name=to_name]").fill("web-shop");
   await item.locator("[data-move] [type=submit]").click();
