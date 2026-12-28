@@ -70,7 +70,7 @@ export function addRolePart(ctx, roles, { holders }) {
     <label class="ds-field"><span class="ds-label">${esc(t("vault.role.level"))}</span>
     <select class="ds-select" name="level">${option("read", t("vault.can.read"))}${option("both", t("vault.can.both"))}</select></label>
     <label class="ds-field"><span class="ds-label">${esc(t("access.mode"))}</span>
-    <select class="ds-select" name="mode">${MODES.map((m) => option(m, t(`access.mode.${m}_long`))).join("")}</select></label>
+    <select class="ds-select" name="mode">${MODES.map((m) => option(m, t(`access.mode.${m}_long`))).join("")}</select><span class="ds-hint">${esc(t("vault.reach.mode_hint"))}</span></label>
     <span class="mvd-item__status" role="status"></span>
     <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("access.right.give"))}</button></div></form></details>`;
 }
@@ -86,12 +86,13 @@ async function giveAll(ctx, url, patterns, scope, mode) {
   }
 }
 
-/** ``run`` and ``done`` as in :func:`bindMove`; ``done`` gets the name of the role. */
+/** ``run`` and ``done`` as in :func:`bindMove`; ``done`` gets what to say. */
 export function bindAddRole(ctx, box, place, run, done) {
   const form = box.querySelector("[data-reach-add]");
   form?.addEventListener("submit", (event) => {
     event.preventDefault();
     const { role, level, mode } = Object.fromEntries(new FormData(form));
+    const name = form.elements.role.selectedOptions[0].text;  // another can be chosen meanwhile
     run(async () => {
       // Looked up now: what the role has, and where the item is, can be another since.
       const [{ holders }, { items }] = await Promise.all([loadReach(ctx, place), ctx.json(`${API}/places?${new URLSearchParams({ folder: place.folder })}`)]);
@@ -100,13 +101,18 @@ export function bindAddRole(ctx, box, place, run, done) {
       const status = form.querySelector("[role=status]");
       if (!scope) return void (status.textContent = ctx.t("vault.error.not_found"));
       if (!patterns.length) return void (status.textContent = ctx.t("vault.reach.has"));
+      let why = "";
       try {
         await giveAll(ctx, `${CORE}/estate/roles/${encodeURIComponent(role)}/grants`, patterns, scope, mode);
       } catch (error) {
         if (error.signin || needsPasskey(error)) throw error;
-        return void (status.textContent = givenError(ctx, error));
+        why = givenError(ctx, error);
       }
-      await done(form.elements.role.selectedOptions[0].text);
+      // What the role has now decides what is said: taking a part back can be refused too, and
+      // the item can have moved halfway.
+      const can = canOf((await loadReach(ctx, place)).holders, role);
+      if (why && missing(level, can).length === patterns.length) return void (status.textContent = why);
+      await done(missing(level, can).length ? `${why} ${ctx.t("vault.reach.half", { name })}`.trim() : ctx.t("vault.reach.given", { name }));
     }, form);
   });
 }

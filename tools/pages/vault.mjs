@@ -165,8 +165,16 @@ try {
   await give.locator("[type=submit]").click();
   await give.getByText("made up").waitFor();
   assert.deepEqual(gone, ["DELETE"]);
+  // Taking it back refused as well: the page says what is left, and the rest can be given after.
+  await page.unroute("**/api/core/grants/*");
+  asks = 0;
+  await page.route("**/api/core/grants/*", (route) => route.fulfill({ status: 403, json: { detail: "made up" } }));
+  await give.locator("[type=submit]").click();
+  await item.getByText("Wiki writer did not get all of it.").waitFor();
   await page.unroute("**/api/core/estate/roles/*/grants");
   await page.unroute("**/api/core/grants/*");
+  await item.locator("[data-reach] details summary").click();
+  await give.locator("[name=role]").selectOption({ label: "Wiki writer" });
   await picture("reach-add");
   await give.locator("[type=submit]").click();
   await item.getByText("Wiki writer can reach this now.").waitFor();
