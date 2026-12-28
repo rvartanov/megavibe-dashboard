@@ -331,6 +331,14 @@ class PasskeyFailed(PasskeyError):
         self.principal = principal  # who it was meant for, when known (for the audit log)
 
 
+class OtherPerson(PasskeyError):
+    """A good passkey, but not of the person whose step it was to confirm."""
+
+    def __init__(self, principal: Principal) -> None:
+        super().__init__("the passkey belongs to somebody else")
+        self.principal = principal  # whose it is, for the audit log
+
+
 class PasskeyNotAllowed(PasskeyError):
     """Only people have passkeys."""
 
@@ -561,8 +569,11 @@ class Passkeys:
         remember: bool = False,
         device: str = "",
         replaces: str | None = None,
+        confirms: str | None = None,
     ) -> tuple[str, Principal, datetime]:
-        """Check a sign-in answer: ``(session id, person, session expiry)``."""
+        """Check a sign-in answer: ``(session id, person, session expiry)``. With ``confirms``
+        (a principal id) only that person's passkey counts: for anybody else's no session
+        starts (:class:`OtherPerson`), so the one that is there stays."""
         text = _check_size(credential)
         try:
             parsed = parse_authentication_credential_json(text)
@@ -609,6 +620,8 @@ class Passkeys:
             ).rowcount
         if moved != 1:
             raise PasskeyFailed(owner)
+        if confirms is not None and owner.id != confirms:
+            raise OtherPerson(owner)
         try:
             return self._sessions.start(
                 str(row[6]), remember=remember, device=device, replaces=replaces

@@ -1054,6 +1054,7 @@
   "confirm_you.cancel": "Cancel",
   "confirm_you.failed": "Confirming with your passkey did not work. Try again, or sign in another way.",
   "confirm_you.other": "Sign in another way",
+  "confirm_you.other_person": "That passkey belongs to another account. Nothing changed: you are still signed in as yourself. Use a passkey of your own account.",
   "confirm_you.passkey": "Confirm with passkey",
   "confirm_you.title": "Confirm that it is you",
   "confirm_you.why": "This step needs a sign-in from the last few minutes.",

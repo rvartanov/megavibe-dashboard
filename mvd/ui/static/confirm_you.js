@@ -14,6 +14,9 @@ export function asksForYou(status, detail) {
   return CODES.has(detail?.code);
 }
 
+/** The text for a passkey that did not confirm: somebody else's, or ``other`` for the rest. */
+export const failedText = (error, other) => (error?.detail?.code === "other_person" ? "confirm_you.other_person" : other);
+
 /** t: texts. passkey(remember): sign in with a passkey. supported: whether this browser can.
  * Returns ask(remember), which gives "yes", "other" (another way to sign in) or "no". */
 export function bindConfirmYou({ t, passkey, supported }) {
@@ -55,9 +58,9 @@ export function bindConfirmYou({ t, passkey, supported }) {
         try {
           await passkey(remember);
           done("yes");
-        } catch {
+        } catch (error) {
           busy(false);
-          box.querySelector("[role=alert]").textContent = t("confirm_you.failed");
+          box.querySelector("[role=alert]").textContent = t(failedText(error, "confirm_you.failed"));
         }
       });
       box.showModal();

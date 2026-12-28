@@ -111,7 +111,7 @@ async function confirmWithPasskey() {
   const at = document.activeElement;
   document.body.inert = true;
   try {
-    await signInWithPasskey();
+    await confirmPasskey();
     await samePerson();
   } finally {
     document.body.inert = false;
@@ -119,7 +119,19 @@ async function confirmWithPasskey() {
   }
 }
 
-async function signInWithPasskey(remember = Boolean(me?.session?.remembered)) {
+// To confirm a step of the open page. The server takes only the passkey of whom the page is for;
+// when somebody else signed in in this browser meanwhile, the page starts again.
+async function confirmPasskey(remember) {
+  try {
+    await signInWithPasskey(remember, me.id);
+  } catch (error) {
+    if (error.detail?.code !== "other_session") throw error;
+    location.reload();
+    await new Promise(() => {});
+  }
+}
+
+async function signInWithPasskey(remember = Boolean(me?.session?.remembered), confirms = null) {
   const options = await json("/api/core/session/passkey/options", { method: "POST", keepOn401: true });
   const credential = await navigator.credentials.get({
     publicKey: {
@@ -134,6 +146,7 @@ async function signInWithPasskey(remember = Boolean(me?.session?.remembered)) {
     keepOn401: true,
     body: JSON.stringify({
       remember,
+      confirms,
       credential: {
         id: credential.id,
         rawId: toB64u(credential.rawId),
@@ -207,7 +220,7 @@ const methods = await fetch("/api/core/session/methods")
 const t = i18n.t;
 let me = null; // GET /api/core/me of who is signed in
 const main = document.getElementById("main");
-const confirmBox = bindConfirmYou({ t, passkey: signInWithPasskey, supported: passkeysSupported });
+const confirmBox = bindConfirmYou({ t, passkey: confirmPasskey, supported: passkeysSupported });
 // The choice of last time on this device, so a new sign-in here suggests the same.
 const REMEMBER_KEY = "mvd.remember";
 

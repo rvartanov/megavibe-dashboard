@@ -148,7 +148,23 @@ try {
     await copy("shop").getByText("Copied.").waitFor();
     assert.deepEqual(asked, ["test-key", "shop", "shop"]);
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), made);
-    // Somebody else's passkey: the page starts again, and nothing is read for them.
+    // Somebody else's passkey: MVD refuses it, the page says so and stays, and nothing is read.
+    asked.length = 0;
+    const sent = [];
+    await page.route("**/api/core/session/passkey", (route) => {
+      sent.push(route.request().postDataJSON().confirms);
+      return route.fulfill({ status: 409, json: { detail: { code: "other_person" } } });
+    }, { times: 1 });
+    await page.unroute("**/api/security/secrets/read");
+    await page.route("**/api/security/secrets/read", (route) => { asked.push("shop"); return route.fulfill(old403); });
+    await copy("shop").locator("[data-copy-item]").click();
+    await copy("shop").locator("[data-confirm]").click();
+    await pressed();
+    await page.getByText("belongs to another account").first().waitFor();
+    assert.deepEqual(asked, ["shop"]);
+    assert.equal(sent[0], (await page.evaluate(() => fetch("/api/core/me").then((r) => r.json()))).id);
+    assert.equal(await page.evaluate(() => document.body.inert), false);
+    // If it is somebody else after all, the page starts again.
     asked.length = 0;
     await copy("shop").locator("[data-copy-item]").click();
     await copy("shop").locator("[data-confirm]").click();
