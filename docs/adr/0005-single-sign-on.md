@@ -53,14 +53,15 @@ has its own login, its own passkeys and its own sign-out.
 7. **Agents are unchanged.** This is for people in a browser. Agents and AI services keep
    bearer tokens and OAuth for MCP; a service an agent calls gets its credential through a
    connection (ADR 0002), never through a person's sign-in.
-8. **Moving a service keeps the migration promise.** One service at a time: it gains the MVD
-   sign-in next to its own, the maintainer links each existing account to a principal once (no
-   automatic linking by e-mail), and only after the maintainer has used it does the old login
-   go off. Until then the old login keeps working.
-9. **One emergency door per service.** Because MVD becomes the single way in, each connected
-   service keeps one local emergency sign-in for the maintainer, off by default, enabled only
-   from the machine itself, and audited by the service. This is the only exception to "one
-   sign-in", and the runbook for each service says how to open and close it.
+8. **MVD is an option, next to another way in** (changed 28-12-2026; before, the old login went
+   off in the end). One service at a time gains the MVD sign-in next to its own. Each existing
+   account is linked to a principal once, by the person signed in to it (no automatic linking by
+   name or e-mail). The service's own sign-in keeps working, and a service that is not ready
+   stays as it is. [connect-app.md](../connect-app.md) says how.
+9. **A way in when MVD is down.** For a service with its own sign-in that is the other way in of
+   decision 8. A service without one, behind forward sign-in, keeps an emergency door for the
+   maintainer: off by default, enabled only from the machine itself, and visible in a log. The
+   [runbook](../emergency-door.md) says how to open and close it.
 10. **Keys and encryption.** ID tokens are signed with Ed25519 keys kept by `core` (private key
     encrypted at rest, rotated yearly, old key published until its tokens expired). When JOSE
     has a settled post-quantum signature (ML-DSA), MVD adds it next to Ed25519 (house rule on
@@ -76,6 +77,8 @@ has its own login, its own passkeys and its own sign-out.
 ## Consequences
 
 - One passkey and one sign-out for everything; access to a service is a visible grant in MVD.
+- Taking away the grant, or signing out of MVD, closes the way through MVD only. Who has an account
+  with its own sign-in at a service is kept out there.
 - MVD becomes a dependency for every connected service's sign-in. Health and backups of MVD
   matter more, and decision 9 keeps a way in when MVD is down.
 - A service that moves into MVD later simply drops its client registration.

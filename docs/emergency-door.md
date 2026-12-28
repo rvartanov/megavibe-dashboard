@@ -2,8 +2,9 @@
 
 [Nederlands](emergency-door.nl.md)
 
-MVD is the one way in to the services connected to it ([one sign-in](sso.md)). When MVD is
-down, nobody new gets in. So each connected service keeps one emergency door for the
+MVD is a way in to the services connected to it ([one sign-in](sso.md)). A service with a sign-in
+of its own keeps that ([connect-app.md](connect-app.md)): when MVD is down you use it, and need
+nothing of this page. A service for which MVD is the only way in keeps one emergency door for the
 maintainer ([ADR 0005](adr/0005-single-sign-on.md) decision 9): **closed by default, opened only
 on the machine itself, and visible in a log**. This page says how to make, use and close it.
 

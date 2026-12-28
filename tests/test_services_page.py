@@ -292,3 +292,76 @@ def test_services_from_before_get_no_name_or_address(core: Core) -> None:
 def test_the_page_is_valid_javascript() -> None:
     page = Path(__file__).parent.parent / "mvd" / "ui" / "static" / "services.js"
     subprocess.run(["node", "--check", str(page)], check=True, timeout=30)  # noqa: S607
+
+
+def test_connecting_says_what_the_app_needs_and_who_may_sign_in(
+    core: Core, client: TestClient
+) -> None:
+    _add(client, redirect_uris=[CALLBACK])
+    _add(client, "link")
+    path = f"{SERVICES}/svc/connect"
+    assert client.get(path).json() == {
+        "issuer": MVD,
+        "discovery": f"{MVD}/.well-known/openid-configuration",
+        "people": ["admin"],
+    }
+    may = core.identities.add("person-a", Kind.PERSON)
+    core.identities.add("person-b", Kind.PERSON)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    gone = core.identities.add("person-c", Kind.PERSON)
+    for who in (may, agent, gone):
+        core.permissions.grant(
+            who, by=_admin(core), bootstrap=True, pattern="core.service.use", scope="service:svc"
+        )
+    core.identities.set_active(gone.id, False)
+    assert client.get(path).json()["people"] == ["admin", "person-a"]
+    # A link has no sign-in to connect to, and an unknown service is not there.
+    assert client.get(f"{SERVICES}/link/connect").json()["issuer"] is None
+    assert client.get(f"{SERVICES}/nope/connect").status_code == 404
+    # Who has which rights is only for who may read that; without core.service.read: nothing.
+    reader = core.identities.add("reader", Kind.PERSON)
+    token = core.identities.issue_token(reader.id, "t")[1]
+    other = {"Authorization": f"Bearer {token}"}
+    assert client.get(path, headers=other).status_code == 403
+    core.permissions.grant(reader, by=_admin(core), bootstrap=True, pattern="core.service.read")
+    seen = client.get(path, headers=other).json()
+    assert (seen["issuer"], seen["people"]) == (MVD, None)
+
+
+@pytest.mark.parametrize(
+    ("params", "words"),
+    [
+        ({"client_id": "mvdsvc_<b>x</b>"}, "does not know this service"),
+        ({"redirect_uri": "https://evil.example.test/<script>"}, "an address that MVD does not"),
+        ({"state": "x" * 2001}, "cannot read"),
+    ],
+)
+def test_a_person_reads_why_a_sign_in_stops(
+    client: TestClient, params: dict[str, str], words: str
+) -> None:
+    made = _add(client, redirect_uris=[CALLBACK])
+    query = {"client_id": made["client_id"], "redirect_uri": CALLBACK, **params}
+    browser = {"Accept": "text/html,*/*;q=0.8", "Accept-Language": "en-GB,en;q=0.9"}
+    page = client.get("/oidc/authorize", params=query, headers=browser)
+    assert page.status_code == 400
+    assert "location" not in page.headers
+    assert page.headers["content-type"].startswith("text/html")
+    assert words in page.text
+    # Nothing of the request comes back, so nobody else can put words on MVD's page.
+    assert "evil" not in page.text
+    assert "<b>" not in page.text
+    dutch = client.get(
+        "/oidc/authorize", params=query, headers={**browser, "Accept-Language": "nl"}
+    )
+    assert '<html lang="nl">' in dutch.text
+    # A program still gets JSON.
+    plain = client.get("/oidc/authorize", params=query, headers={"Accept": "application/json"})
+    assert plain.status_code == 400
+    assert "detail" in plain.json()
+
+
+def test_an_expired_request_is_told_in_the_browser(client: TestClient) -> None:
+    browser = {"Accept": "text/html", "Accept-Language": "en"}
+    page = client.get("/oidc/resume?request=oidr_x", headers=browser)
+    assert page.status_code == 404
+    assert "took too long" in page.text

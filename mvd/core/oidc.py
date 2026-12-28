@@ -284,6 +284,11 @@ class KeyFileError(Exception):
     """The wrapping key file exists but is not a private 32-byte file of this user."""
 
 
+# Why a sign-in request is not followed: told to the person at MVD, never to the address.
+UNKNOWN_SERVICE = "unknown or disabled service"
+UNKNOWN_ADDRESS = "the redirect address is not one the service registered"
+
+
 class Need(StrEnum):
     """What the person still has to do before the service gets a code."""
 
@@ -976,11 +981,11 @@ class OIDC:
         """
         service = self.by_client(params.get("client_id", ""))
         if service is None or service.disabled:
-            raise RequestError("unknown or disabled service")
+            raise RequestError(UNKNOWN_SERVICE)
         redirect_uri = params.get("redirect_uri")
         # Exact match only, also on this computer: a registered service knows its address.
         if redirect_uri is None or redirect_uri not in service.redirect_uris:
-            raise RequestError("the redirect address is not one the service registered")
+            raise RequestError(UNKNOWN_ADDRESS)
         if "request" in params:
             raise OAuthError("request_not_supported", "request objects are not supported")
         if "request_uri" in params:

@@ -55,14 +55,16 @@ login, eigen passkeys en een eigen afmelding.
 7. **Agents blijven zoals ze zijn.** Dit is voor personen in een browser. Agents en AI-diensten
    houden bearer-tokens en OAuth voor MCP; een dienst die een agent aanroept krijgt zijn
    toegang via een koppeling (ADR 0002), nooit via de aanmelding van een persoon.
-8. **Verhuizen houdt de migratiebelofte.** Eén dienst tegelijk: hij krijgt de MVD-aanmelding
-   naast de eigen, de beheerder koppelt elk bestaand account één keer aan een principal (geen
-   automatische koppeling op e-mailadres), en pas als de beheerder het heeft gebruikt gaat de
-   oude login uit. Tot dan blijft de oude login werken.
-9. **Eén nooddeur per dienst.** Omdat MVD de enige ingang wordt, houdt elke gekoppelde dienst
-   één lokale noodaanmelding voor de beheerder, standaard uit, alleen aan te zetten vanaf de
-   machine zelf, en gelogd door de dienst. Dit is de enige uitzondering op "één aanmelding";
-   het draaiboek van elke dienst zegt hoe je hem opent en sluit.
+8. **MVD is een optie, naast een andere ingang** (gewijzigd 28-12-2026; eerder ging de oude login
+   uiteindelijk uit). Eén dienst tegelijk krijgt de MVD-aanmelding naast de eigen. Elk bestaand
+   account wordt één keer aan een principal gekoppeld, door de persoon die er is aangemeld (geen
+   automatische koppeling op naam of e-mailadres). De eigen aanmelding van de dienst blijft
+   werken, en een dienst die er niet klaar voor is blijft zoals hij is.
+   [connect-app.md](../connect-app.md) (Engels) zegt hoe.
+9. **Een ingang als MVD plat ligt.** Voor een dienst met een eigen aanmelding is dat de andere
+   ingang van besluit 8. Een dienst zonder, achter doorgestuurde aanmelding, houdt een nooddeur
+   voor de beheerder: standaard uit, alleen aan te zetten vanaf de machine zelf, en zichtbaar in
+   een logboek. Het [draaiboek](../emergency-door.nl.md) zegt hoe je hem opent en sluit.
 10. **Sleutels en versleuteling.** ID-tokens worden ondertekend met Ed25519-sleutels van
     `core` (privésleutel versleuteld opgeslagen, jaarlijks vernieuwd, de oude sleutel blijft
     gepubliceerd tot zijn tokens verlopen zijn). Zodra JOSE een vaste post-quantum handtekening
@@ -81,6 +83,8 @@ login, eigen passkeys en een eigen afmelding.
 
 - Eén passkey en één keer afmelden voor alles; toegang tot een dienst is een zichtbaar recht in
   MVD.
+- Het recht intrekken, of afmelden bij MVD, sluit alleen de weg via MVD. Wie bij een dienst een
+  account met een eigen aanmelding heeft, houd je daar buiten.
 - Elke gekoppelde dienst hangt voor zijn aanmelding af van MVD. Gezondheid en back-ups van MVD
   wegen zwaarder, en besluit 9 houdt een ingang open als MVD plat ligt.
 - Een dienst die later in MVD verhuist, laat zijn clientregistratie gewoon vallen.
