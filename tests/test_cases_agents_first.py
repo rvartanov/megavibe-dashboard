@@ -366,3 +366,42 @@ def test_the_net_goes_off_when_nobody_can_say_who_is_on_it(night: Night) -> None
     night.now += HOUR
     concierge.tell_case_news(night.core, broken, night.now)  # type: ignore[arg-type]
     assert len(night.mails) == 1
+
+
+def test_more_signals_neither_lose_a_question_nor_put_off_the_net(night: Night) -> None:
+    """After work that was done, the round begins at the first signal, not at the newest."""
+
+    def seen(at: str) -> None:
+        data = {"machine": "server-a", "last_seen": at}
+        night.core.events.publish("system.machine.silent", "operator:cli", data)
+
+    case = night.silent()
+    _close(night, _task(night, case), note="The plug is back in.")
+    night.now += MINUTE
+    for n in range(4):
+        seen(f"time {n}")
+        night.round(HOUR / 2)
+    ((subject, _),) = night.mails
+    assert subject.startswith("MVD: Needs attention")
+    night.cases.note(night.one, case, "Buy a new cable.", PERSON)
+    night.now += MINUTE
+    seen("today")
+    night.round()
+    assert night.mails[-1][0].startswith("MVD: You have to do something")
+    assert len(night.mails) == 2
+
+
+def test_a_case_opened_again_is_told_again(night: Night) -> None:
+    case = night.heard()
+    night.cases.close(night.one, case, "It was the test of today.")
+    night.round()
+    night.cases.reopen(night.boss, case, "It is still silent.")
+    night.round(HOUR - MINUTE)
+    assert len(night.mails) == 1
+    night.round()
+    assert night.mails[-1][0].startswith("MVD: Needs attention")
+    night.cases.close(night.one, case, "Now it was the cable.")
+    night.round()
+    night.round(HOUR)
+    assert "\nNow it was the cable." in night.mails[-1][1]
+    assert len(night.mails) == 3

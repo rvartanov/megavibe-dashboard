@@ -113,3 +113,12 @@ def test_words_of_an_agent_never_become_html(text: str) -> None:
 def test_a_note_full_of_spaces_is_read_at_once() -> None:
     assert readable(". " + " \t#" * 5000, "nl")
     assert parts("." + " " * 200_000 + "Oorzaak: x")["cause"] == "X"
+
+
+def test_a_name_written_with_other_letters_still_makes_a_mail() -> None:
+    assert parts("Solut\u0130on: restored.") == {FIX: "Restored."}
+
+
+@pytest.mark.parametrize("cut", ["https:`//example.test/path`", "www**.example.test**"])
+def test_markup_does_not_hide_an_address(cut: str) -> None:
+    assert "example.test" not in " ".join(readable(f"See {cut} now.", "en"))

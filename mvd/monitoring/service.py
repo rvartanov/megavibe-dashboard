@@ -44,6 +44,7 @@ from mvd.core.settings import (
     TopicStatus,
 )
 from mvd.monitoring import engine, first, notify, runner
+from mvd.monitoring.actions import INCIDENT_READ
 from mvd.monitoring.catalog import AlreadyInDatabase, Catalog, ImportReport, OtherList
 from mvd.monitoring.editor import EditError, Editor, Merge
 from mvd.monitoring.model import Observation, ObservationError, Status, worst
@@ -1218,6 +1219,8 @@ class Service:
                 continue
             told_at = self.ledger.told_at(found.id)
             care = cares.get(found.id) or self._on_it(found)
+            if not self._read_why():
+                found = replace(found, close_reason=None)
             decision = first.decide(found, notices, care, told_at, now)
             dropped += decision.drop
             if decision.send is None or decision.story is None:
@@ -1233,6 +1236,11 @@ class Service:
             ids = self.ledger.claim_notices([n.id for n in dropped], now, CLAIM_STALE)
             self.ledger.finish_notices(ids, now, sent=True, dropped=True)
         return due, stories
+
+    def _read_why(self) -> bool:
+        """Whether everyone the notices are for may read what somebody closed a problem with."""
+        allowed = self.core.permissions.allowed
+        return all(allowed(p, INCIDENT_READ) for p in self._people())
 
     def _ask(self, incident: Incident, now: datetime) -> list[Notice]:
         """A notice for an incident that people heard of before and that now waits for them."""

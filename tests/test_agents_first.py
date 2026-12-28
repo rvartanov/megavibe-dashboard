@@ -455,6 +455,21 @@ def test_words_go_only_to_who_may_read_them(estate: Estate) -> None:
     assert "WHO\none\nWhat was written about it is in MVD." in estate.last
 
 
+def test_the_word_it_was_closed_with_goes_only_to_who_may_read_problems(estate: Estate) -> None:
+    reader = estate.core.identities.add("person-b", Kind.PERSON)
+    confirm(estate.core, reader, "b@example.test")
+    estate.core.settings.save(
+        monitoring.service.RECIPIENTS, [estate.boss.id, reader.id], "person:maintainer"
+    )
+    estate.fail()
+    estate.heard()
+    estate.run("healthy")
+    estate.service.close_incident(1, "A private matter.", "agent:one")
+    estate.run()
+    assert estate.mails[-1].subject.endswith("Solved: Example web app")
+    assert "A private matter." not in estate.last
+
+
 def test_the_page_says_that_the_agents_look_first(estate: Estate) -> None:
     estate.fail()
     (row,) = estate.service.incidents()
