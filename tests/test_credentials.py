@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import base64
+import contextlib
+import sqlite3
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -22,6 +25,7 @@ from mvd.core.credentials import (
     totp_code,
 )
 from mvd.core.identity import Kind, Principal
+from mvd.core.sessions import SessionError
 
 MVD = "https://mvd.example.test"
 ORIGIN = {"Origin": MVD}
@@ -181,6 +185,62 @@ def test_a_change_voids_tickets_waiting_for_a_second_step(core: Core) -> None:
     core.credentials.set_password(who, "another long password")
     with pytest.raises(SignInFailed):
         core.credentials.second_step(ticket, phone.code())
+
+
+def test_a_password_changed_while_it_is_checked_gives_no_ticket(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    who, _ = ready(core)
+    verify = core.credentials._verify
+
+    def slow(*args: str) -> bool:
+        right = verify(*args)
+        core.credentials.set_password(who, "another long password")
+        return right
+
+    monkeypatch.setattr(core.credentials, "_verify", slow)
+    with pytest.raises(SignInFailed):
+        core.credentials.check_password("person-a", PASSWORD)
+    with core.store.reading() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM password_ticket").fetchone()[0] == 0
+
+
+def test_the_ticket_goes_together_with_the_new_session(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Else a new password in between would find neither, and the session would stay."""
+    _, phone = ready(core)
+    ticket, _, _ = core.credentials.check_password("person-a", PASSWORD)
+    issue = core.identities.issue_token
+    seen: list[int] = []
+
+    def watched(*args: Any) -> tuple[str, str]:
+        with contextlib.closing(sqlite3.connect(core.store.path)) as other:
+            seen.append(other.execute("SELECT COUNT(*) FROM password_ticket").fetchone()[0])
+        return issue(*args)
+
+    monkeypatch.setattr(core.identities, "issue_token", watched)
+    core.credentials.second_step(ticket, phone.code())
+    assert seen == [1]  # for everyone else it is still there
+    with core.store.reading() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM password_ticket").fetchone()[0] == 0
+
+
+def test_a_ticket_is_used_up_also_when_the_session_cannot_start(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, phone = ready(core)
+    ticket, _, _ = core.credentials.check_password("person-a", PASSWORD)
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise SessionError("no session")
+
+    monkeypatch.setattr(core.credentials._sessions, "start", refuse)
+    with pytest.raises(SignInFailed):
+        core.credentials.second_step(ticket, phone.code())
+    with core.store.reading() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM password_ticket").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM password_token").fetchone()[0] == 0
 
 
 def test_changing_the_password_ends_other_password_sessions(core: Core) -> None:

@@ -512,6 +512,12 @@ class Credentials:
         ticket = secrets.token_urlsafe(32)
         now = datetime.now(UTC)
         with self._store.transaction() as conn:
+            # Checking takes a moment; a password that was changed meanwhile no longer counts.
+            row = conn.execute(
+                "SELECT hash FROM person_password WHERE principal = ?", (person.id,)
+            ).fetchone()
+            if row is None or str(row[0]) != stored:
+                raise SignInFailed(person)
             conn.execute("DELETE FROM password_ticket WHERE expires_at < ?", (iso(now),))
             conn.execute(
                 "INSERT INTO password_ticket (hash, principal, expires_at) VALUES (?, ?, ?)",
@@ -552,9 +558,7 @@ class Credentials:
         if method == MAIL:
             if not self._mail_code_matches(key, principal_id, clean):
                 raise SignInFailed(person, self._failed(principal_id))
-            if not self._drop_ticket(key):
-                raise SignInFailed(person)  # another request used this ticket first
-            return self._start(person, MAIL, remember, device, replaces)
+            return self._start(key, person, MAIL, remember, device, replaces)
         with self._store.transaction() as conn:
             totp = conn.execute(
                 "SELECT secret, last_step FROM person_totp WHERE principal = ?", (principal_id,)
@@ -574,28 +578,34 @@ class Credentials:
                     step = None
         if step is None:
             raise SignInFailed(person, self._failed(principal_id))
-        if not self._drop_ticket(key):
-            raise SignInFailed(person)  # another request used this ticket first
-        return self._start(person, TOTP, remember, device, replaces)
+        return self._start(key, person, TOTP, remember, device, replaces)
 
     def _start(
-        self, person: Principal, second_step: str, remember: bool, device: str, replaces: str | None
+        self,
+        ticket: str,
+        person: Principal,
+        second_step: str,
+        remember: bool,
+        device: str,
+        replaces: str | None,
     ) -> tuple[str, Principal, datetime]:
+        """The session for a ticket, in one transaction: a new password or authenticator set
+        meanwhile either took the ticket away, or finds the token and ends it."""
         days = REMEMBER_DAYS if remember else TOKEN_DAYS
         try:
-            token_id, _ = self._identities.issue_token(person.id, "password sign-in", days)
-        except ValueError:
-            raise SignInFailed(person) from None
-        with self._store.transaction() as conn:
-            conn.execute(
-                "INSERT INTO password_token (token, principal, second_step) VALUES (?, ?, ?)",
-                (token_id, person.id, second_step),
-            )
-        try:
-            return self._sessions.start(
-                token_id, remember=remember, device=device, replaces=replaces
-            )
-        except SessionError:
+            with self._store.unit() as conn:
+                if not self._drop_ticket(ticket):
+                    raise SignInFailed(person)  # another request used it first, or it was ended
+                token_id, _ = self._identities.issue_token(person.id, "password sign-in", days)
+                conn.execute(
+                    "INSERT INTO password_token (token, principal, second_step) VALUES (?, ?, ?)",
+                    (token_id, person.id, second_step),
+                )
+                return self._sessions.start(
+                    token_id, remember=remember, device=device, replaces=replaces
+                )
+        except (ValueError, SessionError):
+            self._drop_ticket(ticket)  # undone with the rest; its code was right once
             raise SignInFailed(person) from None
 
     def _drop_ticket(self, key: str) -> bool:
