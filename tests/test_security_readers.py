@@ -28,6 +28,7 @@ from mvd.security.vault import Vault
 __all__ = ["client", "core", "settings", "vault"]  # fixtures
 
 PEOPLE, ROLES = "core.principal.read", "core.role.read"
+REMOVE, ERASE = "security.secret.remove", "security.secret.erase"
 
 
 def who(core: Core, name: str) -> Any:
@@ -88,3 +89,17 @@ def test_only_for_who_may_see_people_roles_and_the_item(
     blind = agent(core, "x-d", (PEOPLE, None), (ROLES, None))
     assert client.get(url, headers=blind).json() == {"items": [], "hidden": 1, "days": 30}
     assert client.get(f"{API}/readers/p_none", headers=blind).status_code == 404
+
+
+def test_a_new_item_at_the_address_of_an_erased_one_was_not_read(
+    core: Core, client: TestClient, vault: Vault
+) -> None:
+    program = agent(core, "agent-a", (READ, None))
+    assert read(client, program).status_code == 200
+    boss = person(core, client, LIST, PEOPLE, ROLES, REMOVE, ERASE)
+    item = client.post(f"{API}/secrets/remove", json=ITEM, headers=boss).json()["id"]
+    assert client.delete(f"{API}/bin/{item}", headers=boss).json() == {"erased": True}
+    vault.put(ITEM["folder"], ITEM["name"], "synthetic")
+    answer = client.get(f"{API}/readers/{who(core, 'agent-a').id}", headers=boss).json()
+    assert items(answer)[f"{ITEM['folder']}/{ITEM['name']}"] == (True, 0)
+    assert answer["hidden"] == 1

@@ -27,6 +27,7 @@ from mvd.core.identity import Kind, Principal
 from mvd.core.moves import forget
 from mvd.core.storage import Migration, utc_now
 from mvd.security.actions import SECRET_ERASE, SECRET_REMOVE, item_scope
+from mvd.security.reads import Reads
 from mvd.security.service import NotConfigured, Service, Settings
 from mvd.security.vault import BIN_FOLDER, DuplicateEntry, Vault, VaultError, VaultNotFound
 
@@ -256,7 +257,8 @@ class Bin:
 
     def _forget(self, conn: sqlite3.Connection, one: Binned) -> None:
         """Nothing of an erased item stays on its address or on its old ones, so whatever is
-        put there later starts afresh."""
+        put there later starts afresh. That it was read still counts, as of something gone."""
+        Reads(self._core).renamed(one.mark, f"gone:{secrets.token_hex(8)}")
         forget(self._core.permissions, one.scope)
         for mark, old in conn.execute(
             "SELECT mark, old FROM vault_alias WHERE now = ?", (one.mark,)

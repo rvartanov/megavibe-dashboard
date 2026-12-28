@@ -21,6 +21,6 @@ export async function readerPart(ctx, id) {
   const list = (some) => `<ul class="mvd-role__list">${some.map((one) => row(ctx, one)).join("")}</ul>`;
   const fold = (key, some) => (some.length ? `<details class="mvd-mon-more" data-${key}><summary>${esc(t(`vault.reader.${key}`, { count: some.length, days }))}</summary>${list(some)}</details>` : "");
   return `<section class="mvd-mon-section" data-reader><h2>${esc(t("vault.title"))}</h2>
-    ${read.length ? "" : `<p>${esc(t("vault.reader.none", { days }))}</p>`}${fold("read", read)}${fold("unread", rest)}
+    ${read.length || hidden ? "" : `<p>${esc(t("vault.reader.none", { days }))}</p>`}${fold("read", read)}${fold("unread", rest)}
     ${hidden ? `<p class="ds-muted">${esc(t("vault.reader.hidden", { count: hidden }))}</p>` : ""}</section>`;
 }
