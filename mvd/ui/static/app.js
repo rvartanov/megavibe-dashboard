@@ -43,7 +43,13 @@ sessionStorage.removeItem(OLD_TOKEN_KEY);
 const icons = new Map();
 applyStoredTheme();
 
+// How often this tab went to another address, also a link that signs somebody in. A step that waits
+// for a confirmation is done again only while this stands still: its page and its person are there.
+let moves = 0;
+window.addEventListener("hashchange", () => { moves += 1; });
+
 async function json(url, options = {}) {
+  const from = moves;
   const asker = me?.id;  // a confirmation later on is for whoever asked now
   if (options.method && options.method !== "GET") stepTaken();
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
@@ -67,7 +73,7 @@ async function json(url, options = {}) {
     const body = await response.json().catch(() => null);
     // A step (not a page that only reads) that needs a new sign-in: ask here, then do it again.
     if (options.method && !options.confirmed && asker && asksForYou(response.status, body?.detail)) {
-      if (await confirmYou(undefined, asker)) return json(url, { ...options, confirmed: true });
+      if (await confirmYou(undefined, asker) && moves === from) return json(url, { ...options, confirmed: true });
     }
     throw Object.assign(new Error(String(response.status)), { status: response.status, detail: body?.detail });
   }
@@ -112,10 +118,12 @@ async function confirmWithPasskey() {
   // Until it is known whose passkey it was, nothing here takes a tap: it would go under that name.
   const at = document.activeElement;
   const who = me.id;
+  const from = moves;
   document.body.inert = true;
   try {
     await confirmPasskey(undefined, who);
     await samePerson(who);
+    if (moves !== from) throw new Error("the page was left");
   } finally {
     document.body.inert = false;
     if (at?.isConnected) at.focus();

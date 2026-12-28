@@ -155,7 +155,8 @@ export async function showServices(ctx, open = "") {
   const rowOf = (name) => (name ? main.querySelector(`[data-service="${CSS.escape(name)}"]`) : null);
   // The answer shows next to the service it is about, or on top when there is none.
   const say = (text, name = "") => {
-    (rowOf(name)?.querySelector("[role=status]") || document.getElementById("services-status")).textContent = text;
+    const line = rowOf(name)?.querySelector("[role=status]") || document.getElementById("services-status");
+    if (line) line.textContent = text; // no line: the person went to another page meanwhile
   };
   const send = (path, method, body) =>
     json(`${API}${path}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
