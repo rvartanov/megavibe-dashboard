@@ -3391,6 +3391,7 @@
   "vault.look.why.short": "Shorter than 12 characters.",
   "vault.made": "A new password is filled in. It counts once you save it.",
   "vault.make": "Make a strong password",
+  "vault.make_words": "Make a password of Dutch words",
   "vault.move.accept": "Move and allow this",
   "vault.move.changes": "Whoever can reach it now still can. This would change for others:",
   "vault.move.done": "{name} is now at {place}.",

@@ -28,6 +28,11 @@ try {
   const add = folder.locator("[data-add]");
   assert.equal(await add.locator("[name=user]").isVisible(), false);
   await add.locator("[name=name]").fill("shop");
+  await add.locator("[data-make-words]").click();
+  const words = await add.locator("[name=secret]").inputValue();
+  assert.match(words, /^[a-z]{4,8}(-[a-z]{4,8}){6}$/);
+  await add.locator("[data-make-words]").click();
+  assert.notEqual(await add.locator("[name=secret]").inputValue(), words);
   await add.locator("[data-make]").click();
   const made = await add.locator("[name=secret]").inputValue();
   assert.match(made, /^[A-Za-z2-9]{24}$/);
@@ -509,6 +514,10 @@ try {
   const take = page.locator("[data-take]");
   await take.locator("summary").click();
   await take.locator("[data-make]").click();
+  await take.locator("[type=checkbox]").check();
+  await take.locator("[data-make-words]").click();
+  assert.equal(await take.locator("[type=checkbox]").isChecked(), false); // a new one is not kept yet
+  assert.match(await take.locator("[name=secret]").inputValue(), /^([a-z]+-){6}[a-z]+$/);
   await take.locator("[type=checkbox]").check();
   await take.locator("[type=submit]").click();
   const save = take.locator("a[download]");

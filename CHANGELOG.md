@@ -158,6 +158,8 @@
 - Eén pagina Wie komt in de plaats van Agents en Mensen: mensen, AI's en programma's, en machines in één lijst. Wie uit staat of geen werkende koppeling heeft staat ingeklapt met een aantal, en wie 90 dagen niet is gebruikt krijgt een waarschuwing. Oude adressen komen hier uit (ADR 0028).
 - The page of a role says in plain words what whoever has it may do, and who that is; setting the rights comes below. The Access tab of a machine shows who can reach it, what they may do there and through what (ADR 0028).
 - De pagina van een rol zegt in gewone woorden wat iemand met die rol mag, en wie dat zijn; het instellen van de rechten staat eronder. Het tabblad Toegang van een machine toont wie erbij kan, wat die daar mag en waardoor (ADR 0028).
+- The vault can also make a password of seven common Dutch words, for a password that has to be typed. The button is next to the one for a random password (#344).
+- De kluis kan ook een wachtwoord van zeven gewone Nederlandse woorden maken, voor een wachtwoord dat je moet overtypen. De knop staat naast die voor een willekeurig wachtwoord (#344).
 
 ## 0.0.1-alpha.1 - 23-12-2026
 - MVD has version numbers from now on, and release steps: `docs/releases.md` (#236). The first is 0.0.1-alpha.1, shown in Settings > About.

@@ -623,7 +623,10 @@ both. A new grant has mode `free` unless you choose another. The hard limits tha
 
 `#/vault` in the dashboard (menu Vault; the old `#/security` goes there) shows the folders a person may see, each with how many items they may see in it, and, when a folder opens, its
 item names. Search looks in names and in the details of an item, never in values or notes. Adding an item
-takes a name, a value and, if wanted, its details; MVD can make a strong password (24 letters and digits, in the browser).
+takes a name, a value and, if wanted, its details; MVD can make a strong password, in the browser: 24 letters and digits
+(about 140 bits), or, for a password that has to be typed, seven common Dutch words with a hyphen between them (77 bits). The 2048 words are in
+`mvd/ui/static/vault_words.js`; they were chosen for MVD, so no licence of a word list applies. A service that asks for a capital or a digit, or that
+takes fewer than 62 characters, may need the first kind.
 Add an item at the top of the page asks first where it belongs, and proposes the folder of each role (`roles/<role>`, made on the way). That gives
 the role no right: access is given on the page of the item, which opens next.
 

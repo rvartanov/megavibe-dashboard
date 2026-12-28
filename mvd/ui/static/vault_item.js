@@ -6,7 +6,7 @@ import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 import { confirmPart, quietIcon, rights } from "/static/access.js";
 import { addRolePart, bindAddRole, bindMove, loadReach, loadRoles, moveForm, reachPart } from "/static/vault_reach.js";
 import { REMOVE } from "/static/vault_bin.js";
-import { API, HIDE_AFTER_MS, bindFields, changedFields, confirmTop, copyLater, detailFields, errorText, fillPassword, hourText, itemLink, notice, passkeyStep, refused } from "/static/vault_step.js";
+import { API, HIDE_AFTER_MS, MAKES, bindFields, changedFields, confirmTop, copyLater, detailFields, errorText, fillPassword, hourText, itemLink, makeButtons, notice, passkeyStep, refused } from "/static/vault_step.js";
 
 const NAMES = "security.folder.read";
 const post = (ctx, url, body) => ctx.json(url, { method: "POST", body: JSON.stringify(body) });
@@ -88,7 +88,7 @@ function replaceForm(ctx, facts) {
   const site = facts.address ? ` ${addressPart(facts.address)}` : "";
   return `${open}<ol class="mvd-replace">
     <li><strong>${esc(t("vault.replace.who"))}</strong><div data-who aria-live="polite"></div><p>${esc(t(facts.notes ? "vault.replace.by_hand_notes" : "vault.replace.by_hand"))}</p></li>
-    <li><strong>${esc(t("vault.replace.make"))}</strong>${field}<div class="mvd-form-actions"><button class="ds-btn" type="button" data-make>${esc(t("vault.make"))}</button>${button(t("vault.copy"), "data-copy-new", `${t("vault.copy")}: ${t("vault.new_value")}`)}</div></li>
+    <li><strong>${esc(t("vault.replace.make"))}</strong>${field}<div class="mvd-form-actions">${makeButtons(ctx)}${button(t("vault.copy"), "data-copy-new", `${t("vault.copy")}: ${t("vault.new_value")}`)}</div></li>
     <li><strong>${esc(t("vault.replace.set"))}</strong>${site}<p>${esc(t("vault.replace.set_text"))}</p></li>
     <li><strong>${esc(t("vault.replace.save"))}</strong><p>${esc(t("vault.replace.save_text"))}</p>${save}</li></ol></form>`;
 }
@@ -250,10 +250,12 @@ export async function showItem(ctx, ref, said = "") {
   }
   if (form("details")) {
     bindFields(form("details"));
-    root.querySelector("[data-make]")?.addEventListener("click", () => {
-      fillPassword(form("new-value").elements.secret);
-      say(form("new-value"), t("vault.made"));
-    });
+    for (const one of root.querySelectorAll(MAKES)) {
+      one.addEventListener("click", () => {
+        fillPassword(form("new-value").elements.secret, one);
+        say(form("new-value"), t("vault.made"));
+      });
+    }
     root.querySelector("[data-copy-new]")?.addEventListener("click", async () => {
       const { value } = form("new-value").elements.secret;
       if (!value) return say(form("new-value"), t("vault.replace.empty"));
