@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- ChatGPT can connect to MVD again: an AI service that prefers another way to prove itself, but also lists the one MVD uses, is no longer refused as an "unknown client". The log on the machine says why MVD does refuse one.
+- ChatGPT kan weer met MVD verbinden: een AI-dienst die zich liever anders bewijst, maar ook de manier van MVD noemt, wordt niet meer geweigerd als "unknown client". In het logboek op de machine staat waarom MVD er wel een weigert.
 - The page of a vault item starts with its value and Copy, and says without a tap which folder it is in and which program read it last. From there you go back to the list with what you typed (#329).
 - De pagina van een kluisitem begint met de waarde en Kopiëren, en zegt zonder tikken in welke map het staat en welk programma het als laatste las. Vandaar ga je terug naar de lijst met wat je had getypt (#329).
 - The Vault page opens on all your items in one list, with kind, user name and what it is for. The list narrows while you type, and Copy stands on the row. The folders have a tab of their own (#329).

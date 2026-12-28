@@ -35,6 +35,8 @@ MCP_HEADERS = {
 DOC_URL = "https://client.example.test/oauth/client.json"
 CALLBACK = "https://client.example.test/callback"
 DOCUMENTS: dict[str, Any] = {}
+JWT_BEARER = "urn:ietf:params:oauth:grant-type:jwt-bearer"
+ASSERTION = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 
 
 def fake_fetch(url: str) -> bytes:
@@ -449,6 +451,74 @@ def test_an_untrusted_client_or_redirect_is_never_redirected_to(client: TestClie
 def test_a_metadata_document_must_name_itself(core: Core, client: TestClient) -> None:
     DOCUMENTS[DOC_URL]["client_id"] = "https://client.example.test/other.json"
     assert _authorize(client).status_code == 400
+
+
+# What a client that serves many servers publishes: it prefers a signed proof, and can do without.
+MANY_WAYS: dict[str, Any] = {
+    "client_uri": "https://client.example.test/",
+    "client_ip_ranges_uri": "https://client.example.test/ranges.json",
+    "logo_uri": "https://client.example.test/logo.png",
+    "token_endpoint_auth_method": "private_key_jwt",
+    "token_endpoint_auth_methods_supported": ["none", "private_key_jwt"],
+    "grant_types": ["authorization_code", "refresh_token", JWT_BEARER],
+    "response_types": ["code"],
+    "token_endpoint_auth_signing_alg": "RS256",
+    "jwks_uri": "https://client.example.test/jwks.json",
+}
+
+
+def test_a_client_that_can_also_do_without_a_secret_connects(
+    core: Core, client: TestClient
+) -> None:
+    DOCUMENTS[DOC_URL].update(MANY_WAYS)
+    admin = _admin(core)
+    _signed_in(client, admin)
+    code, verifier = _consent(client, admin, _role(client))
+    # It may send its proof anyway. MVD never checks it, so it neither helps nor harms: the
+    # PKCE verifier decides, as for every other client.
+    proof = {"client_assertion_type": ASSERTION, "client_assertion": "a.b." + "c" * 1500}
+    fields = {"grant_type": "authorization_code", "code": code, "redirect_uri": CALLBACK}
+    answer = _token(client, **fields, code_verifier=verifier, **proof)
+    assert answer.status_code == 200, answer.text
+    again = {"grant_type": "refresh_token", "refresh_token": answer.json()["refresh_token"]}
+    renewed = _token(client, **again, **proof)
+    assert renewed.status_code == 200, renewed.text
+    token = renewed.json()["refresh_token"]
+    ended = client.post(
+        "/oauth/revoke", data={"client_id": DOC_URL, "token": token, **proof}, headers=FORM
+    )
+    assert ended.status_code == 200
+    gone = _token(client, grant_type="refresh_token", refresh_token=token, **proof)
+    assert gone.json()["error"] == "invalid_grant"
+
+
+def test_a_signed_proof_never_replaces_the_verifier(core: Core, client: TestClient) -> None:
+    DOCUMENTS[DOC_URL].update(MANY_WAYS)
+    admin = _admin(core)
+    _signed_in(client, admin)
+    code, _ = _consent(client, admin, _role(client))
+    proof = {"client_assertion_type": ASSERTION, "client_assertion": "a.b.c"}
+    fields = {"grant_type": "authorization_code", "code": code, "redirect_uri": CALLBACK}
+    assert _token(client, **fields, **proof).json()["error"] == "invalid_grant"
+    # The document names this grant; MVD does not serve it.
+    refused = _token(client, grant_type=JWT_BEARER, assertion="a.b.c", **proof)
+    assert refused.json()["error"] == "unsupported_grant_type"
+
+
+@pytest.mark.parametrize("listed", [None, [], ["private_key_jwt"], "none", {"none": 1}])
+def test_a_client_that_needs_another_proof_is_refused_and_the_log_says_why(
+    client: TestClient, caplog: pytest.LogCaptureFixture, listed: object
+) -> None:
+    DOCUMENTS[DOC_URL].update({**MANY_WAYS, "token_endpoint_auth_methods_supported": listed})
+    answer = _authorize(client)
+    assert answer.status_code == 400
+    assert answer.json() == {"detail": "unknown client"}
+    assert "only public clients" in caplog.text
+
+
+def test_registering_still_asks_for_a_client_without_a_secret(client: TestClient) -> None:
+    body = {**MANY_WAYS, "client_name": "x", "redirect_uris": [CALLBACK]}
+    assert client.post("/oauth/register", json=body).status_code == 400
 
 
 def test_other_request_errors_go_back_to_the_client(client: TestClient) -> None:
