@@ -4,6 +4,7 @@ them, its old hub keys, and what waits for it. Its messages stay under its name.
 from __future__ import annotations
 
 from mvd.core.context import Core
+from mvd.core.identity import Principal
 from mvd.core.removal import Leaving
 from mvd.core.storage import Store, utc_now
 
@@ -43,7 +44,7 @@ def leaving(core: Core) -> Leaving:
             ).fetchone()
         return {"messages": int(row[0])}
 
-    def clear(agent: str) -> None:
+    def clear(agent: str, by: Principal) -> None:
         with store.unit() as conn:
             for sql in _CLEAR:
                 conn.execute(sql, {"id": agent, "now": utc_now()})

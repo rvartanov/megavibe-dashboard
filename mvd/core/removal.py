@@ -49,9 +49,9 @@ def _nothing(_: str) -> dict[str, int]:
 class Leaving:
     """What one domain holds of an agent, by principal id. ``goes`` and ``stays`` count it for
     the overview (names under ``removal.goes.`` and ``removal.stays.``), ``refuses`` gives the
-    code of a reason to keep the agent, and ``clear`` takes away what goes, inside the
-    transaction of the removal. ``last`` is for what lies outside the database and cannot be
-    rolled back: it can be done again, and ``blocked`` gives the code of why it cannot be done
+    code of a reason to keep the agent, and ``clear`` takes away what goes, inside the transaction
+    of the removal, with who removes it. ``last`` is for what lies outside the database and cannot
+    be rolled back: it can be done again, and ``blocked`` gives the code of why it cannot be done
     now, so that this is known before anything goes. ``works_in`` is for the agent MVD itself
     works as: the assignment it works in now, None when it cannot."""
 
@@ -59,7 +59,7 @@ class Leaving:
     stays: Callable[[str], Mapping[str, int]] = _nothing
     refuses: Callable[[str], str | None] = lambda _: None
     blocked: Callable[[str], str | None] = lambda _: None
-    clear: Callable[[str], None] = lambda _: None
+    clear: Callable[[str, Principal], None] = lambda _, by: None
     last: Callable[[str], None] = lambda _: None
     works_in: Callable[[str], str | None] = lambda _: None
 
@@ -157,7 +157,7 @@ def remove(core: Core, principal_id: str, by: Principal) -> Principal:
             raise RemovalError(refused or UNKNOWN)
         parts = _parts(core)
         for part in parts:
-            part.clear(agent.id)
+            part.clear(agent.id, by)
         _clear(conn, agent.id, by)
         conn.execute(
             "UPDATE principal SET removed_at = ?, active = 0, connection_of = NULL,"
