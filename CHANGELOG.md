@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- The page of a vault item starts with its value and Copy, and says without a tap which folder it is in and which program read it last. From there you go back to the list with what you typed (#329).
+- De pagina van een kluisitem begint met de waarde en Kopiëren, en zegt zonder tikken in welke map het staat en welk programma het als laatste las. Vandaar ga je terug naar de lijst met wat je had getypt (#329).
 - The Vault page opens on all your items in one list, with kind, user name and what it is for. The list narrows while you type, and Copy stands on the row. The folders have a tab of their own (#329).
 - De pagina Kluis opent met al je items in één lijst, met soort, gebruikersnaam en waarvoor het is. De lijst wordt korter terwijl je typt, en Kopiëren staat op de regel. De mappen hebben een eigen tabblad (#329).
 - The Vault page has a tab Upkeep for what is for once in a while: what to look at, arranging by role, import, export, the bin and old addresses. The folders have the first tab to themselves (#329).
