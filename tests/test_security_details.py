@@ -256,6 +256,7 @@ def test_what_is_not_sent_stays_and_an_empty_text_clears(core: Core, client: Tes
     assert describe(client, auth, secret="x").status_code == 422
     assert describe(client, auth, kind="key").status_code == 200
     assert details(client, auth).json()["user"] == ""  # only a login has one
+    assert any(e.target.endswith("details kind,user") for e in AuditChain(core.store).entries())
 
 
 def test_the_log_says_which_fields_and_not_what_is_in_them(core: Core, client: TestClient) -> None:

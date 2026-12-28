@@ -159,6 +159,8 @@ def test_what_goes_goes_and_what_it_wrote_stays(core: Core, client: TestClient) 
         assert conn.execute("SELECT COUNT(*) FROM oauth_access").fetchone()[0] == 0
         assert conn.execute("SELECT revoked_at FROM comm_hub_token").fetchone()[0] is not None
         assert conn.execute("SELECT status FROM docs_proposal").fetchone()[0] == "withdrawn"
+        step = conn.execute("SELECT author FROM docs_proposal_step WHERE kind = 'withdrawn'")
+        assert [r[0] for r in step] == [admin.id]  # who removed it, not the agent itself
         assert conn.execute("SELECT status FROM approval").fetchone()[0] == "rejected"
         asked = conn.execute("SELECT status, closed_how FROM comm_request").fetchone()
         assert tuple(asked) == ("pending", "withdrawn")  # never a yes

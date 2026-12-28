@@ -102,9 +102,10 @@ export function passkeyStep(ctx, root, { say, under }) {
     const form = retryForm;
     const row = retryRow;
     drop();
-    say(row, ctx.t("vault.confirm.done"));
     // Never repeat a write whose form was closed or emptied since.
-    if (step && (!form || (form.isConnected && !form.hidden))) await run(step, form, row);
+    const there = step && (!form || (form.isConnected && !form.hidden));
+    say(row, ctx.t(there ? "vault.confirm.done" : "vault.confirm.stopped"));
+    if (there) await run(step, form, row);
   });
   return { run, drop, box, waitsFor: (form) => retryForm === form };
 }

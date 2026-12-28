@@ -517,7 +517,7 @@ def leaving(core: Core) -> Leaving:
             row = conn.execute(f"SELECT COUNT(*) {where}", (agent,)).fetchone()
         return {"dropboxes": int(row[0])}
 
-    def clear(agent: str) -> None:
+    def clear(agent: str, by: Principal) -> None:
         with core.store.unit() as conn:
             conn.execute(f"DELETE {where}", (agent,))
 

@@ -84,12 +84,14 @@ def describe(core: Core, who: Principal, places: Places, wanted: Details) -> dic
     sent = wanted.model_dump(exclude={"folder", "name"}, exclude_none=True)
     if not sent:
         raise ValueError("nothing to change")
-    what = f"details {','.join(sorted(sent))}"
     notes = sent.pop("secret_notes", None)
     # Before anything is asked: an approver never reads what is refused after the yes.
     changes = check(sent)
     if notes is not None:
         check_notes(notes)
+    # With what goes along: another kind than a login empties the user name.
+    fields = {*changes, *([] if notes is None else ["secret_notes"])}
+    what = f"details {','.join(sorted(fields))}"
 
     def step(place: Place) -> None:
         def run() -> None:

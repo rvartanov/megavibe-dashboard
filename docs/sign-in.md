@@ -29,7 +29,8 @@ People sign in to MVD in one of these ways (ADR 0001, ADR 0010):
   It needs no mail, link or internet, so it is the way back in for the addresses at home too. Run it as
   MVD's own user, in a terminal. Where `sudo` records what is typed or shown (`log_input`,
   `log_output`), the password or the authenticator key ends up in that recording: start it there from a
-  shell that is not recorded.
+  shell that is not recorded. It stops, with nothing changed, where the terminal cannot hide what
+  is typed.
 - **A first link from a maintainer.** `POST /api/core/principals/{id}/link` makes the same
   kind of one-time link, as Who › Add person and the page of a person do, for another
   person who cannot sign in yet (no passkey, password,

@@ -14,6 +14,7 @@ import contextlib
 import getpass
 import sqlite3
 import sys
+import warnings
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -118,7 +119,13 @@ def _unknown(name: str, lang: str) -> Refused:
 
 
 def _ask(key: str, lang: str) -> str:
-    return getpass.getpass(i18n.translate(key, lang) + " ")
+    # Where the terminal cannot hide what is typed, getpass would ask it visibly.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            return getpass.getpass(i18n.translate(key, lang) + " ")
+        except getpass.GetPassWarning:
+            raise Refused(i18n.translate("cli.password.visible", lang)) from None
 
 
 def _new_password(lang: str) -> str:

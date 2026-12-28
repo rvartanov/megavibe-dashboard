@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -47,7 +48,7 @@ def fake(tmp_path: Path) -> Path:
 
 
 def fill(fake: Path, address: str, *, path: bool = True) -> subprocess.CompletedProcess[str]:
-    helper = f"{SCRIPT} {URL} {fake / 'agent.token'} write"
+    helper = f"{shlex.quote(str(SCRIPT))} {URL} {shlex.quote(str(fake / 'agent.token'))} write"
     git = shutil.which("git") or "git"
     settings = [
         "credential.helper=",

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import getpass
 import io
 import re
 import sqlite3
 import time
+import warnings
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -331,6 +333,20 @@ def test_the_key_never_goes_into_a_file(
     monkeypatch.setattr("sys.stdout", io.StringIO())
     monkeypatch.setattr("getpass.getpass", lambda _: NEW)
     assert run(data) == 1
+
+
+def test_a_terminal_that_cannot_hide_the_answer_stops_it(
+    core: Core, data: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def visible(_: str) -> str:
+        warnings.warn("Can not control echo on the terminal.", getpass.GetPassWarning, stacklevel=2)
+        return NEW
+
+    with_authenticator(core)
+    monkeypatch.setattr(cli_password, "_terminal", lambda: True)
+    monkeypatch.setattr("getpass.getpass", visible)
+    assert run(data) == 1
+    assert "cannot hide" in capsys.readouterr().err
 
 
 def test_a_typing_error_may_be_tried_again(

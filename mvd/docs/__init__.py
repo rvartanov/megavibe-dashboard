@@ -151,10 +151,10 @@ def leaving(core: Core) -> Leaving:
             ).fetchone()
         return {"proposals": int(row[0])}
 
-    def clear(agent: str) -> None:
+    def clear(agent: str, by: Principal) -> None:
         who = core.identities.get(agent)
         if who is not None:
-            Proposals(core.store).withdraw_all(who, "agent removed")
+            Proposals(core.store).withdraw_all(who, by, "agent removed")
 
     def stays(agent: str) -> dict[str, int]:
         with core.store.reading() as conn:
