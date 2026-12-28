@@ -34,6 +34,7 @@ import { showApprovals } from "/static/approvals.js";
 import { showReception } from "/static/reception.js";
 import { bindPageTools } from "/static/page_tools.js";
 import { inBackground, keepLive } from "/static/live.js";
+import { pageFor, personHeader, somebodyElse } from "/static/page_person.js";
 import { keepRelease, pageLeft, stepTaken } from "/static/new_release.js";
 import { loadWaiting, waitingCount } from "/static/waiting.js";
 
@@ -52,7 +53,7 @@ async function json(url, options = {}) {
   const from = moves;
   const asker = me?.id;  // a confirmation later on is for whoever asked now
   if (options.method && options.method !== "GET") stepTaken();
-  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  const headers = { "Content-Type": "application/json", ...personHeader(), ...(options.headers || {}) };
   const response = await fetch(url, { ...options, headers });
   if (response.status === 401 && !options.keepOn401) throw Object.assign(new Error("signin"), { signin: true });
   if (response.status === 202) {
@@ -71,6 +72,10 @@ async function json(url, options = {}) {
   if (!response.ok) {
     // A domain may answer with {detail: {code, ...}}; keep it so the page can say why.
     const body = await response.json().catch(() => null);
+    if (somebodyElse(response.status, body?.detail)) {
+      location.reload();
+      return new Promise(() => {});  // nothing of this page goes on
+    }
     // A step (not a page that only reads) that needs a new sign-in: ask here, then do it again.
     if (options.method && !options.confirmed && asker && asksForYou(response.status, body?.detail)) {
       if (await confirmYou(undefined, asker) && moves === from) return json(url, { ...options, confirmed: true });
@@ -130,17 +135,8 @@ async function confirmWithPasskey() {
   }
 }
 
-// To confirm a step of the open page. The server takes only the passkey of whom the page is for;
-// when somebody else signed in in this browser meanwhile, the page starts again.
-async function confirmPasskey(remember, who) {
-  try {
-    await signInWithPasskey(remember, who);
-  } catch (error) {
-    if (error.detail?.code !== "other_session") throw error;
-    location.reload();
-    await new Promise(() => {});
-  }
-}
+// To confirm a step of the open page: the server takes only the passkey of whom the page is for.
+const confirmPasskey = (remember, who) => signInWithPasskey(remember, who);
 
 async function signInWithPasskey(remember = Boolean(me?.session?.remembered), confirms = null) {
   const options = await json("/api/core/session/passkey/options", { method: "POST", keepOn401: true });
@@ -815,6 +811,7 @@ function bindConcierge() {
 async function start() {
   const [person, menu] = await Promise.all([json("/api/core/me"), json("/api/core/nav"), loadDisplayNames(json)]);
   me = person;
+  pageFor(person.id);
   useLanguage(person.language);
   await renderNav(menu);
   setSignedIn(person, menu);

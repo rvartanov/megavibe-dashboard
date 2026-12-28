@@ -24,6 +24,7 @@ from mvd.core.web import (
     CallerDep,
     audit_refusal,
     core_of,
+    page_person,
     perform,
     require_same_origin,
     strong_sign_in,
@@ -36,6 +37,7 @@ def person_in_browser(request: Request) -> Principal:
     core = core_of(request)
     if request.headers.get("authorization") is not None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, SIGN_IN_AGAIN)
+    page_person(request)
     sid = request.cookies.get(COOKIE)
     live = core.sessions.lookup(sid) if sid else None
     if live is None:

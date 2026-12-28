@@ -3,6 +3,7 @@
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
 import { remembered } from "/static/account_menu.js";
+import { personHeader } from "/static/page_person.js";
 import { follow, loudness, pcm16, putIn } from "/static/voice_sound.js";
 
 const API = "/api/ai/voice";
@@ -287,7 +288,7 @@ function sayThere(text, source, then) {
   const ask = async (again) => {
     const response = await fetch(`${API}/aloud?${new URLSearchParams({ source })}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...personHeader() },
       body: JSON.stringify({ text }),
       signal: stop.signal,
     });

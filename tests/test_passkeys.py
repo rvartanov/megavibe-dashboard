@@ -426,8 +426,38 @@ def test_a_page_of_somebody_who_is_gone_confirms_nothing(core: Core) -> None:
     second, other = signed_in(core, "person-b")
     refused = confirm(second, mine, who.id)
     assert refused.status_code == 409
-    assert refused.json()["detail"] == {"code": "other_session"}
+    assert refused.json()["detail"]["code"] == "other_session"
     assert second.get("/api/core/me").json()["id"] == other.id
+
+
+def test_a_page_loaded_for_somebody_else_does_nothing(core: Core) -> None:
+    """Another tab signed somebody else in: what the old page still sends is refused."""
+    _, before = signed_in(core)
+    now, other = signed_in(core, "person-b")
+    add_passkey(now, Device())
+    old_page = {"Origin": MVD, "MVD-Person": before.id}
+    key = now.get("/api/core/passkeys").json()[0]["id"]
+    for answer in (
+        now.get("/api/core/me", headers=old_page),  # any signed-in caller
+        now.post("/api/core/passkeys/options", headers=old_page),  # a fresh browser session
+        now.delete(f"/api/core/passkeys/{key}", headers=old_page),
+        now.get("/api/core/account/devices", headers=old_page),  # a person in a browser
+    ):
+        assert answer.status_code == 409, answer.text
+        assert answer.json()["detail"]["code"] == "other_session"
+    assert len(now.get("/api/core/passkeys").json()) == 1
+    own_page = {"Origin": MVD, "MVD-Person": other.id}
+    assert now.get("/api/core/me", headers=own_page).json()["id"] == other.id
+
+
+def test_the_name_of_the_page_lets_nobody_in(core: Core) -> None:
+    client, who = signed_in(core)
+    client.cookies.clear()
+    assert client.get("/api/core/me", headers={"MVD-Person": who.id}).status_code == 401
+    # A program has no page: its token alone says who it is.
+    token = core.identities.issue_token(who.id, "test")[1]
+    program = {"Authorization": f"Bearer {token}", "MVD-Person": "p_0000000000000000"}
+    assert client.get("/api/core/me", headers=program).status_code == 200
 
 
 def test_a_failed_check_still_uses_up_the_challenge(core: Core) -> None:

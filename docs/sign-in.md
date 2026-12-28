@@ -112,6 +112,13 @@ message to the Concierge is a question, not an instruction. The page asks this i
 Only a passkey of the same person counts there: the page sends whom it is open for (`confirms`),
 and MVD answers 409 to a passkey of another account, without a new session or cookie.
 
+The tabs of a browser share one session. So every request of a page says whom the page was loaded
+for, in the header `MVD-Person` (a principal id). When somebody else signed in in the meantime,
+MVD answers 409 `other_session`, does nothing, and the page loads again as that person's. The
+header only refuses: it never signs anybody in, a request without it works as before, and with a
+bearer token it is not looked at. Leaving it out gains nothing: it guards against a mix-up, not
+against somebody who writes their own requests.
+
 **Your devices** under Account lists where you are signed in (browser and system, last use,
 remembered or not) and signs one out, or all others. That works at once, also from a device
 that is only remembered, and is in the audit log as `core.session.end`. Removing a passkey

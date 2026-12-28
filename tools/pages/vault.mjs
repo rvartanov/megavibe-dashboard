@@ -198,6 +198,22 @@ try {
     await page.unroute("**/api/security/secrets/read");
     await page.unroute("**/api/core/session/passkey");
     await page.unroute("**/api/core/session/passkey/options");
+    // Somebody else signed in in another tab: every request says whose page it is, the server
+    // refuses it, and the page starts again as theirs.
+    const mine = (await page.evaluate(() => fetch("/api/core/me").then((r) => r.json()))).id;
+    const answers = [];
+    await page.route("**/api/security/secrets/read", async (route) => {
+      assert.equal(route.request().headers()["mvd-person"], mine);
+      const answer = await route.fetch({ headers: { ...route.request().headers(), "mvd-person": "p_0000000000000000" } });
+      answers.push([answer.status(), (await answer.json()).detail.code]);
+      return route.fulfill({ response: answer });
+    }, { times: 1 });
+    await find.fill("shop");
+    const anew = page.waitForEvent("load");
+    await copy("shop").locator("[data-copy-item]").click();
+    await anew;
+    await find.waitFor();
+    assert.deepEqual(answers, [[409, "other_session"]]);
     await find.fill("shop person-b");
   }
   // Back from the item: what was typed is still there.
