@@ -3513,6 +3513,8 @@
   "vault.take.unreadable": "Not in it, because they could not be read: {names}.",
   "vault.title": "Vault",
   "vault.to_settings": "Settings › Vault",
+  "vault.upkeep": "Upkeep",
+  "vault.upkeep.intro": "For once in a while: clearing out, arranging, bringing in, taking along, and what was removed.",
   "vault.version.facts": "Replaced on {when}. Kept until {until}.",
   "vault.version.intro": "The last five values, each for 90 days after it was replaced. Programs always get the current one.",
   "vault.version.none": "There is no earlier value.",

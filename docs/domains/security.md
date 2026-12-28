@@ -638,7 +638,7 @@ reach it, with a form that lets a role reach this one item (the same grants as o
 for a passkey confirmation in place and then repeats the step.
 
 The folder `mvd/` shows a shield and "Used by MVD itself": its item names without a page or Add,
-and a link to Settings. Under a folder stands who can reach it; at the bottom [what to look at](#what-to-look-at), [arranging by role](#arranging-the-vault-by-role), [importing](#importing-from-a-password-manager), [exporting](#exporting-the-vault), the bin and the old addresses. Items
+and a link to Settings. Under a folder stands who can reach it. The tab Upkeep (`#/vault?view=upkeep`) holds what is for once in a while: [what to look at](#what-to-look-at), [arranging by role](#arranging-the-vault-by-role), [importing](#importing-from-a-password-manager), [exporting](#exporting-the-vault), the bin and the old addresses. Items
 of a folder can be chosen together, to remove or to move; removing first shows who read them last, and can be undone at once. The page of a role
 has a card Vault: which folders and items the role reaches, reading only or also changing, and whether
 it is free, reports or asks first. The page of an agent or program under Who says what it read in the vault in the last 30 days, and what it can read

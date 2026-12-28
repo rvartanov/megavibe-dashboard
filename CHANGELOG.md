@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- The Vault page has a tab Upkeep for what is for once in a while: what to look at, arranging by role, import, export, the bin and old addresses. The folders have the first tab to themselves (#329).
+- De pagina Kluis heeft een tabblad Onderhoud voor wat af en toe nodig is: kijk hiernaar, indelen per rol, importeren, exporteren, de prullenbak en oude adressen. De mappen hebben het eerste tabblad voor zichzelf (#329).
 - The copy of a repository before it may be deleted now also names what it misses when the wiki uses Git LFS, when only the computer of whoever pushed was set to use it, and when a private fork appeared while the copy began. Making a copy leaves directories that a person named `.part` alone.
 - De kopie van een repository voordat die weg mag, noemt nu ook wat ontbreekt als de wiki Git LFS gebruikt, als dat alleen was ingesteld op de computer van wie de code plaatste, en als er een privéfork bij kwam terwijl de kopie begon. Een kopie maken laat mappen die iemand zelf `.part` noemde met rust.
 - A sign-in that is under way at the very moment a password or authenticator is changed can no longer finish with the old one.
