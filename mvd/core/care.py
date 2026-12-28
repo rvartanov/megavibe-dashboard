@@ -30,10 +30,8 @@ SILENT = {1: timedelta(hours=1), 2: timedelta(hours=4), 3: timedelta(hours=48)}
 # Work that waits until a date is quiet until then, but never longer than this after the last word.
 MOST_QUIET = timedelta(days=14)
 
-# After the end whoever solved it writes down what it was; the mail waits this long for that,
-# and this long for a task that somebody still has to close.
+# After the end whoever solved it writes down what it was; the mail waits this long for that.
 LAST_WORD = timedelta(minutes=30)
-OPEN_TASK = timedelta(hours=24)
 
 _NAMES = (re.compile(r" via (?:person|agent):(\S+)"), re.compile(r"(?:role|person|agent):(\S+)"))
 # A web address, also without its scheme, as mail programs make a link of that.
@@ -90,7 +88,6 @@ class End(enum.Enum):
     WAIT = 0  # somebody may still say what they did
     SOLVED = 1
     PASSED = 2  # over by itself
-    NOTHING = 3  # nobody has to hear of it
 
 
 def agents_first(settings: Settings) -> bool:
@@ -162,15 +159,14 @@ def due_at(care: Care, opened_at: datetime, severity: int) -> datetime:
     return due
 
 
-def ended(care: Care, closed_at: datetime, by_hand: bool, wanted: bool, now: datetime) -> End:
-    """What people hear of a problem that is over. ``wanted``: also when it passed by itself."""
+def ended(care: Care, closed_at: datetime, by_hand: bool, now: datetime) -> End:
+    """What people hear of a problem that is over. Only for who heard of the problem itself: how
+    something ended that they never knew of is no news."""
     over = now - closed_at
     if care.helped or by_hand:
         ready = by_hand or (care.taken_at is None and any(a.final for a in care.acts))
         return End.SOLVED if ready or over >= LAST_WORD else End.WAIT
-    if care.taken_at is not None and over < (LAST_WORD if wanted else OPEN_TASK):
-        return End.WAIT
-    return End.PASSED if wanted else End.NOTHING
+    return End.WAIT if care.taken_at is not None and over < LAST_WORD else End.PASSED
 
 
 def without_addresses(text: str, instead: str) -> str:

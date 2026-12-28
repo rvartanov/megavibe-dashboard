@@ -54,8 +54,8 @@ Wie krijgt wat:
 - **Zaken**: als een zaak opent, de mensen in de Concierge-rol of in een rol met
   `concierge.case.watch`; vult geen mens zo'n rol, dan de beheerder. Een storing uit de bewaking
   geeft niet nog een melding via zijn zaak. Met [de agents eerst](domains/concierge.md) alleen als
-  niemand hem op tijd oppakt of als jij iets moet doen; wat je moet doen en hoe het is opgelost komt
-  ook per mail, behalve als je voor niets koos.
+  niemand hem op tijd oppakt of als jij iets moet doen, en dan ook hoe het afliep; wat je moet doen
+  en hoe het is opgelost komt ook per mail, behalve als je voor niets koos.
 - **Bewaking**: de mensen op Instellingen › Meldingen (standaard de beheerder): een storing, dat
   die er nog is, en het herstel. Hij opent de pagina van die storing, waar je hem aan iemand kunt
   geven. De mail met de details gaat naar wie mail of beide koos, of geen
@@ -63,8 +63,9 @@ Wie krijgt wat:
   push of niets koos. Een adres dat
   op de server staat (`MVD_MONITORING_*`) blijft elke mail krijgen. Met
   [de agents eerst](domains/monitoring.md#the-concierge-and-the-agents-first) hoor je pas van een
-  storing als niemand hem op tijd oppakt of als jij iets moet doen; hoe hij is opgelost komt alleen
-  per mail, of per push als er geen mail is ingesteld.
+  storing als niemand hem op tijd oppakt of als jij iets moet doen. Hoe hij afliep hoor je
+  alleen na zo'n bericht, en altijd bij ernst 1; hoe hij is opgelost komt alleen per mail, of per
+  push als er geen mail is ingesteld.
 
 ## Hoe het werkt
 

@@ -506,6 +506,16 @@ class Push:
             ).fetchone()
         return row is not None
 
+    def last_told(self, principal_id: str, prefix: str) -> str | None:
+        """The newest ``ref`` with this beginning that this person was told of."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT ref FROM push_told WHERE principal = ? AND substr(ref, 1, ?) = ?"
+                " ORDER BY at DESC, rowid DESC LIMIT 1",
+                (principal_id, len(prefix), prefix),
+            ).fetchone()
+        return None if row is None else str(row[0])
+
     def mark_told(self, principal_id: str, ref: str, now: datetime | None = None) -> None:
         """For a caller that told the person itself, such as with a mail of its own."""
         with self._store.unit() as conn:

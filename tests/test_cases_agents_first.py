@@ -29,6 +29,7 @@ class Night:
     def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.now = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
         self.mails: list[tuple[str, str]] = []
+        self.to: list[str] = []
         self.refuse = False
         self.core: Core = build_core(root / "data", mail_sender=self._send)
         create_app(self.core)
@@ -46,6 +47,7 @@ class Night:
         if self.refuse:
             raise OSError("no mail server")
         self.mails.append((subject, text))
+        self.to.append(to)
         self.html = html
 
     def first(self) -> None:
@@ -59,6 +61,14 @@ class Night:
 
     def back(self) -> None:
         self.core.events.publish("system.machine.back", "operator:cli", {"machine": "server-a"})
+
+    def heard(self, machine: str = "server-a") -> str:
+        """A case that nobody took up in time, so the person knows of it."""
+        case = self.silent(machine)
+        self.round(HOUR)
+        assert translate("mail.story.untaken", "en") in self.mails[-1][1]
+        self.mails.clear()
+        return case
 
     def round(self, after: timedelta = MINUTE) -> None:
         self.now += after
@@ -105,8 +115,8 @@ def test_who_is_on_it_holds_it_back(night: Night) -> None:
 
 
 def test_solved_says_who_did_what(night: Night) -> None:
+    case = night.heard()
     _device(night.core, night.boss, Browser())
-    case = night.silent()
     night.cases.note(night.one, case, "Its plug was out; it is back in.", WORKING)
     night.back()
     night.round()
@@ -119,12 +129,86 @@ def test_solved_says_who_did_what(night: Night) -> None:
 
 
 def test_closed_by_an_agent_is_told_and_by_a_person_is_not(night: Night) -> None:
-    night.cases.close(night.boss, night.silent("server-b"), "I know.")
+    night.cases.close(night.boss, night.heard("server-b"), "I know.")
     night.round()
     assert night.mails == []
-    night.cases.close(night.one, night.silent(), "It was the test of today.")
+    night.cases.close(night.one, night.heard(), "It was the test of today.")
     night.round()
     assert "\nIt was the test of today." in night.mails[0][1]
+
+
+def test_solved_before_anyone_heard_of_it_is_not_told(night: Night) -> None:
+    """However it ended: work with a note, a task that was done, or closed by an agent."""
+    _device(night.core, night.boss, Browser())
+    case = night.silent()
+    night.cases.note(night.one, case, "Its plug was out; it is back in.", WORKING)
+    night.back()
+    night.round(HOUR)
+    case = night.silent()
+    _close(night, _task(night, case), note="The plug is back in.")
+    night.round(HOUR)  # the case is still open
+    night.round(6 * HOUR)
+    night.back()
+    night.round(HOUR)
+    night.cases.close(night.one, night.silent(), "It was the test of today.")
+    night.round(HOUR)
+    assert (night.mails, queued(night.core, night.boss)) == ([], [])
+    assert len(night.cases.all(open_only=False)) == 3  # it stays in MVD
+
+
+def test_who_had_to_do_something_hears_that_it_is_solved(night: Night) -> None:
+    case = night.silent()
+    night.cases.note(night.one, case, "Put the plug back in.", PERSON)
+    night.round()
+    night.cases.note(night.one, case, "The plug is back in.", WORKING)
+    night.back()
+    night.round(HOUR)
+    assert [s.split(":")[1] for s, _ in night.mails] == [" You have to do something", " Solved"]
+
+
+def test_only_who_heard_of_it_hears_how_it_ended(night: Night) -> None:
+    """Per person: somebody who began to watch later gets no word about the end."""
+    core, boss = night.core, night.boss
+    for action in ("core.role.manage", "core.grant.manage", "concierge.case.watch"):
+        core.permissions.grant(boss, by=boss, bootstrap=True, pattern=action)
+    role = core.roles.create_role("night-watch", by=boss)
+    core.permissions.grant_holder(role.holder, by=boss, pattern="concierge.case.watch")
+
+    def watch(name: str) -> None:
+        person = core.identities.add(name, Kind.PERSON)
+        confirm(core, person, f"{name}@example.test")
+        core.roles.assign(role.id, by=boss, principal=person)
+
+    watch("person-a")
+    case = night.heard()
+    watch("person-b")
+    night.cases.close(night.one, case, "It was the test of today.")
+    night.round()
+    assert night.to == ["person-a@example.test", "person-a@example.test"]
+
+
+def test_a_new_round_that_nobody_heard_of_ends_in_silence(night: Night) -> None:
+    case = night.heard()
+    _close(night, _task(night, case), note="The plug is back in.")
+    night.round(HOUR / 2)
+    assert len(night.mails) == 1
+    night.silent()  # the same case, seen again
+    _close(night, _task(night, case), note="Again.")
+    night.round(HOUR)
+    night.back()
+    night.round(HOUR)
+    assert len(night.mails) == 1
+
+
+def test_a_signal_in_between_does_not_lose_the_end(night: Night) -> None:
+    """Who heard that nobody took it up hears the end, also when it was seen again meanwhile."""
+    case = night.heard()
+    _close(night, _task(night, case), note="The plug is back in.")
+    night.now += MINUTE
+    night.silent()
+    night.back()
+    night.round(HOUR)
+    assert len(night.mails) == 1
 
 
 def test_over_by_itself_is_told_only_when_people_had_heard_of_it(night: Night) -> None:
@@ -163,7 +247,7 @@ def _close(night: Night, task: str, outcome: str = "done", note: str = "") -> No
 
 
 def test_done_work_is_told_once_also_while_the_case_stays_open(night: Night) -> None:
-    case = night.silent()
+    case = night.heard()
     _close(night, _task(night, case), note="The plug is back in.")
     night.round(HOUR / 2 - MINUTE)
     assert night.mails == []
@@ -178,7 +262,7 @@ def test_done_work_is_told_once_also_while_the_case_stays_open(night: Night) -> 
 
 
 def test_done_work_after_which_the_signal_clears_is_solved_too(night: Night) -> None:
-    _close(night, _task(night, night.silent()), note="The plug is back in.")
+    _close(night, _task(night, night.heard()), note="The plug is back in.")
     night.now += MINUTE
     night.back()
     night.round(HOUR / 2)
@@ -203,7 +287,7 @@ def test_work_that_was_not_done_or_says_nothing_leaves_the_net(
 
 
 def test_an_open_task_means_that_it_is_not_solved(night: Night) -> None:
-    case = night.silent()
+    case = night.heard()
     first, second = _task(night, case), _task(night, case, "The other half")
     _close(night, first, note="Half of it is done.")
     night.round(3 * HOUR)
@@ -217,7 +301,7 @@ def test_an_open_task_means_that_it_is_not_solved(night: Night) -> None:
 
 
 def test_a_new_signal_or_a_person_starts_it_again(night: Night) -> None:
-    case = night.silent()
+    case = night.heard()
     _close(night, _task(night, case), note="The plug is back in.")
     night.round(HOUR / 2)
     night.now += 5 * HOUR
