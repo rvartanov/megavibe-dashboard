@@ -206,6 +206,7 @@ def uses(
     now = datetime.now(UTC)
     recent = (now - timedelta(days=HISTORY_DAYS)).isoformat()
     old_since = now - timedelta(days=OLD_DAYS)
+    moves = places.moves()
     ages = Ages(core) if replaced else None
     reads = value_reads(core, recent) if replaced else []
     old = _old_addresses(places)
@@ -240,8 +241,10 @@ def uses(
         if ages is not None:
             when = ages.replaced.get(mark, "")
             one["replaced"] = when if when > recent else None
-            one["since"], one["exact"] = ages.of(item.folder, mark)
-            one["old"] = datetime.fromisoformat(one["since"]) <= old_since
+            # Not when an item moved meanwhile: the log that was read says nothing about it here.
+            if places.moves() == moves and mark not in moves[1]:
+                one["since"], one["exact"] = ages.of(item.folder, mark)
+                one["old"] = datetime.fromisoformat(one["since"]) <= old_since
             if one["replaced"]:
                 marks = {mark, *(places.vault.item_mark(o["folder"], o["name"]) for o in before)}
                 actors = {actor for time, m, actor in reads if m in marks and time > when}

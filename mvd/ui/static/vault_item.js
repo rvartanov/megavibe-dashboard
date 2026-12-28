@@ -329,7 +329,7 @@ export async function showItem(ctx, ref, said = "") {
     const [reach, roles] = await Promise.all([loadReach(ctx, place), may("core.grant.manage") ? loadRoles(ctx, me) : []]);
     if (box.contains(step.box)) step.drop();
     box.innerHTML = `${reachPart(ctx, reach)}${addRolePart(ctx, roles, reach)}<span class="mvd-item__status" role="status">${esc(said)}</span>`;
-    bindAddRole(ctx, box, place, (what, one) => step.run(what, one, one), (name) => fillReach(box, t("vault.reach.given", { name })));
+    bindAddRole(ctx, box, place, (what, one) => step.run(what, one, one), (text) => fillReach(box, text));
   }
   onOpen("[data-move-box]", async (box) => {
     const answer = may(NAMES) ? await ctx.json(`${API}/folders`) : { folders: [place.folder], reserved: [] };

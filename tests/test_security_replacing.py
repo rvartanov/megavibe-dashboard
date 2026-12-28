@@ -25,6 +25,7 @@ from test_security_places import (
 )
 
 from mvd.core.context import Core
+from mvd.security.places import Places
 from mvd.security.vault import Vault
 
 __all__ = ["client", "core", "settings", "vault"]  # fixtures
@@ -89,6 +90,15 @@ def test_since_when_the_value_is_there(
     body = {"items": [ITEM]}
     plain = client.post(f"{API}/secrets/uses", json=body, headers=writer).json()["items"][0]
     assert "since" not in plain
+
+
+def test_no_age_when_an_item_moved_meanwhile(
+    core: Core, client: TestClient, monkeypatch: pytest.MonkeyPatch, two: list[dict[str, str]]
+) -> None:
+    writer = agent(core, "writer", (WRITE, None), (LIST, None))
+    counts = iter(range(100))
+    monkeypatch.setattr(Places, "moves", lambda _self: (next(counts), set()))
+    assert "since" not in uses(client, writer)
 
 
 def test_the_notes_are_not_the_value(
