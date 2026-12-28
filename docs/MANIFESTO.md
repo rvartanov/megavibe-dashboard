@@ -53,16 +53,17 @@ The order is a *(proposal)*; it counts when goals pull apart (section 4).
 *Sub-goals: ask one role for something anywhere in the estate; choose per role what goes by itself; stop it.*
 
 **So it works like this**
-- The person asks the Concierge to look into something or arrange it. It reaches no more than that person
-  may, stays under a monthly limit on its cost, and stops at one switch.
+- The person asks the Concierge to look into something or arrange it. The one built into MVD then reaches no more than
+  both that person and its own role may, stays under a monthly limit on its cost, and stops at one switch. What it
+  starts by itself stays within its role.
 - The person chooses per role and action: free, told afterwards, or ask first. They may leave even full
   control of a machine free. That is a choice made beforehand, by name, and the machine itself can allow less.
 - Some steps are for a person only, whatever a role may do: erasing a secret before its time is up, and
   starting the machines again after "Stop all".
-- Deleting a repository or making it public takes a person's yes for each step. If the role leaves it free, an agent
-  may pass on a yes given elsewhere. MVD cannot check that one, and records the words and the place.
-- After "Stop all" no new order starts on any machine. A running one stops at that machine's next
-  contact, or at its own time limit.
+- Deleting a repository or making it public takes a person's yes for each step. If the role has it free or told
+  afterwards, an agent may pass on a yes given elsewhere. MVD cannot check that one, and records the words and the place.
+- After "Stop all" MVD gives out no new order to any machine. An order that is already there stops at that machine's
+  next contact, or at its own time limit.
 
 **And not like this**
 - Being told "yes" in a conversation gives an agent a right it did not have.
@@ -76,7 +77,7 @@ The order is a *(proposal)*; it counts when goals pull apart (section 4).
 - A question from an agent, an approval and a case stand in one list, on a phone, with the answer or a link
   to where it must be given.
 - A check fails at night. The agents get it first, if the person chose that. The person hears that it is
-  solved, that only they can go on, or that nobody took it up in time.
+  solved, that only they can go on, or that nobody took it up or the work went silent.
 - Only the most serious kind of fault breaks the quiet hours. The rest waits until morning.
 
 **And not like this**
@@ -92,10 +93,11 @@ The order is a *(proposal)*; it counts when goals pull apart (section 4).
 - An agent of one maker leaves a task half done. One of another maker takes it up from the task, the
   conversation and the wiki, without the person telling the story again.
 - Another AI takes over a role. The role keeps its rights, its history and its log; only who fills it changes.
-- A message or task wakes the agent it is for. Nobody has to pass it on.
+- A message or task wakes the agent it is for, once a way to wake it is set. Nobody has to pass it on.
 - Everyone can start a conversation with everyone, without a right for it *(planned)*. Who joins one reads all of it, and
   the screen says so before the invitation. A private conversation of two never gets a third.
-- A decision goes in the wiki's log, with who decided and where. It is not left behind in a conversation.
+- A decision goes in the wiki's log, and whoever writes it down adds who decided and where. It is not left behind
+  in a conversation.
 - An AI app in the cloud can take part through a public entrance. There is none until the person opens it, it
   takes strong sign-ins only, and a module is not on it until the person adds that module *(planned)*.
 
@@ -109,10 +111,10 @@ The order is a *(proposal)*; it counts when goals pull apart (section 4).
 *Sub-goals: see who can reach a key; use it without handing it out; replace it before it ends.*
 
 **So it works like this**
-- An agent needs to do something at a provider. MVD does it for them, or gives a key that ends soon. Handing out the
-  lasting key is the last choice, one key at a time.
-- An item shows who read it lately and when it ends. MVD does not see copies made by hand, and says so. Replacing goes step
-  by step, and the earlier value stays for a while in case something still used it.
+- An agent needs to do something at GitHub. MVD does it for them, or gives a key that ends soon. Other providers follow
+  *(proposal)*. Handing out the lasting key is the last choice, one key at a time.
+- An item shows which programs and agents read it in the last 30 days, and when it ends if that is filled in. What a person
+  looked at is in the log only, and MVD does not see copies made by hand. Replacing goes step by step, and the earlier value stays for a while in case something still used it.
 - A key, role or right that is not used for a while gives a warning. It stops by itself only when the person
   chose that for this one, because a yearly job must not fail unseen *(planned)*.
 - What is thrown away can be put back for a while, and then goes by itself. Only a person can erase it sooner. That holds
@@ -131,7 +133,8 @@ The order is a *(proposal)*; it counts when goals pull apart (section 4).
 - A new address for an app: MVD shows what will change, applies it on that machine, and can go one step back.
 - An app of one's own keeps its own data and address, and lets people sign in through MVD.
 - MVD shows whether anybody uses a public site, and warns before an AI allowance runs out. Totals only: it follows no visitor.
-- MVD is down. An app with a sign-in of its own goes on for whoever is in. An app that lets MVD guard its door is closed to
+- MVD is down. An app with a sign-in of its own goes on for whoever is in, until
+  their session ends. An app that lets MVD guard its door is closed to
   everyone, except through an emergency door that the maintainer opens on the machine.
 
 **And not like this**
@@ -157,12 +160,13 @@ The order is a *(proposal)*; it counts when goals pull apart (section 4).
 ## 4. When goals pull apart *(proposal)*
 
 1. **In charge before quick.** An agent waits for a yes, even when that costs a night. Who does not want that
-   gives the right beforehand, by name.
+   gives the right beforehand, by name, except for the steps that always take a person.
 2. **Safe keys before convenience.** A shorter way that shows a lasting key to one more party is not taken when a
    longer way exists.
-3. **Running before managing.** An app must not need MVD for its own work, even if it is then not managed for a while.
-4. **Fewer questions before more insight.** A new notice needs something the person can do about it. What is only good to
-   know stands on a page and calls nobody.
+3. **Running before managing.** An app does its own work without MVD, even if it is then not managed for a while. Only
+   signing in and fetching a key may need MVD.
+4. **Fewer questions before more insight.** A new notice needs something the person can do about it, or tells how a problem
+   ended. What is only good to know stands on a page and calls nobody.
 5. **Small before complete.** What serves none of the six goals stays out, also when it is easy to build. A tool that needs
    MVD's sign-in, vault and way in for agents becomes a module. A tool that needs none of them stays outside.
 
