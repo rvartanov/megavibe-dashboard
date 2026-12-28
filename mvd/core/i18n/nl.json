@@ -3391,6 +3391,7 @@
   "vault.look.why.short": "Korter dan 12 tekens.",
   "vault.made": "Er is een nieuw wachtwoord ingevuld. Het geldt pas als je het opslaat.",
   "vault.make": "Maak een sterk wachtwoord",
+  "vault.make_words": "Maak een wachtwoord van woorden",
   "vault.move.accept": "Verplaats en sta dit toe",
   "vault.move.changes": "Wie er nu bij kan, kan dat straks ook. Voor anderen zou dit veranderen:",
   "vault.move.done": "{name} staat nu op {place}.",

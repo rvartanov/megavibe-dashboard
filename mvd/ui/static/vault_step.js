@@ -2,6 +2,7 @@
 // need, copying, and the fields of an item (mvd/security/details.py). Plain ES module, no build step.
 import { esc } from "/static/ds/js/nav.js";
 import { formatClock, formatDay } from "/static/ds/js/i18n.js";
+import { WORDS } from "/static/vault_words.js";
 
 export const API = "/api/security";
 export const HIDE_AFTER_MS = 60_000;
@@ -177,8 +178,15 @@ function makePassword(length = 24) {
   }
   return found.join("");
 }
-export function fillPassword(field) {
-  field.value = makePassword();
+// For a password that has to be typed: seven of the 2048 words are 77 bits.
+function makeWords(count = 7) {
+  // 2048 fits a whole number of times in 65536, so no word is favoured.
+  return Array.from(crypto.getRandomValues(new Uint16Array(count)), (n) => WORDS[n % WORDS.length]).join("-");
+}
+/** Fill in a new password, of the kind that the pressed button stands for. */
+export function fillPassword(field, button) {
+  field.value = button.hasAttribute("data-make-words") ? makeWords() : makePassword();
   field.dispatchEvent(new Event("input", { bubbles: true }));
 }
-export const makeButton = (ctx) => `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-make>${esc(ctx.t("vault.make"))}</button></div>`;
+export const MAKES = "[data-make], [data-make-words]";
+export const makeButtons = (ctx) => ["make", "make-words"].map((one) => `<button class="ds-btn" type="button" data-${one}>${esc(ctx.t(`vault.${one.replace("-", "_")}`))}</button>`).join("");

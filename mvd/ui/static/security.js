@@ -14,7 +14,7 @@ import { bindCarry, carryPart } from "/static/vault_carry.js";
 import { addPanel, bindAddPanels } from "/static/add_panel.js";
 import { roleShown } from "/static/actor.js";
 import { itemFromHash, showItem } from "/static/vault_item.js";
-import { API, bindFields, changedFields, confirmTop, detailFields, errorText, fillPassword, itemLink, makeButton, needsPasskey, notice, passkeyStep, refused } from "/static/vault_step.js";
+import { API, MAKES, bindFields, changedFields, confirmTop, detailFields, errorText, fillPassword, itemLink, makeButtons, needsPasskey, notice, passkeyStep, refused } from "/static/vault_step.js";
 
 // Only icons the vendored design system ships; a new one goes into the design system first.
 const ICONS = ["bot", "layout-grid", "key-round", "search", "shield", "user-round"];
@@ -42,7 +42,7 @@ function reservedBody(ctx, items) {
 const addFields = (ctx) => `<label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.add.name"))}</span>
     <input class="ds-input" name="name" required maxlength="128" autocomplete="off" spellcheck="false"><span class="ds-hint">${esc(ctx.t("vault.add.name_hint"))}</span></label>
     <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.add.value"))}</span>
-    <textarea class="ds-input mvd-secret-input" name="secret" required maxlength="65536" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea></label>${makeButton(ctx)}
+    <textarea class="ds-input mvd-secret-input" name="secret" required maxlength="65536" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea></label><div class="mvd-form-actions">${makeButtons(ctx)}</div>
     ${detailFields(ctx)}
     <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.detail.notes"))}</span>
     <textarea class="ds-input" name="notes" maxlength="8000" rows="2" autocomplete="off" spellcheck="false"></textarea><span class="ds-hint">${esc(ctx.t("vault.detail.notes_hint"))}</span></label>
@@ -249,9 +249,9 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
       });
       return;
     }
-    if (button?.hasAttribute("data-make")) {
+    if (button?.matches(MAKES)) {
       const form = button.closest("form");
-      fillPassword(form.elements.secret);
+      fillPassword(form.elements.secret, button);
       say(form, ctx.t("vault.made"));
     }
   });
@@ -285,7 +285,7 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
             form.elements.to.value = place.folder;
             form.elements.to.disabled = true;
           }
-          form.querySelector("[data-make]").disabled = true;
+          for (const one of form.querySelectorAll(MAKES)) one.disabled = true;
         }
         try {
           if (Object.keys(details).length) await ctx.json(`${API}/secrets/details`, { method: "PUT", body: JSON.stringify({ ...place, ...details }) });

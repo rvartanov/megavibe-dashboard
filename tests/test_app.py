@@ -486,6 +486,7 @@ def test_the_vault_pages_are_served_with_their_texts(client: TestClient) -> None
         "vault_arrange.js",
         "vault_carry.js",
         "vault_csv.js",
+        "vault_words.js",
     )
     pages = {name: client.get(f"/static/{name}").text for name in names}
     assert "export async function showSecurity" in pages["security.js"]

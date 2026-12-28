@@ -4,7 +4,7 @@ import { esc } from "/static/ds/js/nav.js";
 import { send } from "/static/access.js";
 import { eachOf } from "/static/vault_bin.js";
 import { itemsFrom } from "/static/vault_csv.js";
-import { API, fillPassword, makeButton, needsPasskey } from "/static/vault_step.js";
+import { API, MAKES, fillPassword, makeButtons, needsPasskey } from "/static/vault_step.js";
 
 const WRITE = "security.secret.write";
 const EXPORT = ["security.vault.export", "security.secret.read"];
@@ -27,7 +27,7 @@ export function carryPart(ctx, may, folders) {
   const take = EXPORT.every(may) ? `<details class="mvd-mon-more" data-take><summary>${esc(t("vault.take.title"))}</summary>
     <p>${esc(t("vault.take.intro"))}</p>
     <form class="mvd-route-form"><label class="ds-field"><span class="ds-label">${esc(t("vault.take.passphrase"))}</span>
-      <input class="ds-input" name="secret" required minlength="16" maxlength="256" autocomplete="off" autocapitalize="none" spellcheck="false"><span class="ds-hint">${esc(t("vault.take.hint"))}</span></label>${makeButton(ctx)}
+      <input class="ds-input" name="secret" required minlength="16" maxlength="256" autocomplete="off" autocapitalize="none" spellcheck="false"><span class="ds-hint">${esc(t("vault.take.hint"))}</span></label><div class="mvd-form-actions">${makeButtons(ctx)}</div>
       <label class="ds-check"><input type="checkbox" required> <span>${esc(t("vault.take.kept"))}</span></label>
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("vault.take.go"))}</button></div>
       <div data-made></div>${lines}</form></details>` : "";
@@ -232,10 +232,12 @@ function bindTake(ctx, box, page) {
     made.innerHTML = "";
   };
   form.addEventListener("input", () => { page.clear(); clean(); });
-  form.querySelector("[data-make]").addEventListener("click", (event) => {
-    event.stopPropagation();
-    fillPassword(form.elements.secret);
-  });
+  for (const button of form.querySelectorAll(MAKES)) {
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      fillPassword(form.elements.secret, button);
+    });
+  }
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     event.stopPropagation();
