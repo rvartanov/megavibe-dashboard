@@ -41,6 +41,7 @@ from mvd.security import (
     describing,
     github,
     github_manage,
+    listing,
     looking,
     moving,
     passwords,
@@ -709,6 +710,7 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
     carrying.routes(api, core, places, confirm, _errors)
     arranging.routes(api, core, places, _errors)
     readers.routes(api, core, places, _errors)
+    listing.routes(api, core, places, _errors)
 
     def reveal(request: Request, who: Principal) -> None:
         _person_check(core, request, who, reveals)
