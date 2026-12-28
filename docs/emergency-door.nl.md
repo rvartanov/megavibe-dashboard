@@ -2,9 +2,10 @@
 
 [English](emergency-door.md)
 
-MVD is de enige ingang van de diensten die eraan gekoppeld zijn ([één aanmelding](sso.md)). Ligt
-MVD plat, dan komt niemand meer nieuw binnen. Daarom houdt elke gekoppelde dienst één nooddeur
-voor de beheerder ([ADR 0005](adr/0005-single-sign-on.nl.md) besluit 9): **standaard dicht, alleen
+MVD is een ingang van de diensten die eraan gekoppeld zijn ([één aanmelding](sso.md)). Een dienst
+met een eigen aanmelding houdt die ([connect-app.md](connect-app.md), Engels): ligt MVD plat, dan
+gebruik je die en heb je deze pagina niet nodig. Een dienst waarvan MVD de enige ingang is, houdt
+één nooddeur voor de beheerder ([ADR 0005](adr/0005-single-sign-on.nl.md) besluit 9): **standaard dicht, alleen
 te openen op de machine zelf, en zichtbaar in een logboek**. Deze pagina zegt hoe je hem maakt,
 gebruikt en sluit.
 

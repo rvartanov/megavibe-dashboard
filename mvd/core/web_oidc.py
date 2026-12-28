@@ -12,7 +12,8 @@ session (or when the service asks for a fresh one) the browser goes to the MVD p
 screen: the grant ``core.service.use`` on ``service:<name>`` is the consent, checked and
 audited through :meth:`Core.perform` at every sign-in.
 
-Management under ``/api/core/services``: list (``core.service.read``), register, change,
+Management under ``/api/core/services``: list and what an app needs to connect
+(``core.service.read``), register, change,
 disable, enable and rotate the secret (``core.service.manage``), each through ``Core.perform``.
 """
 
@@ -20,18 +21,21 @@ from __future__ import annotations
 
 import base64
 import binascii
+import re
 import secrets
+from html import escape
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from mvd.core import agent_tokens
+from mvd.core import agent_tokens, oidc
 from mvd.core.approvals import ApprovalRequired
 from mvd.core.context import Core, Forbidden
-from mvd.core.i18n import translate
+from mvd.core.i18n import resolve_language, translate
+from mvd.core.identity import Kind
 from mvd.core.oauth import MAX_TOKEN_LENGTH, OAuthError, RequestError, with_query
 from mvd.core.oidc import (
     FORWARD_CALLBACK,
@@ -82,6 +86,61 @@ AUTH_TIME_HEADER = "X-MVD-Auth-Time"
 AMR_HEADER = "X-MVD-AMR"
 MAX_PARAM_LENGTH = 2000
 MAX_PARAMS = 30
+
+
+# What a person reads in the browser when a sign-in request goes nowhere; a program gets JSON.
+PROBLEMS = {
+    oidc.UNKNOWN_SERVICE: "service",
+    oidc.UNKNOWN_ADDRESS: "address",
+}
+PROBLEM_PAGE = """<!doctype html>
+<html lang="{language}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<link rel="stylesheet" href="/static/ds/css/tokens.css">
+<link rel="stylesheet" href="/static/ds/css/base.css">
+<link rel="stylesheet" href="/static/ds/css/semantic.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<main class="ds-main">
+<h1>{title}</h1>
+<p>{what}</p>
+<p>{next}</p>
+<p>{runs}</p>
+<p><a href="/">{home}</a></p>
+</main>
+</body>
+</html>
+"""
+
+
+def _wants_page(accept: str) -> bool:
+    """Whether an ``Accept`` header asks for HTML by name, as browsers do; ``q=0`` says no."""
+    for part in accept.lower().split(","):
+        kind, *more = (piece.strip().replace(" ", "") for piece in part.split(";"))
+        if kind == "text/html":
+            return not any(re.fullmatch(r"q=0(\.0*)?", one) for one in more)
+    return False
+
+
+def _problem(request: Request, detail: str, code: int, kind: str = "general") -> Response:
+    """Why the sign-in stops here. Every text is MVD's own: nothing from the request is shown,
+    so an address made up by somebody else cannot put words on this page."""
+    if not _wants_page(request.headers.get("accept", "")):
+        return JSONResponse({"detail": detail}, code)
+    language = resolve_language(request.headers.get("accept-language", "").split(",")[0])
+    texts = {
+        "title": "oidc.title",
+        "what": f"oidc.problem.{kind}",
+        "next": "oidc.problem.next",
+        "runs": f"oidc.problem.{kind}.runs",
+        "home": "oidc.problem.home",
+    }
+    shown = {name: escape(translate(key, language)) for name, key in texts.items()}
+    return HTMLResponse(PROBLEM_PAGE.format(language=language, **shown), code, NO_STORE)
 
 
 def _need_issuer(core: Core, request: Request) -> str:
@@ -221,19 +280,19 @@ def public_router(core: Core) -> APIRouter:
         guards = guards_of(request)
         key = client_key(request)
         if guards.oauth.blocked(key):
-            return JSONResponse({"detail": "too many requests; wait a while"}, 429)
+            return _problem(request, "too many requests; wait a while", 429, "busy")
         guards.oauth.add(key)
         query = request.query_params
         if len(query) > MAX_PARAMS or any(len(query.getlist(k)) > 1 for k in query):
-            return JSONResponse({"detail": "a parameter is repeated or there are too many"}, 400)
+            return _problem(request, "a parameter is repeated or there are too many", 400)
         params = dict(query.items())
         if any(len(v) > MAX_PARAM_LENGTH for v in params.values()):
-            return JSONResponse({"detail": "a parameter is too long"}, 400)
+            return _problem(request, "a parameter is too long", 400)
         try:
             found = core.oidc.start(issuer=issuer, params=params)
         except RequestError as exc:
             # Never redirect to an address we cannot trust: say it here instead.
-            return JSONResponse({"detail": str(exc)}, 400)
+            return _problem(request, str(exc), 400, PROBLEMS.get(str(exc), "general"))
         except OAuthError as exc:
             back = {"error": exc.error, "error_description": exc.description, "iss": issuer}
             state = params.get("state")
@@ -247,7 +306,9 @@ def public_router(core: Core) -> APIRouter:
         _need_issuer(core, request)
         found = core.oidc.pending(request.query_params.get("request", ""))
         if found is None:
-            return JSONResponse({"detail": "the sign-in request is unknown or has expired"}, 404)
+            return _problem(
+                request, "the sign-in request is unknown or has expired", 404, "expired"
+            )
         return finish(request, found)
 
     @api.post(TOKEN)
@@ -488,6 +549,34 @@ def api_routes(api: APIRouter, core: Core) -> None:
         return perform(
             core, who, "core.service.read", lambda: [s.to_json() for s in core.oidc.services()]
         )
+
+    @api.get("/services/{name}/connect")
+    def connect_service(name: str, who: CallerDep, request: Request) -> dict[str, object]:
+        """What the app needs to sign people in through MVD, and who may: their names only for
+        somebody who may read who has which rights."""
+
+        def run() -> tuple[Service, list[str] | None]:
+            service = core.oidc.service(name)
+            if service is None:
+                raise UnknownService(name)
+            # The same two rights as the overview of who may do what (web_principals.py).
+            reads = ("core.principal.read", "core.role.read")
+            if not all(core.permissions.allowed(who, right) for right in reads):
+                return service, None
+            people = (p for p in core.identities.all() if p.kind is Kind.PERSON and p.active)
+            may = [p for p in people if core.permissions.allowed(p, USE_ACTION, service.scope)]
+            return service, sorted((p.name for p in may), key=str.casefold)
+
+        try:
+            service, people = perform(core, who, "core.service.read", run)
+        except UnknownService as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+        issuer = issuer_of(core, request) if service.sign_in == "oidc" else None
+        return {
+            "issuer": issuer,
+            "discovery": issuer + DISCOVERY if issuer else None,
+            "people": people,
+        }
 
     @api.post("/services", status_code=201)
     def add_service(body: NewService, who: CallerDep, request: Request) -> dict[str, object]:

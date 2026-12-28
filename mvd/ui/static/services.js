@@ -56,6 +56,34 @@ function commonFields(ctx, s) {
     <div data-for="forward">${field(ctx, "services.host", "host", s?.forward_host, 'maxlength="260" spellcheck="false" autocapitalize="none"', "services.host_hint")}</div>`;
 }
 
+const copyButton = (ctx, text, label) =>
+  ` <button class="ds-btn" type="button" data-copy="${esc(text)}" aria-label="${esc(`${ctx.t("services.copy")}: ${label}`)}">${esc(ctx.t("services.copy"))}</button>`;
+
+// What the app needs and who may sign in, read when the details open: most visits need neither.
+async function fillConnect(ctx, details, name) {
+  const { t } = ctx;
+  const issuer = details.querySelector("[data-issuer]");
+  const people = details.querySelector("[data-people]");
+  if (!people || details.dataset.filled) return;
+  details.dataset.filled = "1";
+  let found;
+  try {
+    found = await ctx.json(`${API}/${encodeURIComponent(name)}/connect`);
+  } catch (error) {
+    delete details.dataset.filled; // opening it again asks again
+    if (error.signin) return void ctx.signin();
+    people.textContent = `${errorText(ctx, error)} `;
+    return;
+  }
+  if (issuer) {
+    issuer.innerHTML = found.issuer
+      ? `<span class="mvd-code">${esc(found.issuer)}</span>${copyButton(ctx, found.issuer, t("services.issuer"))}<br><span class="ds-hint">${esc(t("services.issuer_hint"))}</span>`
+      : esc(t("services.no_issuer"));
+  }
+  // Without the right to read who has which rights the names are not in the answer.
+  if (found.people) people.innerHTML = `${esc(found.people.join(", ") || t("services.nobody"))}<br>`;
+}
+
 // What the form says, as the API takes it; only the fields that apply.
 function bodyOf(form) {
   const data = new FormData(form);
@@ -102,10 +130,11 @@ function serviceRow(ctx, s, canManage, open) {
   const facts = [
     [t("services.name"), `<span class="mvd-code">${esc(s.name)}</span>`],
     ...(s.sign_in === "none" ? [] : [
-      [t("services.client_id"), `<span class="mvd-code">${esc(s.client_id)}</span>`],
+      ...(s.sign_in === "oidc" ? [[t("services.issuer"), '<span data-issuer></span>']] : []),
+      [t("services.client_id"), `<span class="mvd-code">${esc(s.client_id)}</span>${s.sign_in === "oidc" ? copyButton(ctx, s.client_id, t("services.client_id")) : ""}`],
       [t("services.redirects"), s.redirect_uris.map((u) => `<span class="mvd-code">${esc(u)}</span>`).join("<br>")],
       ...(s.sign_in === "oidc" ? [[t("services.secret"), esc(t(s.confidential ? "services.secret.set" : "services.secret.none"))]] : []),
-      [t("services.who"), `${esc(t("services.who_text", { scope: `service:${s.name}` }))} <a href="#/roles">${esc(t("services.who_link"))}</a>`],
+      [t("services.who"), `<span data-people></span>${esc(t("services.who_text", { scope: `service:${s.name}` }))} <a href="#/roles">${esc(t("services.who_link"))}</a>`],
     ]),
   ];
   const manage = !canManage ? "" : `<details class="mvd-services__change"><summary>${esc(t("services.change"))}</summary><form class="mvd-route-form" data-change="${esc(s.name)}">${commonFields(ctx, s)}
@@ -205,6 +234,25 @@ export async function showServices(ctx, open = "") {
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       act(form, form.dataset.change, async () => kept(await send(path(form.dataset.change), "PUT", bodyOf(form))), "services.saved");
+    });
+  }
+  for (const details of main.querySelectorAll(".mvd-services__details")) {
+    const { service } = details.closest("[data-service]").dataset;
+    const fill = () => { if (details.open) fillConnect(ctx, details, service); };
+    details.addEventListener("toggle", fill);
+    fill();
+    // On the list itself: the address and its button come later.
+    details.addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-copy]");
+      if (!button) return;
+      try {
+        await navigator.clipboard.writeText(button.dataset.copy);
+        button.textContent = t("services.copy_done"); // here too: on a phone the line below is far away
+        button.removeAttribute("aria-label");
+        say(t("services.copy_done"), service);
+      } catch {
+        say(t("services.copy_failed"), service);
+      }
     });
   }
   for (const button of main.querySelectorAll("[data-secret]")) {

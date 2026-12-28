@@ -6,10 +6,13 @@ MVD itself), and the service gets an OpenID Connect ID token. This page covers w
 built: the service registry, the grant, the OpenID Connect endpoints, sign-out at the services
 and forward sign-in for services without OpenID Connect.
 
+Building or connecting an app: start with [connect-app.md](connect-app.md).
+
 Sign-in for services works on the configured public origins (`mvd serve --origin`), as
 passkeys do; without one the endpoints answer 404.
 
-When MVD is down, each service has an [emergency door](emergency-door.md) for the maintainer.
+When MVD is down, a service with its own sign-in keeps that; any other has an
+[emergency door](emergency-door.md) for the maintainer.
 
 ## Register a service
 
@@ -51,6 +54,7 @@ The answer also holds the `client_id`. Other routes, all audited:
 | Route | Action | What |
 | --- | --- | --- |
 | `GET /api/core/services` | `core.service.read` | list services (never a secret) |
+| `GET /api/core/services/<name>/connect` | `core.service.read` | what the app needs (`issuer`, `discovery`) and the people who may sign in (`people`; `null` without both `core.principal.read` and `core.role.read`) |
 | `POST /api/core/services` | `core.service.manage` | register |
 | `PUT /api/core/services/<name>` | `core.service.manage` | change `label`, `url`, `redirect_uris`, `logout_uri` or `forward`; a field left out stays. A service that gets its first redirect addresses also gets a new `client_secret`, shown once, unless `confidential` is `false` |
 | `POST /api/core/services/<name>/secret` | `core.service.manage` | new secret, shown once; the old one stops working. Also while the service is off |
@@ -92,6 +96,9 @@ the grant is the consent.
   refresh token used twice ends the sign-in. Renewing works only while the MVD session that
   started the sign-in lives, the service is enabled and the person still holds the grant.
   Renewing does not count as activity in MVD, so an idle MVD session still ends.
+- **A request that goes nowhere** (an unknown or disabled service, an address that is not
+  registered, a request that took too long): a browser gets a page that says why and what to do,
+  a program gets JSON with `detail`. MVD never sends the browser to such an address.
 - **Not signed in, or a fresh sign-in asked**: the browser goes to the MVD page
   `/#/oidc?request=<id>`, which signs the person in and returns to the service. A browser
   coming from another site does not send MVD's session cookie (it is `SameSite=Strict`), so
