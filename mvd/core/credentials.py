@@ -592,10 +592,10 @@ class Credentials:
         """The session for a ticket, in one transaction: a new password or authenticator set
         meanwhile either took the ticket away, or finds the token and ends it."""
         days = REMEMBER_DAYS if remember else TOKEN_DAYS
-        with self._store.unit() as conn:
-            if not self._drop_ticket(ticket):
-                raise SignInFailed(person)  # another request used it first, or it was ended
-            try:
+        try:
+            with self._store.unit() as conn:
+                if not self._drop_ticket(ticket):
+                    raise SignInFailed(person)  # another request used it first, or it was ended
                 token_id, _ = self._identities.issue_token(person.id, "password sign-in", days)
                 conn.execute(
                     "INSERT INTO password_token (token, principal, second_step) VALUES (?, ?, ?)",
@@ -604,8 +604,9 @@ class Credentials:
                 return self._sessions.start(
                     token_id, remember=remember, device=device, replaces=replaces
                 )
-            except (ValueError, SessionError):
-                raise SignInFailed(person) from None
+        except (ValueError, SessionError):
+            self._drop_ticket(ticket)  # undone with the rest; its code was right once
+            raise SignInFailed(person) from None
 
     def _drop_ticket(self, key: str) -> bool:
         """Use up a ticket and its mail code; True only for the one call that removed it, so
