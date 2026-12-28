@@ -319,7 +319,8 @@ try {
   await item.locator(".mvd-confirm-step summary").click();
   await item.locator("[data-remove]").click();
   await said("web-shop is in the bin.");
-  await row("test-key").waitFor(); // the folder is open again
+  await page.locator("[data-list] .mvd-item[data-name=test-key]").waitFor(); // on the list again
+  assert.equal(await page.locator("[data-list] .mvd-item[data-name=web-shop]").count(), 0);
   await page.goto("about:blank");
   await folders();
   await folder.locator("summary").first().click();
@@ -338,6 +339,7 @@ try {
 
   // Replacing what a program uses: that program still has the old value.
   await page.goto(`${base}/#/vault?folder=old&item=mail-password`);
+  await item.locator("[data-last]").getByText("program-a on").waitFor(); // in use: said without a tap
   await item.locator("[data-open=new-value]").click();
   await change.locator("[data-who]").getByText("program-a").waitFor();
   await change.locator("[data-copy-new]").click();

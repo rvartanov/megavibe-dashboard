@@ -10,7 +10,7 @@ import { API, HIDE_AFTER_MS, MAKES, bindFields, changedFields, confirmTop, copyS
 
 const NAMES = "security.folder.read";
 const post = (ctx, url, body) => ctx.json(url, { method: "POST", body: JSON.stringify(body) });
-const button = (text, attr, named = "") => `<button class="ds-btn" type="button" ${attr}${named ? ` aria-label="${esc(named)}"` : ""}>${esc(text)}</button>`;
+const button = (text, attr, named = "", primary = false) => `<button class="ds-btn${primary ? " ds-btn--primary" : ""}" type="button" ${attr}${named ? ` aria-label="${esc(named)}"` : ""}>${esc(text)}</button>`;
 const block = (title, attr) => `<details class="mvd-mon-more" ${attr}><summary>${esc(title)}</summary><div aria-live="polite"></div></details>`;
 
 // A site may be opened from here; anything else is only text.
@@ -25,11 +25,13 @@ function expiresPart(ctx, day) {
 function factsPart(ctx, facts) {
   const { t } = ctx;
   const row = (label, html, copy = "") => `<div class="mvd-fact"><dt>${esc(label)}</dt><dd>${html}${copy}</dd></div>`;
+  const folder = `<a href="#/vault?folder=${esc(encodeURIComponent(facts.folder))}">${esc(facts.folder.split("/").join(" / "))}</a>`;
   return [
     facts.user ? row(t("vault.detail.user"), `<span class="mvd-fact__text">${esc(facts.user)}</span>`, button(t("vault.copy"), "data-copy-user", `${t("vault.copy")}: ${t("vault.detail.user")}`)) : "",
     facts.address ? row(t("vault.detail.address"), `<span class="mvd-fact__text">${addressPart(facts.address)}</span>`) : "",
     facts.about ? row(t("vault.detail.about"), esc(facts.about)) : "",
     facts.expires ? row(t("vault.detail.expires"), expiresPart(ctx, facts.expires)) : "",
+    row(t("vault.folder"), folder),
   ].join("");
 }
 
@@ -41,13 +43,22 @@ function sincePart(ctx, one, kind) {
   return `<div class="mvd-fact" data-since><dt>${esc(t("vault.item.since"))}</dt><dd>${esc(one.exact ? when : t("vault.item.or_earlier", { when }))}${old}</dd></div>`;
 }
 
+// Whether something still depends on it, without a tap: the program that read it last. MVD keeps
+// the hour, so of several in that hour none is known to be the last.
+function lastPart(ctx, used) {
+  const { t } = ctx;
+  const names = used.filter((one) => one.at === used[0].at).map((one) => one.name || t("vault.select.somebody"));
+  const text = names.length ? t("vault.select.used_by", { name: names.join(", "), when: hourText(ctx, used[0].at) }) : t("vault.item.not_used");
+  return `<div class="mvd-fact" data-last><dt>${esc(t("vault.item.last"))}</dt><dd>${esc(text)}</dd></div>`;
+}
+
 // A value or the notes: hidden until asked for. `part` is value or notes.
 const secretPart = (ctx, part, label, copy) => {
   const { t } = ctx;
   return `<section class="mvd-item__secret" data-part="${part}" aria-label="${esc(label)}"><h2>${esc(label)}</h2>
     <span class="mvd-item__status" role="status"></span>
     <textarea class="ds-input mvd-reveal__value" readonly rows="2" hidden autocomplete="off" spellcheck="false" aria-label="${esc(label)}"></textarea>
-    <div class="mvd-form-actions">${button(t("vault.show"), "data-show", `${t("vault.show")}: ${label}`)}${copy ? button(t("vault.copy"), "data-copy", `${t("vault.copy")}: ${label}`) : ""}</div></section>`;
+    <div class="mvd-form-actions">${copy ? button(t("vault.copy"), "data-copy", `${t("vault.copy")}: ${label}`, true) : ""}${button(t("vault.show"), "data-show", `${t("vault.show")}: ${label}`)}</div></section>`;
 };
 
 const usedPart = (ctx, one) => {
@@ -105,7 +116,7 @@ export async function showItem(ctx, ref, said = "") {
   const here = location.hash;
   const left = () => location.hash !== here;
   await Promise.all(["bot", "key-round", "shield", "user-round"].map(ctx.loadIcon));
-  const back = `<p><a href="#/vault?folder=${esc(encodeURIComponent(ref.folder))}">${esc(t("vault.item.back", { folder: ref.folder }))}</a></p>`;
+  const back = `<p><a href="#/vault">${esc(t("vault.item.back"))}</a></p>`;
   let facts;
   let damaged = false;
   try {
@@ -131,8 +142,8 @@ export async function showItem(ctx, ref, said = "") {
     ${facts.kind ? `<p class="ds-muted">${esc(t(`vault.kind_of.${facts.kind}`))}</p>` : ""}
     <p id="vault-status" role="status" tabindex="-1">${esc(said)}</p>${confirmTop(ctx)}
     ${damaged ? `<p class="ds-callout ds-callout--warning">${esc(t("vault.item.damaged"))}</p>` : ""}
-    <dl class="mvd-facts">${factsPart(ctx, facts)}</dl>
     ${secretPart(ctx, "value", secretLabel, true)}
+    <dl class="mvd-facts">${factsPart(ctx, facts)}</dl>
     ${facts.notes ? secretPart(ctx, "notes", t("vault.detail.notes"), false) : ""}
     ${may("security.secret.write") ? `<div class="mvd-form-actions">${button(t("vault.item.new_value"), 'data-open="new-value"')}${button(t("vault.item.change"), 'data-open="details"')}</div>
     ${replaceForm(ctx, facts)}
@@ -156,7 +167,9 @@ export async function showItem(ctx, ref, said = "") {
   // Said late or not at all: the item can be used without it.
   post(ctx, `${API}/secrets/uses`, { items: [place], replaced: true }).then(({ items }) => {
     const list = root.querySelector(".mvd-facts");
-    if (items[0]?.since && list) list.insertAdjacentHTML("beforeend", sincePart(ctx, items[0], facts.kind));
+    if (!items[0] || !list) return;
+    if (items[0].since) list.insertAdjacentHTML("beforeend", sincePart(ctx, items[0], facts.kind));
+    if (facts.kind !== "note") list.insertAdjacentHTML("beforeend", lastPart(ctx, items[0].used));
   }).catch(() => null);
   const again = (text) => (left() ? null : showItem(ctx, place, text));
 
@@ -339,6 +352,6 @@ export async function showItem(ctx, ref, said = "") {
     await post(ctx, `${API}/secrets/remove`, place);
     if (left()) return;
     notice.text = t("vault.item.removed", { name: place.name });
-    location.hash = `#/vault?${new URLSearchParams({ folder: place.folder })}`;
+    location.hash = "#/vault";
   }, null, root.querySelector("[data-remove-box]")));
 }

@@ -634,7 +634,7 @@ Add an item above the list asks first where it belongs, and proposes the folder 
 the role no right: access is given on the page of the item, which opens next.
 
 Each item has a page of its own, `#/vault?folder=F&item=N`; an old address goes on to the new one. It shows the details,
-with Copy for the user name, since when the value is there ([as far as MVD knows](#what-to-look-at)), and the value and the notes only after a tap on Show; they hide themselves after a minute and are
+with its folder, Copy for the user name, which program read it last (to the hour), since when the value is there ([as far as MVD knows](#what-to-look-at)), and the value and the notes only after a tap on Show; they hide themselves after a minute and are
 never kept when the page changes. Copy puts the value on the clipboard without showing it, and counts as a read like Show. Below
 stand changing the value or the details (an explicit Save; line breaks are kept), who used the item (to the hour), who can
 reach it, with a form that lets a role reach this one item (the same grants as on the page of the role), moving it, and removing it to the bin. When the passkey sign-in is older than five minutes, the page asks
