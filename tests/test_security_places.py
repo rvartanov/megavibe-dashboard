@@ -678,7 +678,7 @@ def test_reach_says_how_for_each_thing_apart(core: Core, client: TestClient) -> 
     found = core.identities.by_name("agent-a")
     assert found is not None
     core.permissions.grant(found, by=found, pattern=WRITE, mode=Mode.APPROVE, bootstrap=True)
-    boss = person(core, client, "core.role.read", "core.principal.read")
+    boss = person(core, client, LIST, "core.role.read", "core.principal.read")
     rows = client.get(f"{API}/reach", params=ITEM, headers=boss).json()["holders"]
     [row] = [r for r in rows if r["name"] == "agent-a"]
     assert (row["mode"], row["modes"]) == ("approve", {"read": "free", "write": "approve"})
