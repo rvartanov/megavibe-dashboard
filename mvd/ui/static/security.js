@@ -1,6 +1,6 @@
-// The Vault page (#/vault, security domain): folders and the names of what is in them, search,
-// adding an item with its details, new folders. What is for once in a while has a tab of its own
-// (?view=upkeep), and an item has a page of its own (vault_item.js).
+// The Vault page (#/vault, security domain), in three tabs: all items in one list (vault_list.js)
+// with adding one, the folders with the names of what is in them, and what is for once in a while.
+// An item has a page of its own (vault_item.js).
 // Adding needs a passkey sign-in from the last few minutes; the page offers that confirmation in
 // place and then repeats the step. Plain ES module, no build step; every text goes through ctx.t and esc().
 import { groupAttr } from "/static/ds/js/sections.js";
@@ -14,28 +14,29 @@ import { arrangePart, bindArrange } from "/static/vault_arrange.js";
 import { bindCarry, carryPart } from "/static/vault_carry.js";
 import { addPanel, bindAddPanels } from "/static/add_panel.js";
 import { roleShown } from "/static/actor.js";
+import { bindList, listPart } from "/static/vault_list.js";
 import { itemFromHash, showItem } from "/static/vault_item.js";
 import { API, MAKES, bindFields, changedFields, confirmTop, detailFields, errorText, fillPassword, itemLink, makeButtons, needsPasskey, notice, passkeyStep, refused } from "/static/vault_step.js";
 
 // Only icons the vendored design system ships; a new one goes into the design system first.
-const ICONS = ["bot", "layout-grid", "key-round", "search", "shield", "user-round"];
+const ICONS = ["bot", "layout-grid", "key-round", "shield", "user-round"];
 const encodePath = (folder) => folder.split("/").map(encodeURIComponent).join("/");
 
-function itemRow(ctx, folder, name, { withFolder = false, pick = false } = {}) {
-  return `<li class="mvd-route mvd-item" data-folder="${esc(folder)}" data-name="${esc(name)}">${pick ? pickBox(ctx, name) : ""}
-    <span class="mvd-route__body"><a class="mvd-item__name mvd-item__link" href="${esc(itemLink(folder, name))}">${quietIcon(ctx, "key-round", ctx.t("vault.item"))} <span>${withFolder ? `<span class="ds-muted">${esc(folder)} /</span> ` : ""}<strong>${esc(name)}</strong></span></a></span></li>`;
+function itemRow(ctx, folder, name) {
+  return `<li class="mvd-route mvd-item" data-folder="${esc(folder)}" data-name="${esc(name)}">${pickBox(ctx, name)}
+    <span class="mvd-route__body"><a class="mvd-item__name mvd-item__link" href="${esc(itemLink(folder, name))}">${quietIcon(ctx, "key-round", ctx.t("vault.item"))} <strong>${esc(name)}</strong></a></span></li>`;
 }
 
 // The folder MVD keeps its own secrets in (the SMTP password, the DNS key): its item names
 // are listed with the lock, never a value, a change or a new item. They are set on Settings.
 // The design system has no lock icon yet: the shield stands for it, with its name.
-function reservedRow(ctx, folder, name, { withFolder = false } = {}) {
-  return `<li class="mvd-route mvd-item"><span class="mvd-route__body"><span class="mvd-item__name">${quietIcon(ctx, "key-round", ctx.t("vault.item"))} ${withFolder ? `<span class="ds-muted">${esc(folder)} /</span> ` : ""}<strong>${esc(name)}</strong>
+function reservedRow(ctx, name) {
+  return `<li class="mvd-route mvd-item"><span class="mvd-route__body"><span class="mvd-item__name">${quietIcon(ctx, "key-round", ctx.t("vault.item"))} <strong>${esc(name)}</strong>
     ${quietIcon(ctx, "shield", ctx.t("vault.reserved"))}</span></span></li>`;
 }
 
 function reservedBody(ctx, items) {
-  const rows = items.map((n) => reservedRow(ctx, "", n)).join("");
+  const rows = items.map((n) => reservedRow(ctx, n)).join("");
   return `<p class="ds-callout ds-callout--info">${ctx.icons.get("shield") || ""}<span>${esc(ctx.t("vault.reserved.explain"))} <a href="#/settings">${esc(ctx.t("vault.reserved.link"))}</a></span></p>
     ${items.length ? `<ul class="mvd-routes">${rows}</ul>` : `<p class="ds-muted">${esc(ctx.t("vault.folder.empty"))}</p>`}`;
 }
@@ -69,7 +70,7 @@ function addAnywhere(ctx, folders, roles) {
 
 function folderBody(ctx, folder, items, { reach, may }, index, hasInside) {
   const list = items.length
-    ? `${pickBar(ctx, may)}<ul class="mvd-routes">${items.map((n) => itemRow(ctx, folder, n, { pick: true })).join("")}</ul>`
+    ? `${pickBar(ctx, may)}<ul class="mvd-routes">${items.map((n) => itemRow(ctx, folder, n)).join("")}</ul>`
     : `<p class="ds-muted">${esc(ctx.t("vault.folder.empty"))}</p>${hasInside ? "" : emptyFolderPart(ctx, folder, may)}`;
   const who = reach ? `<details class="mvd-mon-more" data-reach><summary>${esc(ctx.t("vault.reach.folder"))}</summary><div aria-live="polite"></div></details>` : "";
   // Adding comes before who can reach the folder: it is what people open a folder for, after reading.
@@ -99,16 +100,20 @@ export async function showSecurity(ctx) {
   if (item) return showItem(ctx, item, said);
   const query = new URLSearchParams(location.hash.split("?")[1] || "");
   // From an item's page: its folder open again, and what was done there.
-  return showVault(ctx, { view: query.get("view") === "upkeep" ? "upkeep" : "", folder: query.get("folder"), said });
+  const view = query.get("folder") ? "folders" : query.get("view");
+  return showVault(ctx, { view: VIEWS.includes(view) ? view : "", folder: query.get("folder"), said });
 }
+
+const VIEWS = ["folders", "upkeep"];
 
 function tabs({ t }, current) {
   const tab = (view, key) => `<a href="#/vault${view ? `?view=${view}` : ""}"${current === view ? ' aria-current="page"' : ""}>${esc(t(key))}</a>`;
-  return `<nav class="ds-tabs" aria-label="${esc(t("vault.title"))}">${tab("", "vault.folders")}${tab("upkeep", "vault.upkeep")}</nav>`;
+  return `<nav class="ds-tabs" aria-label="${esc(t("vault.title"))}">${tab("", "vault.items")}${tab("folders", "vault.folders")}${tab("upkeep", "vault.upkeep")}</nav>`;
 }
 
 async function showVault(ctx, { view = "", folder: first = "", said = "" } = {}) {
   const upkeep = view === "upkeep";
+  const byFolder = view === "folders";
   // An answer that comes after the person went to another page changes nothing there.
   const here = location.hash;
   const left = () => location.hash !== here;
@@ -116,10 +121,15 @@ async function showVault(ctx, { view = "", folder: first = "", said = "" } = {})
   let folders;
   let reserved = [];
   let counts = {};
+  let items = [];
   try {
-    const answer = await ctx.json(`${API}/folders?counts=true`);
+    const [answer, listed] = await Promise.all([
+      ctx.json(`${API}/folders${byFolder ? "?counts=true" : ""}`),
+      view ? { items } : ctx.json(`${API}/items`),
+    ]);
     folders = answer.folders;
-    counts = answer.counts;
+    counts = answer.counts || counts;
+    items = listed.items;
     reserved = answer.reserved || [];
   } catch (error) {
     if (error.signin) throw error;
@@ -134,21 +144,15 @@ async function showVault(ctx, { view = "", folder: first = "", said = "" } = {})
   const [old, bin, roles] = await Promise.all([
     upkeep ? aliasPart(ctx, may) : "",
     upkeep ? loadBin(ctx) : null,
-    !upkeep && extra.reach ? optional(ctx.json(`${CORE}/estate/roles`), []) : [],
+    !view && extra.reach ? optional(ctx.json(`${CORE}/estate/roles`), []) : [],
   ]);
   const own = folders.filter((f) => !reserved.includes(f));
   if (left()) return;
   // Everything lives in one page-local root: a new render or another page replaces it, and its
   // listeners go with it, so no old handler ever sends a second request.
-  const main = upkeep
-    ? `<p>${esc(ctx.t("vault.upkeep.intro"))}</p>${lookPart(ctx)}${arrangePart(ctx, may)}${carryPart(ctx, may, own)}<div data-bin-box></div>${old}`
-    : `<p>${esc(ctx.t("vault.intro"))}</p>
-    <form class="mvd-run mvd-vault-search" role="search"><label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.search.label"))}</span>
-      <input class="ds-input" name="q" type="search" required maxlength="128" autocomplete="off"></label>
-      <button class="ds-btn" type="submit">${ctx.icons.get("search") || ""} ${esc(ctx.t("vault.search.submit"))}</button></form>
-    <div class="mvd-vault-found" aria-live="polite"></div>
-    ${may("security.secret.write") ? addAnywhere(ctx, own, roles) : ""}
-    <h2>${esc(ctx.t("vault.folders"))}</h2>
+  const upkeepPart = () => `<p>${esc(ctx.t("vault.upkeep.intro"))}</p>${lookPart(ctx)}${arrangePart(ctx, may)}${carryPart(ctx, may, own)}<div data-bin-box></div>${old}`;
+  const itemsPart = () => listPart(ctx, items, may("security.secret.write") ? addAnywhere(ctx, own, roles) : "");
+  const foldersPart = () => `<p>${esc(ctx.t("vault.intro"))}</p>
     ${folders.length ? `<ul class="mvd-tree mvd-folders">${folders.map((f) => folderCard(ctx, f, reserved.includes(f), counts[f])).join("")}</ul>` : `<p class="ds-muted">${esc(ctx.t("vault.folders.empty"))}</p>`}
     ${addPanel({ id: "vault-folder-new", label: ctx.t("vault.folder.new"), quiet: true, body: `<form class="mvd-route-form ds-card" data-new-folder>
       <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.folder.name"))}</span>
@@ -156,7 +160,7 @@ async function showVault(ctx, { view = "", folder: first = "", said = "" } = {})
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.folder.create"))}</button></div></form>` })}`;
   ctx.main.innerHTML = `<div class="mvd-vault"><h1>${esc(ctx.t("vault.title"))}</h1>${tabs(ctx, view)}
     <p id="vault-status" role="status"></p>${confirmTop(ctx)}
-    ${main}</div>`;
+    ${(upkeep ? upkeepPart : byFolder ? foldersPart : itemsPart)()}</div>`;
   const root = ctx.main.querySelector(".mvd-vault");
   bindAddPanels(root);
   for (const form of root.querySelectorAll("[data-add-any]")) bindFields(form);
@@ -199,6 +203,7 @@ async function showVault(ctx, { view = "", folder: first = "", said = "" } = {})
     binBox.innerHTML = binPart(ctx, found, binBox.querySelector("details")?.open);
     bindBin(ctx, binBox, part);
   }
+  if (!view) bindList(ctx, root, items, { run: part.run, clear: dropRetry, say });
   if (upkeep) {
     drawBin(bin);
     bindLook(ctx, root, part);
@@ -252,11 +257,6 @@ async function showVault(ctx, { view = "", folder: first = "", said = "" } = {})
     details.scrollIntoView({ block: "start" });
   };
   root.addEventListener("click", async (event) => {
-    const jump = event.target.closest("[data-open-folder]");
-    if (jump) {
-      open(jump.dataset.openFolder);
-      return;
-    }
     const button = event.target.closest("button");
     if (button?.dataset.alias) {
       await guarded(async () => {
@@ -332,27 +332,6 @@ async function showVault(ctx, { view = "", folder: first = "", said = "" } = {})
       } catch (error) {
         if (error.signin) return location.reload();  // in a handler: the sign-in page
         status(errorText(ctx, error));
-      }
-    } else if (form.matches(".mvd-vault-search")) {
-      const q = form.elements.q.value.trim();
-      const found = root.querySelector(".mvd-vault-found");
-      const replace = (html) => {
-        if (found.contains(confirmBox)) dropRetry();
-        found.innerHTML = html;
-      };
-      try {
-        const result = await ctx.json(`${API}/search?q=${encodeURIComponent(q)}`);
-        // A found item opens its own page, a found folder opens below.
-        const folderRows = result.folders.map((f) => `<li class="mvd-route">${quietIcon(ctx, "layout-grid", ctx.t("vault.folder"))}
-          <button class="ds-btn" type="button" data-open-folder="${esc(f)}">${esc(ctx.t("vault.search.open_folder", { name: f }))}</button></li>`);
-        const itemRows = result.items.map((i) =>
-          (reserved.some((r) => i.folder === r || i.folder.startsWith(`${r}/`)) ? reservedRow : itemRow)(ctx, i.folder, i.name, { withFolder: true }));
-        replace(folderRows.length || itemRows.length
-          ? `<ul class="mvd-routes" aria-label="${esc(ctx.t("vault.search.results"))}">${folderRows.join("")}${itemRows.join("")}</ul>${result.truncated ? `<p class="ds-muted">${esc(ctx.t("vault.search.more"))}</p>` : ""}`
-          : `<p class="ds-muted">${esc(ctx.t("vault.search.none"))}</p>`);
-      } catch (error) {
-        if (error.signin) return location.reload();  // in a handler: the sign-in page
-        replace(`<p role="alert">${esc(errorText(ctx, error))}</p>`);
       }
     }
   });

@@ -17,7 +17,7 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${step}: wider than the phone`);
     if (pictures) await page.screenshot({ path: `${pictures}/vault-${step}.png`, fullPage: true });
   };
-  await page.goto(`${base}/#/vault`);
+  await page.goto(`${base}/#/vault?view=folders`);
   const folder = page.locator(".mvd-folder[data-folder=old]");
   const row = (one) => folder.locator(`.mvd-item[data-name=${one}]`);
   const said = (text) => page.locator("#vault-status").filter({ hasText: text }).waitFor();
@@ -53,7 +53,9 @@ try {
   await add.locator("[type=submit]").click();
   await said("shop added.");
 
-  // From the top of the page: the folder of a role is proposed, and made on the way.
+  // From the list of all items: the folder of a role is proposed, and made on the way.
+  await page.goto(`${base}/#/vault`);
+  await page.locator("[data-list]").waitFor();
   await page.getByRole("button", { name: "Add an item" }).first().click();
   const any = page.locator("[data-add-any]");
   await any.locator("[name=to]").selectOption({ label: "Wiki writer" });
@@ -83,10 +85,42 @@ try {
   await page.goto(`${base}/#/vault?folder=old`);
   await row("shop").waitFor();
 
-  // Found by its user name, and open on a page of its own.
-  await page.locator(".mvd-vault-search [name=q]").fill("person-b");
-  await page.locator(".mvd-vault-search [type=submit]").click();
-  await page.locator(".mvd-vault-found a").click();
+  // The page opens on all items, and typing narrows them: here by user name, and by folder.
+  await page.goto(`${base}/#/vault`);
+  const find = page.locator(".mvd-vault-search [name=q]");
+  const listed = page.locator("[data-list] .mvd-item:visible");
+  const names = () => listed.evaluateAll((all) => all.map((one) => one.dataset.name));
+  await find.waitFor();
+  assert.ok((await names()).length > 5);
+  await picture("list");
+  await find.fill("OLD kéy");
+  assert.deepEqual(await names(), ["test-key"]);
+  await page.locator("[data-list-count]").getByText("1 of ").waitFor();
+  await find.fill("nothing like this");
+  await page.getByText("No item matches.").waitFor();
+  await find.fill("person-b");
+  assert.deepEqual(await names(), ["shop"]);
+  // Copy on the row. An old sign-in is asked for the passkey there, and typing on drops that question.
+  const old403 = { status: 403, json: { detail: "seeing or changing a value needs a passkey sign-in" } };
+  await page.route("**/api/security/secrets/read", (route) => route.fulfill(old403), { times: 1 });
+  await listed.locator("[data-copy-item]").click();
+  await listed.getByText("Confirm with your passkey").first().waitFor();
+  await find.fill("shop person-b");
+  await page.locator(".mvd-vault .mvd-confirm").waitFor({ state: "hidden" });
+  if (name === "chromium") { // the others do not let a test read the clipboard
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await listed.locator("[data-copy-item]").click();
+    await listed.getByText("Copied.").waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), made);
+    assert.ok(!(await page.locator(".mvd-vault").innerHTML()).includes(made), "the value is not on the page");
+  }
+  // Back from the item: what was typed is still there.
+  await listed.locator("a").click();
+  await page.locator(".mvd-vault-item").waitFor();
+  await page.goto(`${base}/#/vault`);
+  await find.waitFor();
+  assert.equal(await find.inputValue(), "shop person-b");
+  await listed.locator("a").click();
   const item = page.locator(".mvd-vault-item");
   const value = item.locator("[data-part=value]");
   await item.getByText("person-b").waitFor();
@@ -98,7 +132,6 @@ try {
   await value.locator("[data-show]").click();
   assert.equal(await value.locator("textarea").inputValue(), "");
   if (name === "chromium") { // the others do not let a test read the clipboard
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await value.locator("[data-copy]").click();
     await value.getByText("Copied.").waitFor();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), made);
@@ -179,7 +212,7 @@ try {
   await page.goto(`${base}/#/vault?folder=old&item=shop`);
   await asked;
   await page.evaluate(() => { location.hash = "#/vault"; });
-  await folder.waitFor();
+  await find.waitFor();
   const late = page.waitForResponse("**/api/security/secrets/details");
   answer();
   await late;
@@ -238,7 +271,7 @@ try {
   await said("web-shop is in the bin.");
   await row("test-key").waitFor(); // the folder is open again
   await page.goto("about:blank");
-  await page.goto(`${base}/#/vault`);
+  await folders();
   await folder.locator("summary").first().click();
   await row("test-key").waitFor();
 
@@ -457,8 +490,8 @@ try {
   assert.match(await bring.locator("[data-said]").textContent(), /Rows without a value: 1\..*columns favorite, type\./);
   assert.ok(!(await bring.innerHTML()).includes("made"), "no value is shown");
   await bring.locator("[name=all]").selectOption("infra");
-  const names = bring.locator("[name=name]");
-  assert.deepEqual(await names.evaluateAll((all) => all.map((one) => one.value)), ["Shop", "Shop (person-b)", "Wifi"]);
+  const brought = bring.locator("[name=name]");
+  assert.deepEqual(await brought.evaluateAll((all) => all.map((one) => one.value)), ["Shop", "Shop (person-b)", "Wifi"]);
   await bring.locator("li [type=checkbox]").nth(1).uncheck();
   await picture("bring");
   // Thirty more: what is not on the page yet is never added, also not after a question halfway.
@@ -477,7 +510,7 @@ try {
   await bring.locator("[type=submit]").click();
   await bring.getByText("Added: 22.").waitFor();
   await bring.getByText("6 of 6 left").waitFor();
-  assert.deepEqual(await names.evaluateAll((all) => all.map((one) => one.value)), ["n5", "n25", "n26", "n27", "n28", "n29"]);
+  assert.deepEqual(await brought.evaluateAll((all) => all.map((one) => one.value)), ["n5", "n25", "n26", "n27", "n28", "n29"]);
   assert.equal(put.filter((one) => /n2[5-9]/.test(one)).length, 0);
   // The vault is away for a moment: the details wait. Then it refuses the notes: only those are lost.
   await page.unroute("**/api/security/secrets/details");
@@ -492,7 +525,7 @@ try {
   await bring.locator("[type=submit]").click();
   await bring.getByText("1 of 1 left").waitFor();
   await bring.locator("[role=status]").filter({ hasText: "long" }).waitFor();
-  assert.equal(await names.first().isDisabled(), true);
+  assert.equal(await brought.first().isDisabled(), true);
   const before = put.length;
   away = false;
   await bring.locator("[type=submit]").click();
@@ -511,7 +544,7 @@ try {
   await page.route("**/api/security/secrets/details", (route) => route.fulfill(ask), { times: 1 });
   await bring.locator("[type=submit]").click();
   await bring.getByText("Confirm with your passkey").first().waitFor();
-  assert.equal(await names.first().isDisabled(), true);
+  assert.equal(await brought.first().isDisabled(), true);
   await bring.locator("[type=submit]").click();
   await page.locator("#vault-status").filter({ hasText: "Import finished, added: 2. When you have everything, delete the CSV file" }).waitFor();
   const kept = await page.evaluate(async () => {

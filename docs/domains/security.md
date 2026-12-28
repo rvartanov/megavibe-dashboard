@@ -94,6 +94,7 @@ Under `/api/security`, JSON:
   and `reads`) and those it can read but did not. `may` is false for what it can no longer read. It needs `core.principal.read` and
   `core.role.read`, and names only items that the caller may see; `hidden` counts the others it read.
 - `GET /aliases`, `DELETE /aliases/<id>`: the old addresses of moved items.
+- `GET /items`: every item whose name the caller may see, in one list, with the [details](#details-of-an-item) that go with a name and `read`: whether the caller may read its value, freely or after a yes. No value, and nothing about notes. The folder of MVD itself is left out. Only for a person in the browser (403 `person_only`).
 - `GET /search?q=`: folders by name, and items by name, user name, address or what they are for, that hold `q`,
   case-insensitive, of what the caller may see. Values and notes are never searched.
 
@@ -621,13 +622,15 @@ both. A new grant has mode `free` unless you choose another. The hard limits tha
 
 ## The Vault page
 
-`#/vault` in the dashboard (menu Vault; the old `#/security` goes there) shows the folders a person may see, each with how many items they may see in it, and, when a folder opens, its
-item names. Search looks in names and in the details of an item, never in values or notes. Adding an item
+`#/vault` in the dashboard (menu Vault; the old `#/security` goes there) opens on all items a person may see, in one list: name, kind, user name, what it is for, folder, and whether it has ended. The list
+narrows while somebody types, on every word of what is on the row and on the address; that happens in the browser, and never on values or notes. Copy on the row puts the value on the clipboard
+without showing it: it asks for the same recent passkey, counts to the same limit a minute and is recorded like Show. The tab Folders (`#/vault?view=folders`) has the folders, each with how many items
+one may see in it, and, when a folder opens, its item names. Adding an item
 takes a name, a value and, if wanted, its details; MVD can make a strong password, in the browser: 24 letters and digits
 (about 140 bits), or, for a password that has to be typed, seven common Dutch words with a hyphen between them (77 bits). The 2048 words are in
 `mvd/ui/static/vault_words.js`; they were chosen for MVD, so no licence of a word list applies. A service that asks for a capital or a digit, or that
 takes fewer than 62 characters, may need the first kind.
-Add an item at the top of the page asks first where it belongs, and proposes the folder of each role (`roles/<role>`, made on the way). That gives
+Add an item above the list asks first where it belongs, and proposes the folder of each role (`roles/<role>`, made on the way). That gives
 the role no right: access is given on the page of the item, which opens next.
 
 Each item has a page of its own, `#/vault?folder=F&item=N`; an old address goes on to the new one. It shows the details,

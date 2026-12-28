@@ -126,6 +126,17 @@ export async function copyLater(text) {
   await navigator.clipboard.writeText(await text);
 }
 
+/** Copy what ``read`` asks the server for, as a step of the page; ``tell`` says how it went. */
+export async function copyStep(ctx, read, tell, failed = "vault.item.copy_failed") {
+  try {
+    await copyLater(read());
+    tell(ctx.t("vault.copied"));
+  } catch (error) {
+    if (error.status || error.signin) throw error;
+    tell(ctx.t(failed));
+  }
+}
+
 // -- the fields of an item ---------------------------------------------------------------------
 
 export function detailFields(ctx, facts = {}) {
