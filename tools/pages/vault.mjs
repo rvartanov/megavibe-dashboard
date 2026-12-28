@@ -22,6 +22,9 @@ try {
   const row = (one) => folder.locator(`.mvd-item[data-name=${one}]`);
   const said = (text) => page.locator("#vault-status").filter({ hasText: text }).waitFor();
 
+  const upkeep = () => page.goto(`${base}/#/vault?view=upkeep`);
+  const folders = () => page.goto(`${base}/#/vault?view=folders`);
+
   // A new item, with its details and a password that MVD makes.
   await folder.locator("summary").first().click();
   await folder.locator("[data-add-panel]").click();
@@ -265,6 +268,8 @@ try {
   await row("mail-password").waitFor();
 
   // What to look at: the one that ended, and the two that hold the same value.
+  assert.equal(await page.locator("[data-look]").count(), 0); // a tab of its own
+  await page.locator(".mvd-vault .ds-tabs a").filter({ hasText: "Upkeep" }).click();
   const look = page.locator("[data-look]");
   await look.locator("summary").first().click();
   await look.locator("[data-why=expired] summary").click();
@@ -280,7 +285,8 @@ try {
   await look.locator("[data-check=leaked] [data-name=unused-token]").waitFor();
   assert.equal(await look.getByText("made-up", { exact: true }).count(), 0);
   await picture("look");
-  await look.locator("summary").first().click();
+  await folders();
+  await folder.locator("summary").first().click();
 
   await folder.locator("[data-pick-start]").click();
   await folder.locator("[data-pick-remove]").click();
@@ -310,6 +316,7 @@ try {
 
   // The bin: one back, one gone for good, and one that stays.
   const bin = page.locator("[data-bin-box]");
+  await upkeep();
   await bin.locator("summary").first().click();
   const binned = (item) => bin.locator(`[data-name=${item}]`);
   await picture("bin");
@@ -319,12 +326,18 @@ try {
   await binned("unused-token").waitFor({ state: "detached" });
   await page.locator("#vault-status").filter({ hasText: "erased for good" }).waitFor();
 
+  await folders();
+  await folder.locator("summary").first().click();
   await folder.locator(".mvd-confirm-step summary").click();
   await folder.locator("[data-drop-folder]").click();
   await folder.waitFor({ state: "detached" });
   // Its folder comes back with it.
+  await upkeep();
   await bin.locator("summary").first().click();
   await binned("mail-password").locator("[data-restore]").click();
+  await said("mail-password is back in old.");
+  await bin.waitFor({ state: "attached" }); // still on this tab
+  await folders();
   await folder.waitFor();
   await folder.locator("summary").first().click();
   await row("mail-password").waitFor();
@@ -339,6 +352,7 @@ try {
   await page.locator("#vault-status").filter({ hasText: "1 moved to demo." }).waitFor();
 
   // Arranged by who reads it: the program has no role, so a person says where it goes.
+  await upkeep();
   const arrange = page.locator("[data-arrange]");
   // Twelve made-up items first: one is refused, and closing the block halfway changes nothing.
   const many = Array.from({ length: 12 }, (_, i) => ({ folder: "made/up", name: `i${i}`, to_name: `i${i}`, roles: [] }));

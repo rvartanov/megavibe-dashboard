@@ -3513,6 +3513,8 @@
   "vault.take.unreadable": "Niet erin, omdat ze niet te lezen zijn: {names}.",
   "vault.title": "Kluis",
   "vault.to_settings": "Instellingen › Kluis",
+  "vault.upkeep": "Onderhoud",
+  "vault.upkeep.intro": "Voor af en toe: opruimen, indelen, binnenhalen, meenemen, en wat is verwijderd.",
   "vault.version.facts": "Vervangen op {when}. Blijft bewaard tot {until}.",
   "vault.version.intro": "De laatste vijf waarden, elk tot 90 dagen nadat hij is vervangen. Programma's krijgen altijd de huidige.",
   "vault.version.none": "Er is geen eerdere waarde.",

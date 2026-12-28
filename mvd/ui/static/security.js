@@ -1,5 +1,6 @@
 // The Vault page (#/vault, security domain): folders and the names of what is in them, search,
-// adding an item with its details, new folders. An item has a page of its own (vault_item.js).
+// adding an item with its details, new folders. What is for once in a while has a tab of its own
+// (?view=upkeep), and an item has a page of its own (vault_item.js).
 // Adding needs a passkey sign-in from the last few minutes; the page offers that confirmation in
 // place and then repeats the step. Plain ES module, no build step; every text goes through ctx.t and esc().
 import { groupAttr } from "/static/ds/js/sections.js";
@@ -96,11 +97,18 @@ export async function showSecurity(ctx) {
   const said = notice.text;
   notice.text = "";
   if (item) return showItem(ctx, item, said);
+  const query = new URLSearchParams(location.hash.split("?")[1] || "");
   // From an item's page: its folder open again, and what was done there.
-  return showFolders(ctx, { folder: new URLSearchParams(location.hash.split("?")[1] || "").get("folder"), said });
+  return showVault(ctx, { view: query.get("view") === "upkeep" ? "upkeep" : "", folder: query.get("folder"), said });
 }
 
-async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
+function tabs({ t }, current) {
+  const tab = (view, key) => `<a href="#/vault${view ? `?view=${view}` : ""}"${current === view ? ' aria-current="page"' : ""}>${esc(t(key))}</a>`;
+  return `<nav class="ds-tabs" aria-label="${esc(t("vault.title"))}">${tab("", "vault.folders")}${tab("upkeep", "vault.upkeep")}</nav>`;
+}
+
+async function showVault(ctx, { view = "", folder: first = "", said = "" } = {}) {
+  const upkeep = view === "upkeep";
   // An answer that comes after the person went to another page changes nothing there.
   const here = location.hash;
   const left = () => location.hash !== here;
@@ -123,13 +131,18 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
   }
   const { may } = await rights(ctx);
   const extra = { may, reach: may("core.role.read") };
-  const [old, bin, roles] = await Promise.all([aliasPart(ctx, may), loadBin(ctx), extra.reach ? optional(ctx.json(`${CORE}/estate/roles`), []) : []]);
+  const [old, bin, roles] = await Promise.all([
+    upkeep ? aliasPart(ctx, may) : "",
+    upkeep ? loadBin(ctx) : null,
+    !upkeep && extra.reach ? optional(ctx.json(`${CORE}/estate/roles`), []) : [],
+  ]);
   const own = folders.filter((f) => !reserved.includes(f));
   if (left()) return;
   // Everything lives in one page-local root: a new render or another page replaces it, and its
   // listeners go with it, so no old handler ever sends a second request.
-  ctx.main.innerHTML = `<div class="mvd-vault"><h1>${esc(ctx.t("vault.title"))}</h1><p>${esc(ctx.t("vault.intro"))}</p>
-    <p id="vault-status" role="status"></p>${confirmTop(ctx)}
+  const main = upkeep
+    ? `<p>${esc(ctx.t("vault.upkeep.intro"))}</p>${lookPart(ctx)}${arrangePart(ctx, may)}${carryPart(ctx, may, own)}<div data-bin-box></div>${old}`
+    : `<p>${esc(ctx.t("vault.intro"))}</p>
     <form class="mvd-run mvd-vault-search" role="search"><label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.search.label"))}</span>
       <input class="ds-input" name="q" type="search" required maxlength="128" autocomplete="off"></label>
       <button class="ds-btn" type="submit">${ctx.icons.get("search") || ""} ${esc(ctx.t("vault.search.submit"))}</button></form>
@@ -140,7 +153,10 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
     ${addPanel({ id: "vault-folder-new", label: ctx.t("vault.folder.new"), quiet: true, body: `<form class="mvd-route-form ds-card" data-new-folder>
       <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.folder.name"))}</span>
       <input class="ds-input" name="name" required maxlength="128" autocomplete="off" spellcheck="false"><span class="ds-hint">${esc(ctx.t("vault.folder.name_hint"))}</span></label>
-      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.folder.create"))}</button></div></form>` })}${lookPart(ctx)}${arrangePart(ctx, may)}${carryPart(ctx, may, own)}<div data-bin-box></div>${old}</div>`;
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.folder.create"))}</button></div></form>` })}`;
+  ctx.main.innerHTML = `<div class="mvd-vault"><h1>${esc(ctx.t("vault.title"))}</h1>${tabs(ctx, view)}
+    <p id="vault-status" role="status"></p>${confirmTop(ctx)}
+    ${main}</div>`;
   const root = ctx.main.querySelector(".mvd-vault");
   bindAddPanels(root);
   for (const form of root.querySelectorAll("[data-add-any]")) bindFields(form);
@@ -171,11 +187,11 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
     reload: (folder) => loadFolder(cardOf(folder)),
     redraw: async (text) => {
       if (left()) return;
-      await showFolders(ctx);
+      await showVault(ctx, { view });
       status(text);
     },
     folderGone: (name) => part.redraw(ctx.t("vault.folder.removed", { name })),
-    refreshBin: async () => drawBin(await loadBin(ctx)),
+    refreshBin: async () => { if (upkeep) drawBin(await loadBin(ctx)); },
   };
   const binBox = root.querySelector("[data-bin-box]");
   function drawBin(found) {
@@ -183,10 +199,12 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
     binBox.innerHTML = binPart(ctx, found, binBox.querySelector("details")?.open);
     bindBin(ctx, binBox, part);
   }
-  drawBin(bin);
-  bindLook(ctx, root, part);
-  bindArrange(ctx, root, part);
-  bindCarry(ctx, root, part);
+  if (upkeep) {
+    drawBin(bin);
+    bindLook(ctx, root, part);
+    bindArrange(ctx, root, part);
+    bindCarry(ctx, root, part);
+  }
 
   async function loadFolder(details) {
     const body = details.querySelector(".mvd-folder__body");
@@ -244,7 +262,7 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
       await guarded(async () => {
         await ctx.json(`${API}/aliases/${encodeURIComponent(button.dataset.alias)}`, { method: "DELETE" });
         if (left()) return;
-        await showFolders(ctx);
+        await showVault(ctx, { view });
         status(ctx.t("vault.alias.removed"));
       });
       return;
@@ -309,7 +327,7 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
       try {
         await ctx.json(`${API}/folders`, { method: "POST", body: JSON.stringify({ name }) });
         if (left()) return;
-        await showFolders(ctx);
+        await showVault(ctx, { view });
         status(ctx.t("vault.folder.created", { name }));
       } catch (error) {
         if (error.signin) return location.reload();  // in a handler: the sign-in page

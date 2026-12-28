@@ -110,7 +110,7 @@ async function walk(browser, view, texts) {
   const seen = new Set();
   const todo = (await page.evaluate(look, texts)).links;
   if (todo.length < 5) say("the menu is missing");
-  todo.push("#/account", "#/vault?folder=demo&item=mail-password"); // the item where vault.mjs left it
+  todo.push("#/account", "#/vault?view=upkeep", "#/vault?folder=demo&item=mail-password"); // the item where vault.mjs left it
   while (todo.length && seen.size < MOST) {
     const next = todo.shift();
     if (seen.has(next)) continue;
