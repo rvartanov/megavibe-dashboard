@@ -1,6 +1,7 @@
 // What the pages of the vault share: the words for an error, the passkey question that a step may
 // need, copying, and the fields of an item (mvd/security/details.py). Plain ES module, no build step.
 import { esc } from "/static/ds/js/nav.js";
+import { formatClock, formatDay } from "/static/ds/js/i18n.js";
 
 export const API = "/api/security";
 export const HIDE_AFTER_MS = 60_000;
@@ -33,6 +34,12 @@ export function errorText(ctx, error) {
 
 // What the next page of the vault says once: not in the address, or a reload would say it again.
 export const notice = { text: "" };
+
+/** When a program read something: MVD keeps the hour, so a whole time would say too much. */
+export const hourText = (ctx, at) => {
+  const from = new Date(at);
+  return ctx.t("vault.hour", { day: formatDay(from), from: formatClock(from), to: formatClock(new Date(from.getTime() + 3_600_000)) });
+};
 
 export const itemLink = (folder, name) => `#/vault?${new URLSearchParams({ folder, item: name })}`;
 

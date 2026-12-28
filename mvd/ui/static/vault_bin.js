@@ -3,6 +3,7 @@
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 import { confirmPart, optional, send } from "/static/access.js";
+import { hourText } from "/static/vault_step.js";
 
 const API = "/api/security";
 export const REMOVE = "security.secret.remove";
@@ -38,7 +39,7 @@ export const emptyFolderPart = (ctx, folder, may) => may(REMOVE)
 
 function useRow(ctx, one) {
   const { t } = ctx;
-  const who = one.used.map((u) => t("vault.select.used_by", { name: u.name || t("vault.select.somebody"), when: formatDateTime(u.at) })).join(", ");
+  const who = one.used.map((u) => t("vault.select.used_by", { name: u.name || t("vault.select.somebody"), when: hourText(ctx, u.at) })).join(", ");
   const facts = [
     who ? t("vault.select.used", { who }) : t("vault.select.not_used"),
     one.old_addresses.length ? t("vault.select.old", { places: one.old_addresses.map(placeOf).join(", ") }) : "",

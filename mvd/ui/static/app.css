@@ -125,6 +125,7 @@
 .mvd-role h2{display:flex;align-items:center;gap:var(--space-2)}
 .mvd-role__list{list-style:none;padding:0;display:grid;gap:var(--space-2)}
 .mvd-role__list li{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
+.mvd-role__list .mvd-reach{flex-wrap:nowrap;align-items:flex-start;overflow-wrap:anywhere}
 /* Vault: folders open in place; a shown value wraps on a phone. Tokens only. */
 .mvd-folders{display:grid;gap:var(--space-2);margin-bottom:var(--space-4)}
 .mvd-folder__body{margin-inline-start:var(--space-4)}
