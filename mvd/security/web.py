@@ -44,6 +44,7 @@ from mvd.security import (
     looking,
     moving,
     passwords,
+    readers,
     removing,
     versions,
 )
@@ -707,6 +708,7 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
     passwords.routes(api, core, places, confirm, _errors)
     carrying.routes(api, core, places, confirm, _errors)
     arranging.routes(api, core, places, _errors)
+    readers.routes(api, core, places, _errors)
 
     def reveal(request: Request, who: Principal) -> None:
         _person_check(core, request, who, reveals)

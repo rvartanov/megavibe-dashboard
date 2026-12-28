@@ -234,6 +234,17 @@ try {
   await folder.locator("summary").first().click();
   await row("test-key").waitFor();
 
+  // The page of that program says what it read, and what it can read but did not.
+  const program = await page.evaluate(() => fetch("/api/core/principals").then((r) => r.json()).then((all) => all.find((one) => one.name === "program-a").id));
+  await page.goto(`${base}/#/who/${program}`);
+  const reader = page.locator("[data-reader]");
+  await reader.locator("[data-read] summary").click();
+  await reader.locator("[data-read] a").filter({ hasText: "mail-password" }).waitFor();
+  await reader.locator("[data-unread] summary").click();
+  await reader.locator("[data-unread] a").filter({ hasText: "test-key" }).waitFor();
+  assert.equal(await reader.locator("[data-unread] a").filter({ hasText: "mail-password" }).count(), 0);
+  await picture("reader");
+
   // Replacing what a program uses: that program still has the old value.
   await page.goto(`${base}/#/vault?folder=old&item=mail-password`);
   await item.locator("[data-open=new-value]").click();

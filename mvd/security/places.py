@@ -230,7 +230,9 @@ class Places:
             names = self.vault.names(folder)
         except VaultNotFound:
             return []
-        return [n for n in names if self.sees(who, folder, n)]
+        may = self._core.permissions.answers(who)  # its rights once, not once per item
+        scopes = ((n, item_scope(folder, self.vault.item_mark(folder, n))) for n in names)
+        return [n for n, scope in scopes if may(FOLDER_READ, scope).mode is not None]
 
     def sees_folder(self, who: Principal, folder: str) -> bool:
         """A folder shows to whoever may see its names, or one item in it."""
