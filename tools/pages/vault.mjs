@@ -513,7 +513,10 @@ try {
   // The vault as an encrypted file.
   const take = page.locator("[data-take]");
   await take.locator("summary").click();
+  await take.locator("[data-make]").click();
+  await take.locator("[type=checkbox]").check();
   await take.locator("[data-make-words]").click();
+  assert.equal(await take.locator("[type=checkbox]").isChecked(), false); // a new one is not kept yet
   assert.match(await take.locator("[name=secret]").inputValue(), /^([a-z]+-){6}[a-z]+$/);
   await take.locator("[type=checkbox]").check();
   await take.locator("[type=submit]").click();

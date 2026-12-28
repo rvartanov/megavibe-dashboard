@@ -236,6 +236,7 @@ function bindTake(ctx, box, page) {
     button.addEventListener("click", (event) => {
       event.stopPropagation();
       fillPassword(form.elements.secret, button);
+      form.querySelector("[type=checkbox]").checked = false; // that was about the one before
     });
   }
   form.addEventListener("submit", (event) => {
