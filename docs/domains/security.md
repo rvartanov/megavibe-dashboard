@@ -88,7 +88,7 @@ Under `/api/security`, JSON:
   `POST /bin/<id>/restore`, `DELETE /bin/<id>` and `DELETE /folders/<folder>` ([below](#removing-an-item)).
 - `POST /export` `{"passphrase"}`: the vault as an encrypted file ([below](#exporting-the-vault)).
 - `GET /reach?folder=&name=`: which roles, groups, people and agents reach a folder or an item, and
-  how. It needs `core.role.read`; without `core.principal.read` it only counts those that are not a role.
+  how (`mode` is the strictest, `modes` says it per thing). It needs `core.role.read`; without `core.principal.read` it only counts those that are not a role.
 - `GET /roles/<id>`: what one role reaches. `GET /places?folder=`: the scopes of a folder and its items.
 - `GET /aliases`, `DELETE /aliases/<id>`: the old addresses of moved items.
 - `GET /search?q=`: folders by name, and items by name, user name, address or what they are for, that hold `q`,
