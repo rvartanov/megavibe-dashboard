@@ -588,7 +588,7 @@ both. A new grant has mode `free` unless you choose another. The hard limits tha
   copy has another name, so it takes a new approval. Making one can take minutes; asking again gives the
   copy that is there.
 - **Named in `missing`:** `wiki` when GitHub shows no wiki (it says the same when there is none),
-  `lfs` when any commit used Git LFS, `discussions` when they are on, `issues` when they are switched
+  `lfs` when any commit of the code or the wiki used Git LFS, `discussions` when they are on, `issues` when they are switched
   off (that hides them, it does not remove them: switch them on to copy them), `forks` when a private
   repository has forks: GitHub deletes those along. Deleting then needs the same
   names in `body.without`, so the person sees them in the question.

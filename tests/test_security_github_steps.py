@@ -807,6 +807,62 @@ def test_what_a_copy_misses_is_named_in_the_question(
     assert hub.done == [("DELETE", "", None)]
 
 
+@pytest.mark.parametrize("wiki", [False, True])
+def test_files_kept_elsewhere_are_named_also_without_their_setting(
+    core: Core, client: TestClient, hub: Hub, code: Path, wiki: bool
+) -> None:
+    """Whoever pushed can have the setting for git LFS on their own computer only."""
+    if wiki:
+        git(code.parent, "clone", "--quiet", str(code), "app.wiki.git")
+    where = code.parent / "app.wiki.git" if wiki else code
+    (where / "film.bin").write_text(f"{github_copy.LFS_POINTER}\noid sha256:00\nsize 5\n")
+    git(where, "add", "film.bin")
+    git(where, "commit", "--quiet", "-m", "two")
+    without = copied(client, agent(core, "a", may("manage")))["without"]
+    assert without == (["lfs"] if wiki else ["lfs", "wiki"])
+
+
+def test_a_fork_that_comes_while_the_copy_begins_is_named(
+    core: Core, client: TestClient, hub: Hub, code: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marks = github_copy.marks
+
+    def later(*args: Any) -> dict[str, Any]:
+        hub.about["forks_count"] = 1
+        return marks(*args)
+
+    monkeypatch.setattr(github_copy, "marks", later)
+    assert "forks" in copied(client, agent(core, "a", may("manage")))["without"]
+
+
+def test_a_copy_from_before_it_looked_this_well_does_not_count(
+    core: Core, client: TestClient, hub: Hub, code: Path
+) -> None:
+    auth = agent(core, "a", may("manage"), may("delete"))
+    body = copied(client, auth)
+    file = copies(core)[0] / "about.json"
+    about = json.loads(file.read_text())
+    del about["looked"]
+    file.write_text(json.dumps(about))
+    assert why(do(client, auth, "repository.delete", body=body)) == (409, "github_copy_first")
+    assert copied(client, auth)["copy"] != body["copy"]
+
+
+def test_only_an_unfinished_copy_of_mvd_is_cleared(
+    core: Core, client: TestClient, hub: Hub, code: Path
+) -> None:
+    root = core.store.path.parent / github_copy.DIRECTORY
+    kept, left = (
+        root / "my files__archive__20261201T000000000000.part",
+        root / "acme__app__20261201T000000000000.part",
+    )
+    for one in (root, kept, left):
+        one.mkdir(mode=0o700)
+    copied(client, agent(core, "a", may("manage")))
+    assert kept.exists()
+    assert not left.exists()
+
+
 @pytest.mark.parametrize("gone", [False, True])
 def test_what_is_switched_off_or_goes_along_is_named(
     core: Core, client: TestClient, hub: Hub, code: Path, gone: bool
