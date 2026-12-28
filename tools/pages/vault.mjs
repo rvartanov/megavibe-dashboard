@@ -45,6 +45,36 @@ try {
   await add.locator("[type=submit]").click();
   await said("shop added.");
 
+  // From the top of the page: the folder of a role is proposed, and made on the way.
+  await page.getByRole("button", { name: "Add an item" }).first().click();
+  const any = page.locator("[data-add-any]");
+  await any.locator("[name=to]").selectOption({ label: "Wiki writer" });
+  assert.equal(await any.locator("[name=to]").inputValue(), "roles/writer");
+  await any.locator("[name=name]").fill("site-key");
+  await any.locator("[data-make]").click();
+  await any.locator("[name=about]").fill("Puts pages on the site");
+  await picture("add-role");
+  // What changes while the folder is made does not go along.
+  let anySent = "";
+  await page.route("**/api/security/folders", async (route) => {
+    await any.locator("[name=secret]").fill("typed too late");
+    await route.continue();
+  });
+  await page.route("**/api/security/secrets", (route) => {
+    anySent = route.request().postDataJSON().secret;
+    return route.continue();
+  });
+  const anyTyped = await any.locator("[name=secret]").inputValue();
+  await any.locator("[type=submit]").click();
+  await said("site-key added.");
+  await page.unroute("**/api/security/folders");
+  await page.unroute("**/api/security/secrets");
+  assert.equal(anySent, anyTyped);
+  assert.match(page.url(), /folder=roles%2Fwriter&item=site-key$/);
+  await page.locator(".mvd-facts").getByText("Puts pages on the site").waitFor();
+  await page.goto(`${base}/#/vault?folder=old`);
+  await row("shop").waitFor();
+
   // Found by its user name, and open on a page of its own.
   await page.locator(".mvd-vault-search [name=q]").fill("person-b");
   await page.locator(".mvd-vault-search [type=submit]").click();
@@ -347,7 +377,7 @@ try {
   await picture("arrange-again");
   await group.locator("[type=submit]").click();
   await page.locator("#vault-status").filter({ hasText: "1 moved to shared/mail." }).waitFor();
-  await arrange.getByText("In place already: 1").waitFor();
+  await arrange.getByText("In place already: 2").waitFor();
   assert.equal(await arrange.locator("[data-group]").filter({ hasText: "program-a" }).count(), 0);
 
   // Items of another password manager: only what is ticked goes to the vault.
