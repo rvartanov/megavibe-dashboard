@@ -313,7 +313,7 @@ def who_reaches(core: Core, who: Principal, scope: str) -> dict[str, Any]:
         elif one["kind"] != "group":
             found = core.identities.get(key.partition(":")[2])
             one["active"] = found is None or found.active
-        rows.append(one | {"can": _can(held), "mode": _mode(held)})
+        rows.append(one | {"can": _can(held), "mode": _mode(held), "modes": _modes(held)})
     order: dict[str, int] = {"role": 0, "group": 1, "person": 2, "agent": 3}
     rows.sort(key=lambda r: (order.get(str(r["kind"]), 9), r["name"]))
     return {"holders": rows, "hidden": hidden}
@@ -326,6 +326,11 @@ def _can(held: dict[str, Mode]) -> list[str]:
 def _mode(held: dict[str, Mode]) -> str:
     """Seeing names is always free, so the mode says how values are read and changed."""
     return strictest(m for a, m in held.items() if a != actions.FOLDER_READ).value
+
+
+def _modes(held: dict[str, Mode]) -> dict[str, str]:
+    """The same for each thing apart: reading can be free while a change waits for a yes."""
+    return {CAN[a]: held[a].value for a in ITEM_ACTIONS if a in held and a != actions.FOLDER_READ}
 
 
 def _filled_by(core: Core, role_id: str) -> list[str]:

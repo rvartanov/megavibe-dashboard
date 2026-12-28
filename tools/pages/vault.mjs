@@ -54,8 +54,22 @@ try {
   await any.locator("[data-make]").click();
   await any.locator("[name=about]").fill("Puts pages on the site");
   await picture("add-role");
+  // What changes while the folder is made does not go along.
+  let sent = "";
+  await page.route("**/api/security/folders", async (route) => {
+    await any.locator("[name=secret]").fill("typed too late");
+    await route.continue();
+  });
+  await page.route("**/api/security/secrets", (route) => {
+    sent = route.request().postDataJSON().secret;
+    return route.continue();
+  });
+  const typed = await any.locator("[name=secret]").inputValue();
   await any.locator("[type=submit]").click();
   await said("site-key added.");
+  await page.unroute("**/api/security/folders");
+  await page.unroute("**/api/security/secrets");
+  assert.equal(sent, typed);
   assert.match(page.url(), /folder=roles%2Fwriter&item=site-key$/);
   await page.locator(".mvd-facts").getByText("Puts pages on the site").waitFor();
   await page.goto(`${base}/#/vault?folder=old`);

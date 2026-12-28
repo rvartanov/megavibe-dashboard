@@ -55,12 +55,14 @@ const roleFolder = (role) => `roles/${role.name.trim().toLowerCase().replace(/[\
 
 function addAnywhere(ctx, folders, roles) {
   const { t } = ctx;
-  const own = roles.map((role) => [roleFolder(role), roleShown(role.name)]);
+  // Two names can come down to one folder: then neither is proposed, as it would open to both.
+  const all = roles.map(roleFolder);
+  const own = roles.filter((role) => role.active && all.filter((one) => one === roleFolder(role)).length === 1).map((role) => [roleFolder(role), roleShown(role.name)]);
   const others = folders.filter((one) => !own.some(([folder]) => folder === one));
   const group = (label, options) => (options.length ? `<optgroup label="${esc(label)}">${options.map(([value, text]) => `<option value="${esc(value)}">${esc(text)}</option>`).join("")}</optgroup>` : "");
   return addPanel({ id: "vault-add-any", label: t("vault.add.title"), body: `<form class="mvd-route-form ds-card" data-add-any>
     <label class="ds-field"><span class="ds-label">${esc(t("vault.add.where"))}</span>
-    <select class="ds-select" name="to" required><option value="">${esc(t("vault.add.choose"))}</option>${group(t("vault.add.one_role"), own)}${group(t("vault.folders"), others.map((one) => [one, one]))}</select><span class="ds-hint">${esc(t(roles.length ? "vault.add.where_hint" : "vault.add.where_plain"))}</span></label>
+    <select class="ds-select" name="to" required><option value="">${esc(t("vault.add.choose"))}</option>${group(t("vault.add.one_role"), own)}${group(t("vault.folders"), others.map((one) => [one, one]))}</select><span class="ds-hint">${esc(t(own.length ? "vault.add.where_hint" : "vault.add.where_plain"))}</span></label>
     ${addFields(ctx)}</form>` });
 }
 
@@ -132,7 +134,7 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
       <input class="ds-input" name="q" type="search" required maxlength="128" autocomplete="off"></label>
       <button class="ds-btn" type="submit">${ctx.icons.get("search") || ""} ${esc(ctx.t("vault.search.submit"))}</button></form>
     <div class="mvd-vault-found" aria-live="polite"></div>
-    ${may("security.secret.write") ? addAnywhere(ctx, own, roles.filter((role) => role.active)) : ""}
+    ${may("security.secret.write") ? addAnywhere(ctx, own, roles) : ""}
     <h2>${esc(ctx.t("vault.folders"))}</h2>
     ${folders.length ? `<ul class="mvd-tree mvd-folders">${folders.map((f) => folderCard(ctx, f, reserved.includes(f), counts[f])).join("")}</ul>` : `<p class="ds-muted">${esc(ctx.t("vault.folders.empty"))}</p>`}
     ${addPanel({ id: "vault-folder-new", label: ctx.t("vault.folder.new"), quiet: true, body: `<form class="mvd-route-form ds-card" data-new-folder>
@@ -260,6 +262,10 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
     if (form.matches("[data-add], [data-add-any]")) {
       await guarded(async () => {
         const place = { folder: form.dataset.add ?? form.elements.to.value, name: form.elements.name.value.trim() };
+        // Read at once: what is typed while the server is asked belongs to nothing yet.
+        const secret = form.elements.secret.value;
+        const details = changedFields(form);
+        if (form.elements.notes.value) details.secret_notes = form.elements.notes.value;
         // Once the item is there only its details are left to save: after a passkey question, or
         // after details that were refused. What was typed stays until all of it is kept.
         if (!form.dataset.made) {
@@ -270,14 +276,12 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
               if (error.detail !== "the folder exists") throw error;
             }
           }
-          await ctx.json(`${API}/secrets`, { method: "PUT", body: JSON.stringify({ ...place, secret: form.elements.secret.value, create_only: true }) });
+          await ctx.json(`${API}/secrets`, { method: "PUT", body: JSON.stringify({ ...place, secret, create_only: true }) });
           form.dataset.made = "true";
           form.elements.name.readOnly = form.elements.secret.readOnly = true;
           if (form.elements.to) form.elements.to.disabled = true;
           form.querySelector("[data-make]").disabled = true;
         }
-        const details = changedFields(form);
-        if (form.elements.notes.value) details.secret_notes = form.elements.notes.value;
         try {
           if (Object.keys(details).length) await ctx.json(`${API}/secrets/details`, { method: "PUT", body: JSON.stringify({ ...place, ...details }) });
         } catch (error) {
