@@ -33,7 +33,7 @@ def _through(core: Core) -> Callable[[Grant | HolderGrant], dict[str, Any]]:
     return through
 
 
-def _ways(core: Core) -> dict[str, list[tuple[str, str, str, Principal]]]:
+def ways_of(core: Core) -> dict[str, list[tuple[str, str, str, Principal]]]:
     """``{principal id: its ways in}``. Only MVD's own agent works in a role without a key, in one
     role; anybody else can do nothing then."""
     found = rights_list.ways_in(core.store, core.identities, core.oauth)
@@ -86,7 +86,7 @@ def overview(core: Core, target: Principal) -> dict[str, Any]:
     action asks for more than a right. ``asleep``: the single rights that count for no way in."""
     parts = packages.Packages.collect(core.domains)
     through = _through(core)
-    ways = _ways(core).get(target.id, [])
+    ways = ways_of(core).get(target.id, [])
     ends = {t["id"]: t["expires_at"] for t in core.identities.tokens(target.id)}
     ends |= {c.id: c.expires_at for c in core.oauth.connections(target.id)}
     told: dict[str, dict[str, Any]] = {}
@@ -157,7 +157,7 @@ def reach(core: Core, place: str) -> list[dict[str, Any]] | None:
     through = _through(core)
     shown = core.identities.display_names()
     found = []
-    ways = _ways(core)
+    ways = ways_of(core)
     for target in core.identities.all():
         told: list[list[dict[str, Any]]] = []
         for *_, who in ways.get(target.id, []):
