@@ -90,14 +90,25 @@ async function confirmYou(remember = Boolean(me?.session?.remembered)) {
   const answer = await confirmBox.ask(remember);
   if (answer === "other") throw Object.assign(new Error("signin"), { signin: true });
   if (answer !== "yes") return false;
-  const person = await json("/api/core/me");
-  // Someone else's passkey: nothing of the first person may go on under the new name.
-  if (person.id !== me.id) {
+  await samePerson();
+  return true;
+}
+
+// Someone else's passkey, or no answer to whose it is: nothing of the first person may go on
+// under the new name, so the page starts again.
+async function samePerson() {
+  const person = await json("/api/core/me").catch(() => null);
+  if (person?.id !== me.id) {
     location.reload();
     return new Promise(() => {});
   }
   me = person;
-  return true;
+  return null;
+}
+
+async function confirmWithPasskey() {
+  await signInWithPasskey();
+  await samePerson();
 }
 
 async function signInWithPasskey(remember = Boolean(me?.session?.remembered)) {
@@ -636,7 +647,7 @@ async function route() {
     else if (page === "concierge") await showConcierge({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin(), stays: () => Boolean(me?.session?.remembered) });
     else if (page === "log") await showLog({ main, t, i18n, json, icons, loadIcon });
     else if (page === "settings") await showSettings({ main, t, json, signin: () => showSignin() });
-    else if (page === "vault") await showSecurity({ main, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? signInWithPasskey : null });
+    else if (page === "vault") await showSecurity({ main, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? confirmWithPasskey : null });
     else showUnknown();
   } catch (error) {
     if (error.signin) {

@@ -114,6 +114,55 @@ try {
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), made);
     assert.ok(!(await page.locator(".mvd-vault").innerHTML()).includes(made), "the value is not on the page");
   }
+  if (name === "chromium") { // the others have no passkeys here
+    // Passkeys are made up here: every answer is accepted, and /me says whose it was.
+    await page.evaluate(() => {
+      const raw = new Uint8Array([1]).buffer;
+      const response = { clientDataJSON: raw, authenticatorData: raw, signature: raw, userHandle: null };
+      navigator.credentials.get = () => new Promise((resolve) => { window.confirmNow = () => resolve({ id: "x", rawId: raw, type: "public-key", response }); });
+    });
+    const options = { status: 200, json: { challenge: "AQ", allowCredentials: [] } };
+    await page.route("**/api/core/session/passkey/options", (route) => route.fulfill(options));
+    await page.route("**/api/core/session/passkey", (route) => route.fulfill({ status: 200, json: {} }));
+    const pressed = () => page.waitForFunction(() => window.confirmNow).then(() => page.evaluate(() => { window.confirmNow(); window.confirmNow = null; }));
+    const copy = (one) => page.locator(`[data-list] .mvd-item[data-name=${one}]`);
+    await find.fill("old");
+    // Two taps, and the refusal of the first comes last: the passkey copies the second.
+    const asked = [];
+    let slow;
+    const held = new Promise((resolve) => { slow = resolve; });
+    await page.route("**/api/security/secrets/read", async (route) => {
+      const one = route.request().postDataJSON().name;
+      asked.push(one);
+      if (asked.length > 2) return route.continue();
+      if (one === "test-key") await held;
+      return route.fulfill(old403);
+    });
+    await copy("test-key").locator("[data-copy-item]").click();
+    await copy("shop").locator("[data-copy-item]").click();
+    await copy("shop").locator("[data-confirm]").click();
+    slow();
+    await copy("test-key").getByText("Confirm with your passkey").waitFor();
+    await pressed();
+    await copy("shop").getByText("Copied.").waitFor();
+    assert.deepEqual(asked, ["test-key", "shop", "shop"]);
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), made);
+    // Somebody else's passkey: the page starts again, and nothing is read for them.
+    asked.length = 0;
+    await copy("shop").locator("[data-copy-item]").click();
+    await copy("shop").locator("[data-confirm]").click();
+    await page.route("**/api/core/me", (route) => route.fulfill({ status: 200, json: { id: "p_other", actions: [] } }), { times: 1 });
+    const again = page.waitForEvent("load");
+    await pressed();
+    await again;
+    await find.waitFor();
+    assert.deepEqual(asked, ["shop"]);
+    assert.equal(await find.inputValue(), "");
+    await page.unroute("**/api/security/secrets/read");
+    await page.unroute("**/api/core/session/passkey");
+    await page.unroute("**/api/core/session/passkey/options");
+    await find.fill("shop person-b");
+  }
   // Back from the item: what was typed is still there.
   await listed.locator("a").click();
   await page.locator(".mvd-vault-item").waitFor();

@@ -58,6 +58,7 @@ export function passkeyStep(ctx, root, { say, under }) {
   let retry = null;
   let retryForm = null;
   let retryRow = null;
+  let runs = 0;
   // The callout goes back to the top whenever it is not needed or its row is redrawn, so a
   // redraw never takes it out of the page.
   const drop = () => {
@@ -68,14 +69,16 @@ export function passkeyStep(ctx, root, { say, under }) {
     root.querySelector(".mvd-vault-top").append(box);
   };
   async function run(step, form = null, row = null) {
+    const mine = ++runs;
     drop();
     say(row, "");
     try {
       await step();
-      box.hidden = true;
+      if (mine === runs) box.hidden = true;
     } catch (error) {
       if (error.signin) return location.reload();  // in a handler: the sign-in page
-      if (needsPasskey(error) && ctx.passkey) {
+      // Only the last step gets the question: a late answer never puts another one in its place.
+      if (needsPasskey(error) && ctx.passkey && mine === runs) {
         retry = step;
         retryForm = form;
         retryRow = row;
@@ -91,6 +94,7 @@ export function passkeyStep(ctx, root, { say, under }) {
   // Something else was filled in: that waits for its own Save, the question for the old text goes.
   root.addEventListener("input", (event) => { if (retryForm?.contains(event.target)) drop(); });
   box.querySelector("[data-confirm]").addEventListener("click", async () => {
+    const asked = retry;
     try {
       await ctx.passkey();
     } catch {
@@ -103,7 +107,7 @@ export function passkeyStep(ctx, root, { say, under }) {
     const row = retryRow;
     drop();
     // Never repeat a write whose form was closed or emptied since.
-    const there = step && (!form || (form.isConnected && !form.hidden));
+    const there = step && step === asked && (!form || (form.isConnected && !form.hidden));
     say(row, ctx.t(there ? "vault.confirm.done" : "vault.confirm.stopped"));
     if (there) await run(step, form, row);
   });

@@ -111,12 +111,15 @@ function tabs({ t }, current) {
   return `<nav class="ds-tabs" aria-label="${esc(t("vault.title"))}">${tab("", "vault.items")}${tab("folders", "vault.folders")}${tab("upkeep", "vault.upkeep")}</nav>`;
 }
 
+let drawn = 0;  // how often the page was asked for
+
 async function showVault(ctx, { view = "", folder: first = "", said = "" } = {}) {
   const upkeep = view === "upkeep";
   const byFolder = view === "folders";
   // An answer that comes after the person went to another page changes nothing there.
   const here = location.hash;
-  const left = () => location.hash !== here;
+  const mine = ++drawn;
+  const left = () => location.hash !== here || mine !== drawn;
   await Promise.all(ICONS.map(ctx.loadIcon));
   let folders;
   let reserved = [];
@@ -139,7 +142,7 @@ async function showVault(ctx, { view = "", folder: first = "", said = "" } = {})
       <a href="#/settings?card=vault">${esc(ctx.t("vault.to_settings"))}</a></span></p>`)}`;
     return;
   }
-  const { may } = await rights(ctx);
+  const { me, may } = await rights(ctx);
   const extra = { may, reach: may("core.role.read") };
   const [old, bin, roles] = await Promise.all([
     upkeep ? aliasPart(ctx, may) : "",
@@ -151,7 +154,7 @@ async function showVault(ctx, { view = "", folder: first = "", said = "" } = {})
   // Everything lives in one page-local root: a new render or another page replaces it, and its
   // listeners go with it, so no old handler ever sends a second request.
   const upkeepPart = () => `<p>${esc(ctx.t("vault.upkeep.intro"))}</p>${lookPart(ctx)}${arrangePart(ctx, may)}${carryPart(ctx, may, own)}<div data-bin-box></div>${old}`;
-  const itemsPart = () => listPart(ctx, items, may("security.secret.write") ? addAnywhere(ctx, own, roles) : "");
+  const itemsPart = () => listPart(ctx, items, may("security.secret.write") ? addAnywhere(ctx, own, roles) : "", me.id);
   const foldersPart = () => `<p>${esc(ctx.t("vault.intro"))}</p>
     ${folders.length ? `<ul class="mvd-tree mvd-folders">${folders.map((f) => folderCard(ctx, f, reserved.includes(f), counts[f])).join("")}</ul>` : `<p class="ds-muted">${esc(ctx.t("vault.folders.empty"))}</p>`}
     ${addPanel({ id: "vault-folder-new", label: ctx.t("vault.folder.new"), quiet: true, body: `<form class="mvd-route-form ds-card" data-new-folder>

@@ -9,8 +9,11 @@ import { API, copyStep, itemLink } from "/static/vault_step.js";
 
 const fold = (text) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 
-// What was typed last, so coming back from an item gives the same list. Only while MVD is open.
-let typed = "";
+// What was typed last, so coming back from an item gives the same list: only while MVD is open, and
+// only for who typed it.
+let typed = { who: "", text: "" };
+// The last tap on Copy: a slower answer to an earlier one never replaces what it copied.
+let copies = 0;
 
 function itemRow(ctx, one, index) {
   const { t } = ctx;
@@ -25,11 +28,12 @@ function itemRow(ctx, one, index) {
 }
 
 /** ``add`` is the form for a new item: finding comes first, then adding. */
-export function listPart(ctx, items, add) {
+export function listPart(ctx, items, add, who) {
   const { t } = ctx;
+  if (typed.who !== who) typed = { who, text: "" };
   if (!items.length) return `${add}<p class="ds-muted">${esc(t("vault.items.empty"))}</p>`;
   return `<div class="mvd-vault-search" role="search"><label class="ds-field"><span class="ds-label">${esc(t("vault.items.find"))}</span>
-      <input class="ds-input" name="q" type="search" maxlength="128" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(typed)}"><span class="ds-hint">${esc(t("vault.items.find_hint"))}</span></label></div>${add}
+      <input class="ds-input" name="q" type="search" maxlength="128" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(typed.text)}"><span class="ds-hint">${esc(t("vault.items.find_hint"))}</span></label></div>${add}
     <p class="ds-muted" role="status" data-list-count></p>
     <ul class="mvd-routes" data-list aria-label="${esc(t("vault.items"))}">${items.map((one, index) => itemRow(ctx, one, index)).join("")}</ul>`;
 }
@@ -44,8 +48,8 @@ export function bindList(ctx, root, items, { run, clear, say }) {
   const rows = [...list.children];
   const words = items.map((one) => fold([one.name, one.folder, one.user, one.address, one.about, one.kind ? ctx.t(`vault.kind_of.${one.kind}`) : ""].join("\n")));
   const narrow = () => {
-    typed = field.value;
-    const wanted = fold(typed).split(/\s+/).filter(Boolean);
+    typed.text = field.value;
+    const wanted = fold(typed.text).split(/\s+/).filter(Boolean);
     let shown = 0;
     rows.forEach((row, i) => {
       row.hidden = !wanted.every((word) => words[i].includes(word));
@@ -63,7 +67,12 @@ export function bindList(ctx, root, items, { run, clear, say }) {
     if (!button) return;
     const { folder, name } = items[Number(button.dataset.copyItem)];
     const row = button.closest("li");
-    const read = async () => (await ctx.json(`${API}/secrets/read`, { method: "POST", body: JSON.stringify({ folder, name }) })).value;
+    const read = async () => {
+      const mine = ++copies;
+      const { value } = await ctx.json(`${API}/secrets/read`, { method: "POST", body: JSON.stringify({ folder, name }) });
+      if (mine !== copies) throw new Error("another item was copied since");
+      return value;
+    };
     run(() => copyStep(ctx, read, (text) => say(row, text), "vault.items.copy_failed"), row);
   });
 }
