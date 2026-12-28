@@ -835,11 +835,27 @@ def test_a_fork_that_comes_while_the_copy_begins_is_named(
     assert "forks" in copied(client, agent(core, "a", may("manage")))["without"]
 
 
+def test_a_copy_from_before_it_looked_this_well_does_not_count(
+    core: Core, client: TestClient, hub: Hub, code: Path
+) -> None:
+    auth = agent(core, "a", may("manage"), may("delete"))
+    body = copied(client, auth)
+    file = copies(core)[0] / "about.json"
+    about = json.loads(file.read_text())
+    del about["looked"]
+    file.write_text(json.dumps(about))
+    assert why(do(client, auth, "repository.delete", body=body)) == (409, "github_copy_first")
+    assert copied(client, auth)["copy"] != body["copy"]
+
+
 def test_only_an_unfinished_copy_of_mvd_is_cleared(
     core: Core, client: TestClient, hub: Hub, code: Path
 ) -> None:
     root = core.store.path.parent / github_copy.DIRECTORY
-    kept, left = root / "archive.part", root / "acme__app__20261201T000000000000.part"
+    kept, left = (
+        root / "my files__archive__20261201T000000000000.part",
+        root / "acme__app__20261201T000000000000.part",
+    )
     for one in (root, kept, left):
         one.mkdir(mode=0o700)
     copied(client, agent(core, "a", may("manage")))

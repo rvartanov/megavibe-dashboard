@@ -41,7 +41,9 @@ KEEP = timedelta(days=90)
 # In front of the name of a copy on its way out; what a stopped round left goes at the next.
 LEAVING = ".leaving-mvd-"
 # A copy that MVD was still making (:func:`_name`), not a directory a person called ``.part``.
-UNFINISHED = re.compile(r".+__.+__\d{8}T\d{12}\.part")
+UNFINISHED = re.compile(r"[A-Za-z0-9-]+__[A-Za-z0-9._-]+__\d{8}T\d{12}\.part")
+# How a copy looks for what it misses; one that looked less well no longer counts for deleting.
+LOOKED = 2
 # The first line of what git LFS leaves in the code in place of a file.
 LFS_POINTER = "version https://git-lfs.github.com/spec/v1"
 GIT_SECONDS = 900
@@ -340,7 +342,11 @@ def _found(root: Path, name: str, copy: object = None) -> tuple[Path, dict[str, 
         try:
             about = json.loads(file.read_text("utf-8"))
             made = datetime.fromisoformat(about["made_at"])
-            if about["repository"] != name or made < datetime.now(UTC) - FRESH:
+            if (
+                about.get("looked") != LOOKED
+                or about["repository"] != name
+                or made < datetime.now(UTC) - FRESH
+            ):
                 continue
         except (OSError, ValueError, KeyError, TypeError):
             continue
@@ -424,7 +430,12 @@ def make(hub: Github, data: Path, owner: str, name: str) -> dict[str, Any]:
             try:
                 with tempfile.TemporaryDirectory(dir=part) as work:
                     about = _fill(read, part, Path(work), full)
-                about |= {"repository": full, "made_at": now.isoformat(), "files": _files(part)}
+                about |= {
+                    "looked": LOOKED,
+                    "repository": full,
+                    "made_at": now.isoformat(),
+                    "files": _files(part),
+                }
                 (part / ABOUT).write_text(json.dumps(about, indent=1), "utf-8")
                 _settle(*part.rglob("*"), part)
                 part.rename(folder)
