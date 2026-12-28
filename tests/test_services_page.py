@@ -326,6 +326,10 @@ def test_connecting_says_what_the_app_needs_and_who_may_sign_in(
     core.permissions.grant(reader, by=_admin(core), bootstrap=True, pattern="core.service.read")
     seen = client.get(path, headers=other).json()
     assert (seen["issuer"], seen["people"]) == (MVD, None)
+    core.permissions.grant(reader, by=_admin(core), bootstrap=True, pattern="core.role.read")
+    assert client.get(path, headers=other).json()["people"] is None
+    core.permissions.grant(reader, by=_admin(core), bootstrap=True, pattern="core.principal.read")
+    assert client.get(path, headers=other).json()["people"] == ["admin", "person-a"]
 
 
 @pytest.mark.parametrize(
@@ -355,9 +359,10 @@ def test_a_person_reads_why_a_sign_in_stops(
     )
     assert '<html lang="nl">' in dutch.text
     # A program still gets JSON.
-    plain = client.get("/oidc/authorize", params=query, headers={"Accept": "application/json"})
-    assert plain.status_code == 400
-    assert "detail" in plain.json()
+    for accept in ("application/json", "application/json, text/html;q=0", "*/*"):
+        plain = client.get("/oidc/authorize", params=query, headers={"Accept": accept})
+        assert plain.status_code == 400
+        assert "detail" in plain.json()
 
 
 def test_an_expired_request_is_told_in_the_browser(client: TestClient) -> None:

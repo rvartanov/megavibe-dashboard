@@ -28,7 +28,9 @@ Use a maintained OpenID Connect library; do not write the checks yourself. It ha
 
 - code flow with PKCE (`S256`), scope `openid profile`, and a new `state` and `nonce` each time;
 - ID tokens signed with **EdDSA** (Ed25519). A library that only knows RS256 cannot check them;
-- `iss`, `aud`, `exp` and `nonce` are checked, always.
+- `iss`, `aud` and `exp` are checked, always; `nonce` at the sign-in itself. A renewed ID token has
+  no `nonce`: there `iss`, `sub` and `aud` must be those of the first one;
+- `state`, `nonce` and the PKCE verifier belong to the browser session that started the sign-in.
 
 **The sign-in page.** The app's own sign-in stays as it is. Below it comes one button:
 
@@ -46,16 +48,19 @@ time limit.
 
 ## Tie an account to the person
 
-`sub` is the only thing that says who it is. It stays the same for one person at one app, and is
-different at every app. The name can change and may belong to two people.
+`iss` and `sub` together say who it is, and nothing else does. `sub` stays the same for one person
+at one app, and is different at every app. The name can change and may belong to two people.
 
 - **An existing account**: the person signs in at the app the way they always did, and chooses
-  "Connect MVD" there. The app starts a sign-in at MVD, and stores `iss` and `sub` with the
-  account that started it. Ask for a fresh sign-in at the app first.
+  "Connect MVD" there. The app asks for its own sign-in again, and starts one at MVD with
+  `prompt=login`: on a shared computer somebody else may still be signed in to MVD, and would
+  otherwise get into this account from then on. It checks that `auth_time` is of this moment and
+  that the answer comes back in the same session, shows the name from MVD, and stores `iss` and
+  `sub` with the account only after a yes.
 - **Never by a name or a mail address.** Whoever can pick that name would take over the account.
 - **An unknown `sub`**: do not make an account by itself, unless the app is meant for everybody
   who may use it. Say that the account is not connected yet, and how to do that.
-- One `sub` belongs to one account. Disconnecting asks for the app's own sign-in, so nobody locks
+- One pair of `iss` and `sub` belongs to one account; let the database guard that. Disconnecting asks for the app's own sign-in, so nobody locks
   themselves out.
 
 What somebody may do in the app is decided by the app. MVD only says who it is and that they may
@@ -63,9 +68,14 @@ come in.
 
 ## Sign-out
 
+**A session that came through MVD ends by itself**: at most an hour, the life of the ID token. The
+app makes it longer only with a refresh that MVD answered with a yes. That is what really ends it:
+the message below may never arrive, and an MVD session that runs out sends none.
+
 With a sign-out address MVD tells the app when a sign-in ended
 ([how to check that message](sso.md#sign-out-at-the-services)). The app then ends the sessions
-with that `sid`, and only those: a session from the app's own sign-in goes on.
+with that `sid`; without a `sid`, all that came through MVD for that `sub`. A session from the
+app's own sign-in goes on.
 
 **Taking away `core.service.use` closes the way through MVD, not the app's own sign-in.** To keep
 somebody out, block the account in the app as well.
@@ -76,5 +86,7 @@ somebody out, block the account in the app as well.
 - [ ] An account can be connected and disconnected by its own person only.
 - [ ] Somebody without `core.service.use` gets a clear message and no account.
 - [ ] A wrong `state`, `nonce` or signature is refused.
-- [ ] Signing out of MVD ends the session at the app within about 20 seconds.
+- [ ] Signing out of MVD ends the session at the app within about 20 seconds, and within the hour
+      when that message does not arrive.
+- [ ] Connecting an account while somebody else is signed in to MVD in that browser asks who it is.
 - [ ] The secret stands in no log, repository or error message.

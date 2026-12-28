@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import re
 import secrets
 from html import escape
 from typing import Any
@@ -116,10 +117,19 @@ PROBLEM_PAGE = """<!doctype html>
 """
 
 
+def _wants_page(accept: str) -> bool:
+    """Whether an ``Accept`` header asks for HTML by name, as browsers do; ``q=0`` says no."""
+    for part in accept.lower().split(","):
+        kind, *more = (piece.strip().replace(" ", "") for piece in part.split(";"))
+        if kind == "text/html":
+            return not any(re.fullmatch(r"q=0(\.0*)?", one) for one in more)
+    return False
+
+
 def _problem(request: Request, detail: str, code: int, kind: str = "general") -> Response:
     """Why the sign-in stops here. Every text is MVD's own: nothing from the request is shown,
     so an address made up by somebody else cannot put words on this page."""
-    if "text/html" not in request.headers.get("accept", ""):
+    if not _wants_page(request.headers.get("accept", "")):
         return JSONResponse({"detail": detail}, code)
     language = resolve_language(request.headers.get("accept-language", "").split(",")[0])
     texts = {
@@ -549,7 +559,9 @@ def api_routes(api: APIRouter, core: Core) -> None:
             service = core.oidc.service(name)
             if service is None:
                 raise UnknownService(name)
-            if not core.permissions.allowed(who, "core.role.read"):
+            # The same two rights as the overview of who may do what (web_principals.py).
+            reads = ("core.principal.read", "core.role.read")
+            if not all(core.permissions.allowed(who, right) for right in reads):
                 return service, None
             people = (p for p in core.identities.all() if p.kind is Kind.PERSON and p.active)
             may = [p for p in people if core.permissions.allowed(p, USE_ACTION, service.scope)]

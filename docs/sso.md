@@ -54,7 +54,7 @@ The answer also holds the `client_id`. Other routes, all audited:
 | Route | Action | What |
 | --- | --- | --- |
 | `GET /api/core/services` | `core.service.read` | list services (never a secret) |
-| `GET /api/core/services/<name>/connect` | `core.service.read` | what the app needs (`issuer`, `discovery`) and the people who may sign in (`people`; `null` without `core.role.read`) |
+| `GET /api/core/services/<name>/connect` | `core.service.read` | what the app needs (`issuer`, `discovery`) and the people who may sign in (`people`; `null` without both `core.principal.read` and `core.role.read`) |
 | `POST /api/core/services` | `core.service.manage` | register |
 | `PUT /api/core/services/<name>` | `core.service.manage` | change `label`, `url`, `redirect_uris`, `logout_uri` or `forward`; a field left out stays. A service that gets its first redirect addresses also gets a new `client_secret`, shown once, unless `confidential` is `false` |
 | `POST /api/core/services/<name>/secret` | `core.service.manage` | new secret, shown once; the old one stops working. Also while the service is off |
