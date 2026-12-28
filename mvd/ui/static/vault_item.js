@@ -43,10 +43,12 @@ function sincePart(ctx, one, kind) {
   return `<div class="mvd-fact" data-since><dt>${esc(t("vault.item.since"))}</dt><dd>${esc(one.exact ? when : t("vault.item.or_earlier", { when }))}${old}</dd></div>`;
 }
 
-// Whether something still depends on it, without a tap: the program that read it last.
-function lastPart(ctx, [last]) {
+// Whether something still depends on it, without a tap: the program that read it last. MVD keeps
+// the hour, so of several in that hour none is known to be the last.
+function lastPart(ctx, used) {
   const { t } = ctx;
-  const text = last ? t("vault.select.used_by", { name: last.name || t("vault.select.somebody"), when: hourText(ctx, last.at) }) : t("vault.item.not_used");
+  const names = used.filter((one) => one.at === used[0].at).map((one) => one.name || t("vault.select.somebody"));
+  const text = names.length ? t("vault.select.used_by", { name: names.join(", "), when: hourText(ctx, used[0].at) }) : t("vault.item.not_used");
   return `<div class="mvd-fact" data-last><dt>${esc(t("vault.item.last"))}</dt><dd>${esc(text)}</dd></div>`;
 }
 
