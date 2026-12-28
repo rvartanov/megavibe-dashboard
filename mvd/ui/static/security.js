@@ -278,8 +278,13 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
           }
           await ctx.json(`${API}/secrets`, { method: "PUT", body: JSON.stringify({ ...place, secret, create_only: true }) });
           form.dataset.made = "true";
+          // What was made is what stands there, so a second try is about the same item.
+          form.elements.name.value = place.name;
           form.elements.name.readOnly = form.elements.secret.readOnly = true;
-          if (form.elements.to) form.elements.to.disabled = true;
+          if (form.elements.to) {
+            form.elements.to.value = place.folder;
+            form.elements.to.disabled = true;
+          }
           form.querySelector("[data-make]").disabled = true;
         }
         try {
