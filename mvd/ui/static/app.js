@@ -107,8 +107,16 @@ async function samePerson() {
 }
 
 async function confirmWithPasskey() {
-  await signInWithPasskey();
-  await samePerson();
+  // Until it is known whose passkey it was, the page takes nothing: a tap would go under that name.
+  const at = document.activeElement;
+  main.inert = true;
+  try {
+    await signInWithPasskey();
+    await samePerson();
+  } finally {
+    main.inert = false;
+    if (at?.isConnected) at.focus();
+  }
 }
 
 async function signInWithPasskey(remember = Boolean(me?.session?.remembered)) {

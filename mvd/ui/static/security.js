@@ -119,7 +119,8 @@ async function showVault(ctx, { view = "", folder: first = "", said = "" } = {})
   // An answer that comes after the person went to another page changes nothing there.
   const here = location.hash;
   const mine = ++drawn;
-  const left = () => location.hash !== here || mine !== drawn;
+  const left = () => location.hash !== here;
+  const late = () => left() || mine !== drawn;  // the page was asked for again meanwhile
   await Promise.all(ICONS.map(ctx.loadIcon));
   let folders;
   let reserved = [];
@@ -136,13 +137,20 @@ async function showVault(ctx, { view = "", folder: first = "", said = "" } = {})
     reserved = answer.reserved || [];
   } catch (error) {
     if (error.signin) throw error;
-    if (left()) return;
+    if (late()) return;
     ctx.main.innerHTML = `<h1>${esc(ctx.t("vault.title"))}</h1>
       ${figurePage(`<p class="ds-callout ds-callout--${error.status === 409 ? "info" : "danger"}" role="alert"><span>${esc(ctx.t(error.status === 409 ? "vault.not_configured" : "vault.error.unavailable"))}
       <a href="#/settings?card=vault">${esc(ctx.t("vault.to_settings"))}</a></span></p>`)}`;
     return;
   }
-  const { me, may } = await rights(ctx);
+  let known;
+  try {
+    known = await rights(ctx);
+  } catch (error) {
+    if (late() && !error.signin) return;
+    throw error;
+  }
+  const { me, may } = known;
   const extra = { may, reach: may("core.role.read") };
   const [old, bin, roles] = await Promise.all([
     upkeep ? aliasPart(ctx, may) : "",
@@ -150,7 +158,7 @@ async function showVault(ctx, { view = "", folder: first = "", said = "" } = {})
     !view && extra.reach ? optional(ctx.json(`${CORE}/estate/roles`), []) : [],
   ]);
   const own = folders.filter((f) => !reserved.includes(f));
-  if (left()) return;
+  if (late()) return;
   // Everything lives in one page-local root: a new render or another page replaces it, and its
   // listeners go with it, so no old handler ever sends a second request.
   const upkeepPart = () => `<p>${esc(ctx.t("vault.upkeep.intro"))}</p>${lookPart(ctx)}${arrangePart(ctx, may)}${carryPart(ctx, may, own)}<div data-bin-box></div>${old}`;

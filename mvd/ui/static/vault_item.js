@@ -6,7 +6,7 @@ import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 import { confirmPart, quietIcon, rights } from "/static/access.js";
 import { addRolePart, bindAddRole, bindMove, loadReach, loadRoles, moveForm, reachPart } from "/static/vault_reach.js";
 import { REMOVE } from "/static/vault_bin.js";
-import { API, HIDE_AFTER_MS, MAKES, bindFields, changedFields, confirmTop, copyStep, detailFields, errorText, fillPassword, hourText, itemLink, makeButtons, notice, passkeyStep, refused } from "/static/vault_step.js";
+import { API, HIDE_AFTER_MS, MAKES, bindFields, changedFields, confirmTop, copyStep, copyText, detailFields, errorText, fillPassword, hourText, itemLink, makeButtons, notice, passkeyStep, refused } from "/static/vault_step.js";
 
 const NAMES = "security.folder.read";
 const post = (ctx, url, body) => ctx.json(url, { method: "POST", body: JSON.stringify(body) });
@@ -202,7 +202,7 @@ export async function showItem(ctx, ref, said = "") {
   }
   root.querySelector("[data-copy-user]")?.addEventListener("click", async () => {
     try {
-      await navigator.clipboard.writeText(facts.user);
+      await copyText(facts.user);
       status(t("vault.copied"));
     } catch {
       status(t("vault.item.copy_failed"));
@@ -252,7 +252,7 @@ export async function showItem(ctx, ref, said = "") {
       const { value } = form("new-value").elements.secret;
       if (!value) return say(form("new-value"), t("vault.replace.empty"));
       try {
-        await navigator.clipboard.writeText(value);
+        await copyText(value);
         say(form("new-value"), t("vault.copied"));
       } catch {
         say(form("new-value"), t("vault.replace.copy_failed"));

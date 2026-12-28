@@ -12,8 +12,6 @@ const fold = (text) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase
 // What was typed last, so coming back from an item gives the same list: only while MVD is open, and
 // only for who typed it.
 let typed = { who: "", text: "" };
-// The last tap on Copy: a slower answer to an earlier one never replaces what it copied.
-let copies = 0;
 
 function itemRow(ctx, one, index) {
   const { t } = ctx;
@@ -67,12 +65,7 @@ export function bindList(ctx, root, items, { run, clear, say }) {
     if (!button) return;
     const { folder, name } = items[Number(button.dataset.copyItem)];
     const row = button.closest("li");
-    const read = async () => {
-      const mine = ++copies;
-      const { value } = await ctx.json(`${API}/secrets/read`, { method: "POST", body: JSON.stringify({ folder, name }) });
-      if (mine !== copies) throw new Error("another item was copied since");
-      return value;
-    };
+    const read = async () => (await ctx.json(`${API}/secrets/read`, { method: "POST", body: JSON.stringify({ folder, name }) })).value;
     run(() => copyStep(ctx, read, (text) => say(row, text), "vault.items.copy_failed"), row);
   });
 }

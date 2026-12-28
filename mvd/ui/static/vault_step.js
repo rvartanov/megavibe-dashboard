@@ -130,10 +130,25 @@ export async function copyLater(text) {
   await navigator.clipboard.writeText(await text);
 }
 
+// The last tap on a Copy, anywhere in the vault: a slower answer to an earlier one never replaces it.
+let copies = 0;
+
+/** Copy a text that the page has. */
+export async function copyText(text) {
+  copies += 1;
+  await navigator.clipboard.writeText(text);
+}
+
 /** Copy what ``read`` asks the server for, as a step of the page; ``tell`` says how it went. */
 export async function copyStep(ctx, read, tell, failed = "vault.item.copy_failed") {
+  const mine = ++copies;
+  const still = async () => {
+    const text = await read();
+    if (mine !== copies) throw new Error("something else was copied since");
+    return text;
+  };
   try {
-    await copyLater(read());
+    await copyLater(still());
     tell(ctx.t("vault.copied"));
   } catch (error) {
     if (error.status || error.signin) throw error;
