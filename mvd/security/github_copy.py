@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -39,6 +40,10 @@ FRESH = timedelta(days=7)
 KEEP = timedelta(days=90)
 # In front of the name of a copy on its way out; what a stopped round left goes at the next.
 LEAVING = ".leaving-mvd-"
+# A copy that MVD was still making (:func:`_name`), not a directory a person called ``.part``.
+UNFINISHED = re.compile(r".+__.+__\d{8}T\d{12}\.part")
+# The first line of what git LFS leaves in the code in place of a file.
+LFS_POINTER = "version https://git-lfs.github.com/spec/v1"
 GIT_SECONDS = 900
 MAX_PAGES = 1000
 SPARE = 2 * 1024**3  # stays free on the disk
@@ -228,10 +233,12 @@ def _bundle(work: Path, token: str, name: str, to: Path) -> tuple[int, bool] | N
     if not set(listed) <= set(inside):
         raise _incomplete("the file with the code misses a branch")
     # In all of the history: files of an old commit are as lost as those of today.
-    lfs = ask(
-        *("log", "--all", "-m", "--no-ext-diff", "--no-textconv", "--format=%H", "-1"),
-        *("-Sfilter=lfs", "--", "*.gitattributes"),
-        wrong="the code cannot be searched",
+    # The setting for LFS can also be on the computer of whoever pushed: then only what stands in
+    # place of the files shows it.
+    search = ("log", "--all", "-m", "--no-ext-diff", "--no-textconv", "--format=%H", "-1")
+    wrong = "the code cannot be searched"
+    lfs = ask(*search, "-Sfilter=lfs", "--", "*.gitattributes", wrong=wrong) or ask(
+        *search, f"-S{LFS_POINTER}", wrong=wrong
     )
     return len(listed), bool(lfs)
 
@@ -292,20 +299,21 @@ def _fill(read: Reader, folder: Path, work: Path, name: str) -> dict[str, Any]:
     if code is None:
         raise _incomplete("git cannot find the code")
     counts["refs"], lfs = code
-    if lfs:
-        missing.append("lfs")
     # GitHub says the same of a wiki that is not there and of one it does not show: a person
     # has to know that there is none.
     wiki = _bundle(work, read.token, f"{name}.wiki", folder / "wiki.bundle")
     counts["wiki_refs"] = wiki[0] if wiki else 0
+    if lfs or (wiki and wiki[1]):
+        missing.append("lfs")
     if wiki is None:
         missing.append("wiki")
-    if settings.get("has_discussions"):
+    # As the marks have it, the later look: what they know of must not be left out here.
+    if before["has_discussions"]:
         missing.append("discussions")
-    if not settings.get("has_issues"):
+    if not (settings.get("has_issues") and before["has_issues"]):
         # Switched off hides what was written; it is still there and goes with the repository.
         missing.append("issues")
-    if settings.get("private") and settings.get("forks_count"):
+    if before["forks"]:  # of a private repository only
         missing.append("forks")
     counts["assets"] = 0
     for release in lists["releases.json"]:
@@ -409,7 +417,8 @@ def make(hub: Github, data: Path, owner: str, name: str) -> dict[str, Any]:
             now = datetime.now(UTC)
             # ``.part`` until it is whole; what a stopped server left of one goes.
             for old in root.glob("*.part"):
-                shutil.rmtree(old, ignore_errors=True)
+                if UNFINISHED.fullmatch(old.name) and not old.is_symlink():
+                    shutil.rmtree(old, ignore_errors=True)
             folder = root / _name(full, now)
             part = ensure_private_dir(root / f"{folder.name}.part")
             try:
