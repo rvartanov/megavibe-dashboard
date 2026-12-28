@@ -552,6 +552,8 @@ unchanged: when `MVD_MONITORING_SMTP_HOST` or `MVD_MONITORING_MAIL_FILE` is set,
 sends exactly as before with the settings below, and Settings › Notices says so. Remove them on
 the server to use Mail and the list. `MVD_MONITORING_MAIL_RECIPIENT` alone is honoured as the
 recipient (it locks the list, shown "set on the server, older setting").
+An address set on the server belongs to no account, so MVD cannot check what its reader may see:
+it gets what the maintainer may read, also the words of agents about a problem.
 
 Older settings: the environment, or a TOML file outside the repository named by
 `MVD_MONITORING_MAIL_FILE` (the environment wins).

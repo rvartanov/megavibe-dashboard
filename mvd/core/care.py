@@ -66,8 +66,14 @@ class Care:
     # another one is still open.
     done: Act | None = None
     open_task: bool = False
-    # The newest signal of the problem itself.
-    signal_at: datetime | None = None
+    # The signals of the problem itself, the oldest first.
+    signals: tuple[datetime, ...] = ()
+    # When somebody opened it again after it was closed.
+    again: datetime | None = None
+
+    @property
+    def signal_at(self) -> datetime | None:
+        return self.signals[-1] if self.signals else None
 
     @property
     def helped(self) -> bool:
@@ -124,7 +130,8 @@ def merge(cares: Iterable[Care]) -> Care:
         acts=tuple(sorted((a for c in all_of for a in c.acts), key=lambda a: a.at)),
         done=max((c.done for c in all_of if c.done), key=lambda a: a.at, default=None),
         open_task=any(c.open_task for c in all_of),
-        signal_at=_latest(*(c.signal_at for c in all_of)),
+        signals=tuple(sorted(s for c in all_of for s in c.signals)),
+        again=_latest(*(c.again for c in all_of)),
     )
 
 
@@ -144,7 +151,8 @@ def since(care: Care, moment: datetime) -> Care:
         acts=tuple(a for a in care.acts if a.at >= moment),
         done=care.done if care.done and care.done.at >= moment else None,
         open_task=care.open_task,
-        signal_at=fresh(care.signal_at),
+        signals=tuple(s for s in care.signals if s >= moment),
+        again=fresh(care.again),
     )
 
 

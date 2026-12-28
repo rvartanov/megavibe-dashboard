@@ -77,12 +77,20 @@ def news_of(
 ) -> News | None:
     """``heard``: this person knows of the problem and not yet of its end; only then is the end
     news. ``on_since``: when the agents came first. People heard of an older case when it opened."""
-    late, opened = f"case:{case.id}:late", datetime.fromisoformat(case.opened_at)
+    opened, anew = datetime.fromisoformat(case.opened_at), ""
     older = opened < on_since
-    if care.done and care.signal_at and care.signal_at > care.done.at:
-        # Seen again after the work was done: from here it is as a new case.
-        opened = care.signal_at
-        care, late = since(care, opened), f"{late}:{opened.isoformat()}"
+    if care.again is not None:
+        # Opened again after it was closed: from here it is as a new case.
+        opened, anew = care.again, f":{care.again.isoformat()}"
+        care = since(care, opened)
+    if care.done is not None:
+        done_at = care.done.at
+        seen = next((s for s in care.signals if s > done_at), None)
+        if seen is not None:
+            # The same when it was seen again after the work was done, from the first time on.
+            opened, anew = seen, f":{seen.isoformat()}"
+            care = since(care, opened)
+    late = f"case:{case.id}:late{anew}"
     if (done := care.work_done) is not None and not older:
         # The case can stay open for a while, until its signal clears or somebody closes it.
         ref = f"case:{case.id}:done:{done.at.isoformat()}"
@@ -105,7 +113,7 @@ def news_of(
         return None
     over = datetime.fromisoformat(case.closed_at)
     end = ended(care, over, by != ACTOR, now)
-    ref = f"case:{case.id}:over"
+    ref = f"case:{case.id}:over{anew}"
     if end is End.SOLVED:
         return News(ref, "push.event.solved", "mail.head.solved", SOLVED, care.acts, over)
     if end is End.PASSED:

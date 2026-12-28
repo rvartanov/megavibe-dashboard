@@ -94,16 +94,19 @@ class Mail:
 # -- what a note says ---------------------------------------------------------------------
 
 
-def _label_pattern() -> tuple[re.Pattern[str], dict[str, str]]:
+def _label_pattern() -> tuple[re.Pattern[str], list[str]]:
+    """The names as groups, and the label of each. Which group matched says which name it is: the
+    text itself can be written with other letters than the name (a dotted capital I)."""
     names = {
         i18n.translate(f"mail.block.{label}", language).casefold(): label
         for language in i18n.LANGUAGES
         for label in LABELS
     }
-    words = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+    longest = sorted(names, key=len, reverse=True)
+    words = "|".join(f"({re.escape(n)})" for n in longest)
     # At the start of a line or of a sentence, bare or as a heading of Markdown.
-    pattern = rf"(?:^|(?<=[.!?])[ \t]+)[ \t#*_-]*({words})[*_]*[ \t]*:[*_]*[ \t]*"
-    return re.compile(pattern, re.IGNORECASE | re.MULTILINE), names
+    pattern = rf"(?:^|(?<=[.!?])[ \t]+)[ \t#*_-]*(?:{words})[*_]*[ \t]*:[*_]*[ \t]*"
+    return re.compile(pattern, re.IGNORECASE | re.MULTILINE), [names[n] for n in longest]
 
 
 _LABEL, _NAMES = _label_pattern()
@@ -121,7 +124,7 @@ def parts(text: str) -> dict[str, str]:
     pieces = [("", text[:start])]
     for n, match in enumerate(found, 1):
         end = found[n].start() if n < len(found) else len(text)
-        pieces.append((_NAMES[match.group(1).casefold()], text[match.end() : end]))
+        pieces.append((_NAMES[(match.lastindex or 1) - 1], text[match.end() : end]))
     for name, piece in pieces:
         if piece.strip():
             text = piece.strip()
@@ -143,10 +146,10 @@ def _paragraphs(line: str) -> list[str]:
 
 def readable(text: str, language: str) -> tuple[str, ...]:
     """Somebody's words as short lines, a point with a :data:`BULLET`, cut where it gets long."""
-    text = without_addresses(text, i18n.translate("mail.story.link", language))
+    # The markup first: what is left without it can be an address.
+    text = "\n".join(_MARKUP.sub("", raw.strip()) for raw in text.splitlines())
     lines: list[str] = []
-    for raw in text.splitlines():
-        line = _MARKUP.sub("", raw.strip())
+    for line in without_addresses(text, i18n.translate("mail.story.link", language)).splitlines():
         point = _POINT.match(line)
         if point:
             lines.append(BULLET + line[point.end() :])
