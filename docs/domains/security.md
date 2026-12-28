@@ -90,6 +90,9 @@ Under `/api/security`, JSON:
 - `GET /reach?folder=&name=`: which roles, groups, people and agents reach a folder or an item, and
   how. It needs `core.role.read`; without `core.principal.read` it only counts those that are not a role.
 - `GET /roles/<id>`: what one role reaches. `GET /places?folder=`: the scopes of a folder and its items.
+- `GET /readers/<id>`: of one person or agent, by the id under Who, the items whose value it read in the last 30 days (`last`, to the hour,
+  and `reads`) and those it can read but did not. `may` is false for what it can no longer read. It needs `core.principal.read` and
+  `core.role.read`, and names only items that the caller may see; `hidden` counts the others it read.
 - `GET /aliases`, `DELETE /aliases/<id>`: the old addresses of moved items.
 - `GET /search?q=`: folders by name, and items by name, user name, address or what they are for, that hold `q`,
   case-insensitive, of what the caller may see. Values and notes are never searched.
@@ -635,7 +638,8 @@ The folder `mvd/` shows a shield and "Used by MVD itself": its item names withou
 and a link to Settings. Under a folder stands who can reach it; at the bottom [what to look at](#what-to-look-at), [arranging by role](#arranging-the-vault-by-role), [importing](#importing-from-a-password-manager), [exporting](#exporting-the-vault), the bin and the old addresses. Items
 of a folder can be chosen together, to remove or to move; removing first shows who read them last, and can be undone at once. The page of a role
 has a card Vault: which folders and items the role reaches, reading only or also changing, and whether
-it is free, reports or asks first. The page uses the API above and holds no rights of its
+it is free, reports or asks first. The page of an agent or program under Who says what it read in the vault in the last 30 days, and what it can read
+and did not: a right that may go. The page uses the API above and holds no rights of its
 own.
 
 ## Importing Secrets Service tokens
