@@ -17,15 +17,15 @@ export function asksForYou(status, detail) {
 /** The text for a passkey that did not confirm: somebody else's, or ``other`` for the rest. */
 export const failedText = (error, other) => (error?.detail?.code === "other_person" ? "confirm_you.other_person" : other);
 
-/** t: texts. passkey(remember): sign in with a passkey. supported: whether this browser can.
- * Returns ask(remember), which gives "yes", "other" (another way to sign in) or "no". */
+/** t: texts. passkey(remember, who): sign in with a passkey of ``who``. supported: whether this browser can.
+ * Returns ask(remember, who), which gives "yes", "other" (another way to sign in) or "no". */
 export function bindConfirmYou({ t, passkey, supported }) {
   let open = null; // one question at a time: whoever asks meanwhile gets the same answer
-  function ask(remember) {
-    open ||= question(remember).finally(() => { open = null; });
+  function ask(remember, who) {
+    open ||= question(remember, who).finally(() => { open = null; });
     return open;
   }
-  function question(remember) {
+  function question(remember, who) {
     const before = document.activeElement;
     const box = document.createElement("dialog");
     box.className = "mvd-confirm-you ds-card";
@@ -56,7 +56,7 @@ export function bindConfirmYou({ t, passkey, supported }) {
       box.querySelector("[data-you=passkey]")?.addEventListener("click", async () => {
         busy(true);
         try {
-          await passkey(remember);
+          await passkey(remember, who);
           done("yes");
         } catch (error) {
           busy(false);

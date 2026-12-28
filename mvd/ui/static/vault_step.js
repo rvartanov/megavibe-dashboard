@@ -62,6 +62,8 @@ export function passkeyStep(ctx, root, { say, under }) {
   let retry = null;
   let retryForm = null;
   let retryRow = null;
+  const visit = visits;
+  const at = location.hash;
   let runs = 0;
   // The callout goes back to the top whenever it is not needed or its row is redrawn, so a
   // redraw never takes it out of the page.
@@ -111,7 +113,7 @@ export function passkeyStep(ctx, root, { say, under }) {
     const row = retryRow;
     drop();
     // Never repeat a step whose page was left, or a write whose form was closed or emptied since.
-    const there = step && step === asked && root.isConnected && (!form || (form.isConnected && !form.hidden));
+    const there = step && step === asked && root.isConnected && visit === visits && location.hash === at && (!form || (form.isConnected && !form.hidden));
     say(row, ctx.t(there ? "vault.confirm.done" : "vault.confirm.stopped"));
     if (there) await run(step, form, row);
   });

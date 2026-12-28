@@ -44,6 +44,7 @@ const icons = new Map();
 applyStoredTheme();
 
 async function json(url, options = {}) {
+  const asker = me?.id;  // a confirmation later on is for whoever asked now
   if (options.method && options.method !== "GET") stepTaken();
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   const response = await fetch(url, { ...options, headers });
@@ -65,8 +66,8 @@ async function json(url, options = {}) {
     // A domain may answer with {detail: {code, ...}}; keep it so the page can say why.
     const body = await response.json().catch(() => null);
     // A step (not a page that only reads) that needs a new sign-in: ask here, then do it again.
-    if (options.method && !options.confirmed && me && asksForYou(response.status, body?.detail)) {
-      if (await confirmYou()) return json(url, { ...options, confirmed: true });
+    if (options.method && !options.confirmed && asker && asksForYou(response.status, body?.detail)) {
+      if (await confirmYou(undefined, asker)) return json(url, { ...options, confirmed: true });
     }
     throw Object.assign(new Error(String(response.status)), { status: response.status, detail: body?.detail });
   }
@@ -86,19 +87,20 @@ const passkeysSupported = () => methods.passkey && Boolean(window.PublicKeyCrede
 
 // Asks the person to confirm with their passkey. True: done, and the session is new. A page
 // that hands over a function may ask to have this device remembered at the same time.
-async function confirmYou(remember = Boolean(me?.session?.remembered)) {
-  const answer = await confirmBox.ask(remember);
+// ``who``: whose step it is, from the moment the step was asked for.
+async function confirmYou(remember = Boolean(me?.session?.remembered), who = me.id) {
+  const answer = await confirmBox.ask(remember, who);
   if (answer === "other") throw Object.assign(new Error("signin"), { signin: true });
   if (answer !== "yes") return false;
-  await samePerson();
+  await samePerson(who);
   return true;
 }
 
 // Someone else's passkey, or no answer to whose it is: nothing of the first person may go on
 // under the new name, so the page starts again.
-async function samePerson() {
+async function samePerson(who) {
   const person = await json("/api/core/me").catch(() => null);
-  if (person?.id !== me.id) {
+  if (person?.id !== who || me?.id !== who) {
     location.reload();
     return new Promise(() => {});
   }
@@ -109,10 +111,11 @@ async function samePerson() {
 async function confirmWithPasskey() {
   // Until it is known whose passkey it was, nothing here takes a tap: it would go under that name.
   const at = document.activeElement;
+  const who = me.id;
   document.body.inert = true;
   try {
-    await confirmPasskey();
-    await samePerson();
+    await confirmPasskey(undefined, who);
+    await samePerson(who);
   } finally {
     document.body.inert = false;
     if (at?.isConnected) at.focus();
@@ -121,9 +124,9 @@ async function confirmWithPasskey() {
 
 // To confirm a step of the open page. The server takes only the passkey of whom the page is for;
 // when somebody else signed in in this browser meanwhile, the page starts again.
-async function confirmPasskey(remember) {
+async function confirmPasskey(remember, who) {
   try {
-    await signInWithPasskey(remember, me.id);
+    await signInWithPasskey(remember, who);
   } catch (error) {
     if (error.detail?.code !== "other_session") throw error;
     location.reload();

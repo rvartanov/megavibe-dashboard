@@ -1342,7 +1342,8 @@ def router(core: Core) -> APIRouter:
         own_origin_if_given(request)
         if body.confirms is not None:
             old = request.cookies.get(COOKIE)
-            live = core.sessions.lookup(old) if old else None
+            # Looking is no visit: it never keeps somebody's session alive.
+            live = core.sessions.live(old, touch=False) if old else None
             if live is not None and live.principal.id != body.confirms:
                 # Somebody else signed in in this browser since the page was opened.
                 raise HTTPException(status.HTTP_409_CONFLICT, {"code": "other_session"})
