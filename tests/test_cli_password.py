@@ -57,11 +57,20 @@ def typed(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
     return answers
 
 
+def earlier_code(secret: bytes) -> str:
+    """The code of the step before this one, so that the code of now is still unused. It is
+    taken only while this step lasts, so close to its end the next one is waited for."""
+    left = 30 - time.time() % 30
+    if left < 5:
+        time.sleep(left + 0.1)
+    return totp_code(secret, int(time.time()) // 30 - 1)
+
+
 def with_authenticator(core: Core, name: str = "person-a") -> tuple[Principal, bytes]:
     who = core.identities.add(name, Kind.PERSON)
     text, _ = core.credentials.totp_begin(who)
     secret = _unb32(text)
-    core.credentials.totp_confirm(who, totp_code(secret, int(time.time()) // 30 - 1))
+    core.credentials.totp_confirm(who, earlier_code(secret))
     return who, secret
 
 
@@ -123,7 +132,7 @@ def test_sets_up_an_authenticator_when_there_is_none_or_it_is_lost(
         key = re.search(r"secret=([A-Z2-7]+)", capsys.readouterr().out)
         assert key is not None
         keys.append(key[1])
-        return totp_code(_unb32(key[1]), int(time.time()) // 30 - 1)
+        return earlier_code(_unb32(key[1]))
 
     monkeypatch.setattr(cli_password, "_terminal", lambda: True)
     monkeypatch.setattr("getpass.getpass", answer)
