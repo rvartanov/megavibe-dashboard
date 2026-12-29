@@ -78,7 +78,7 @@ export function bindAssign(ctx, problem, { done, say }) {
   const { t } = ctx;
   const send = form.querySelector("[type=submit]");
   let board = "";
-  const fail = (error) => (error.signin ? location.reload() : say(errorText(ctx, error)));
+  const fail = (error) => (error.signin ? null : say(errorText(ctx, error)));
   const fill = async () => {
     const boards = (await ctx.json(`${TASKS}/boards`)).boards.filter((b) => !b.archived && b.may.includes("create"));
     board = (boards.find((b) => b.name === "estate") || boards[0])?.name || "";
@@ -160,7 +160,7 @@ export const loadAlerts = async (ctx, id) => {
   try {
     return await ctx.json(`/api/monitoring/incidents/${id}/alerts`);
   } catch (error) {
-    if (error.signin) location.reload();
+    if (error.signin) return; // the sign-in page is there already
     return { failed: true };
   }
 };

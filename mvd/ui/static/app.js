@@ -56,7 +56,11 @@ async function json(url, options = {}) {
   if (options.method && options.method !== "GET") stepTaken();
   const headers = { "Content-Type": "application/json", ...personHeader(), ...(options.headers || {}) };
   const response = await fetch(url, { ...options, headers });
-  if (response.status === 401 && !options.keepOn401) throw Object.assign(new Error("signin"), { signin: true });
+  if (response.status === 401 && !options.keepOn401) {
+    // What a page reads by itself leaves the page alone, so nothing changes under your hands.
+    if (!options.headers?.["MVD-Background"] && asker && me?.id === asker) expired();
+    throw Object.assign(new Error("signin"), { signin: true });
+  }
   if (response.status === 202) {
     // Accepted but not done: the change waits for a person's approval. Never treat it as
     // success, so pages keep their input and say that it waits.
@@ -99,7 +103,10 @@ const passkeysSupported = () => methods.passkey && Boolean(window.PublicKeyCrede
 // ``who``: whose step it is, from the moment the step was asked for.
 async function confirmYou(remember = Boolean(me?.session?.remembered), who = me.id) {
   const answer = await confirmBox.ask(remember, who);
-  if (answer === "other") throw Object.assign(new Error("signin"), { signin: true });
+  if (answer === "other") {
+    expired(false);
+    throw Object.assign(new Error("signin"), { signin: true });
+  }
   if (answer !== "yes") return false;
   await samePerson(who);
   return true;
@@ -222,6 +229,72 @@ const methods = await fetch("/api/core/session/methods")
 const t = i18n.t;
 let me = null; // GET /api/core/me of who is signed in
 const main = document.getElementById("main");
+// What the open page draws in. Another address gets an element of its own, so a page that was
+// slow to load never draws over the next one. Until that is there, the old page stays in sight.
+let view = main;
+
+function openView() {
+  const next = document.createElement("div");
+  next.append(...view.childNodes);
+  main.replaceChildren(next);
+  view = next;
+}
+
+// The page as it was when the session ended, with what was typed in it: { view, who, hash }.
+let kept = null;
+// Pages whose fields hold a secret; those are never kept.
+const NOT_KEPT = new Set(["vault", "account", "passkeys", "oauth", "oidc"]);
+
+// The session ended while a page was open.
+function expired(keep = true) {
+  if (!me) return;
+  kept = keep && tools.typed() && !NOT_KEPT.has(pageNow()) ? { view, who: me.id, hash: location.hash } : null;
+  view = document.createElement("div");
+  main.replaceChildren(view);
+  showSignin();
+}
+
+// Signed in again as the same person at the same address: the page with what was typed.
+function putBack(person) {
+  const old = kept;
+  kept = null;
+  if (!old || old.who !== person.id || old.hash !== location.hash) return false;
+  view = old.view;
+  main.replaceChildren(view);
+  // A step that was under way when the session ended may be done again.
+  for (const form of view.querySelectorAll("form")) {
+    delete form.dataset.busy;
+    for (const button of form.querySelectorAll("button[type=submit]")) button.disabled = false;
+  }
+  drawn = location.hash;
+  tools.back();
+  live.wake();
+  tellAbove(t("signin.kept"));
+  titled();
+  return true;
+}
+
+// A line above the page that says what happened, and takes the focus so that it is read out.
+function tellAbove(text) {
+  const line = document.createElement("p");
+  line.className = "ds-callout ds-callout--success";
+  line.tabIndex = -1;
+  line.dataset.told = "";
+  line.textContent = text;
+  view.querySelector("[data-told]")?.remove();
+  view.prepend(line);
+  line.focus({ preventScroll: true });
+  line.scrollIntoView({ block: "nearest" });
+}
+
+// What a page says after it was saved, once the next page is there.
+let told = "";
+const saved = (text) => { told = text; };
+
+const titled = () => {
+  const title = view.querySelector("h1")?.textContent.trim();
+  document.title = title ? `${title} · MegaVibe Dashboard` : "MegaVibe Dashboard";
+};
 const confirmBox = bindConfirmYou({ t, passkey: confirmPasskey, supported: passkeysSupported });
 // The choice of last time on this device, so a new sign-in here suggests the same.
 const REMEMBER_KEY = "mvd.remember";
@@ -245,7 +318,7 @@ function showSignin(problem = "") {
     token: "signin.failed", passkey: "signin.passkey_failed", password: "signin.password_failed",
     code: "signin.code_failed", link: "signin.link_failed", throttled: "signin.too_many",
   }[problem];
-  main.innerHTML = `<section class="mvd-signin ds-card">${figure()}
+  view.innerHTML = `<section class="mvd-signin ds-card">${figure()}
     <h1>${esc(t("signin.title"))}</h1>
     <p>${esc(t(methods.passkey ? "signin.intro" : "signin.intro_local"))}</p>
     ${message ? `<p class="ds-callout ds-callout--danger" role="alert">${esc(t(message))}</p>` : ""}
@@ -267,13 +340,13 @@ function showSignin(problem = "") {
     <input class="ds-input" name="token" type="password" autocomplete="off" required></label>
     <button class="ds-btn" type="submit">${esc(t("signin.submit"))}</button></form></details>` : ""}</section>`;
   const failed = (error, problem) => showSignin(error.status === 429 ? "throttled" : problem);
-  const box = main.querySelector("[name=remember]");
+  const box = view.querySelector("[name=remember]");
   const remember = () => Boolean(box?.checked);
   box?.addEventListener("change", () => remembered.set(REMEMBER_KEY, box.checked ? "1" : "0"));
-  main.querySelector(".mvd-passkey-signin")?.addEventListener("click", () => {
+  view.querySelector(".mvd-passkey-signin")?.addEventListener("click", () => {
     signInWithPasskey(remember()).then(start).catch((error) => failed(error, "passkey"));
   });
-  main.querySelector(".mvd-password-signin")?.addEventListener("submit", (event) => {
+  view.querySelector(".mvd-password-signin")?.addEventListener("submit", (event) => {
     event.preventDefault();
     const data = new FormData(event.target);
     const body = JSON.stringify({ name: data.get("name").trim(), password: data.get("password") });
@@ -281,7 +354,7 @@ function showSignin(problem = "") {
       .then((answer) => showSecondStep({ ...answer, remember: remember() }))
       .catch((error) => failed(error, "password"));
   });
-  main.querySelector(".mvd-recover form")?.addEventListener("submit", (event) => {
+  view.querySelector(".mvd-recover form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     const form = event.target;
     const body = JSON.stringify({ name: new FormData(form).get("name").trim() });
@@ -290,7 +363,7 @@ function showSignin(problem = "") {
       .then(() => said("signin.recover_sent"))
       .catch((error) => said(error.status === 429 ? "signin.too_many" : "error.load"));
   });
-  main.querySelector(".mvd-token-signin")?.addEventListener("submit", (event) => {
+  view.querySelector(".mvd-token-signin")?.addEventListener("submit", (event) => {
     event.preventDefault();
     const token = new FormData(event.target).get("token").trim();
     json("/api/core/session", { method: "POST", keepOn401: true, body: JSON.stringify({ token }) })
@@ -305,7 +378,7 @@ function showSecondStep(answer, problem = "", method = "") {
   const methods = answer.second_step || [];
   method ||= methods.includes("totp") ? "totp" : "mail";
   const other = method === "totp" && methods.includes("mail");
-  main.innerHTML = `<section class="mvd-signin ds-card">${figure()}
+  view.innerHTML = `<section class="mvd-signin ds-card">${figure()}
     <h1>${esc(t("signin.second_title"))}</h1>
     ${problem ? `<p class="ds-callout ds-callout--danger" role="alert">${esc(t(problem))}</p>` : ""}
     <form><label class="ds-field"><span class="ds-label">${esc(t("signin.code"))}</span>
@@ -314,13 +387,13 @@ function showSecondStep(answer, problem = "", method = "") {
     <button class="ds-btn ds-btn--primary" type="submit">${esc(t("signin.submit"))}</button></form>
     ${other ? `<button class="ds-btn mvd-signin-mail" type="button">${esc(t("signin.mail_instead"))}</button>` : ""}
     <button class="ds-btn mvd-signin-back" type="button">${esc(t("signin.back"))}</button></section>`;
-  main.querySelector("input").focus();
+  view.querySelector("input").focus();
   const sendMail = () => json("/api/core/session/second-step/mail", { method: "POST", keepOn401: true }).catch(() => null);
   if (method === "mail" && !problem) sendMail();
   // Switching to mail renders the mail form, which sends the one code.
-  main.querySelector(".mvd-signin-mail")?.addEventListener("click", () => showSecondStep(answer, "", "mail"));
-  main.querySelector(".mvd-signin-back").addEventListener("click", () => showSignin());
-  main.querySelector("form").addEventListener("submit", (event) => {
+  view.querySelector(".mvd-signin-mail")?.addEventListener("click", () => showSecondStep(answer, "", "mail"));
+  view.querySelector(".mvd-signin-back").addEventListener("click", () => showSignin());
+  view.querySelector("form").addEventListener("submit", (event) => {
     event.preventDefault();
     const code = new FormData(event.target).get("code").trim();
     json("/api/core/session/second-step", { method: "POST", keepOn401: true, body: JSON.stringify({ code, method, remember: answer.remember }) })
@@ -333,10 +406,11 @@ async function signOut() {
   if (!await endSession()) {
     // Still signed in: never show the sign-in page as if it worked. It is there already when
     // another request found the session ended.
-    if (me) main.innerHTML = figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t("signin.sign_out_failed"))}</p>`);
+    if (me) view.innerHTML = figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t("signin.sign_out_failed"))}</p>`);
     return;
   }
   me = null;
+  kept = null;
   location.hash = "#/reception";
   showSignin();
 }
@@ -353,10 +427,10 @@ async function showPasskeys() {
     if (error.status !== 403) throw error;
     // Only a fresh, full browser session manages passkeys, and a token session no longer once
     // the first method is set: say so and offer a new sign-in.
-    main.innerHTML = `<h1>${esc(t("account.page"))}</h1><p id="passkeys-status" role="status"></p><p role="alert">${esc(t("passkeys.sign_in_again"))}</p>
+    view.innerHTML = `<h1>${esc(t("account.page"))}</h1><p id="passkeys-status" role="status"></p><p role="alert">${esc(t("passkeys.sign_in_again"))}</p>
       <button class="ds-btn ds-btn--primary" type="button">${esc(t("passkeys.sign_in_again_button"))}</button>
       <div class="mvd-account-more"></div>`;
-    main.querySelector("button").addEventListener("click", () =>
+    view.querySelector("button").addEventListener("click", () =>
       confirmYou().then((yes) => (yes ? showPasskeys() : null)).catch(() => showSignin()));
     showAccountMore();
     return;
@@ -368,7 +442,7 @@ async function showPasskeys() {
         <button class="ds-btn" type="button" data-id="${esc(p.id)}" aria-label="${esc(t("passkeys.remove_named", { name: p.name }))}"${p.last_method ? ` disabled aria-describedby="passkeys-last"` : ""}>${esc(t("passkeys.remove"))}</button></li>`).join("")}</ul>
       ${last ? `<p id="passkeys-last" class="ds-hint">${esc(t("passkeys.last_method"))}</p>` : ""}`
     : figurePage(`<p>${esc(t("passkeys.empty"))}</p>`);
-  main.innerHTML = `<h1>${esc(t("account.page"))}</h1><h2>${esc(t("passkeys.title"))}</h2><p>${esc(t("passkeys.intro"))}</p>
+  view.innerHTML = `<h1>${esc(t("account.page"))}</h1><h2>${esc(t("passkeys.title"))}</h2><p>${esc(t("passkeys.intro"))}</p>
     <p class="ds-muted">${esc(t("passkeys.no_platform"))}</p>
     <p id="passkeys-status" role="status"></p>${list}
     <form class="mvd-passkey-add"><label class="ds-field"><span class="ds-label">${esc(t("passkeys.name"))}</span>
@@ -380,8 +454,8 @@ async function showPasskeys() {
     <div class="mvd-account-more"></div>`;
   showAccountMore();
   const status = (key) => { document.getElementById("passkeys-status").textContent = t(key); };
-  showPasswordMethods(main.querySelector(".mvd-password-methods"), state);
-  main.querySelector("form").addEventListener("submit", async (event) => {
+  showPasswordMethods(view.querySelector(".mvd-password-methods"), state);
+  view.querySelector("form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const name = new FormData(event.target).get("name").trim();
     try {
@@ -389,18 +463,18 @@ async function showPasskeys() {
       await showPasskeys();
       status("passkeys.added");
     } catch (error) {
-      if (error.signin) return showSignin();
+      if (error.signin) return expired();
       status({ 404: "passkeys.unavailable", 403: "passkeys.sign_in_again" }[error.status] || "passkeys.add_failed");
     }
   });
-  for (const button of main.querySelectorAll("button[data-id]")) {
+  for (const button of view.querySelectorAll("button[data-id]")) {
     button.addEventListener("click", async () => {
       try {
         await json(`/api/core/passkeys/${encodeURIComponent(button.dataset.id)}`, { method: "DELETE" });
         await showPasskeys();
         status("passkeys.removed");
       } catch (error) {
-        if (error.signin) return showSignin();
+        if (error.signin) return expired();
         status({ 403: "passkeys.sign_in_again", 409: "passkeys.last_method" }[error.status] || "error.load");
       }
     });
@@ -429,7 +503,7 @@ async function chooseLanguage(code) {
     await json("/api/core/account/language", { method: "PUT", body: JSON.stringify({ language: code }) });
     me.language = code;
   } catch (error) {
-    if (error.signin) return showSignin();
+    if (error.signin) return expired();
     said = "account.language.not_saved";
   }
   await route();
@@ -442,7 +516,7 @@ function showAccountMore() {
   if (!me) return; // the session ended while the page was read
   const picks = [["nl", "Nederlands"], ["en", "English"], ["", t("account.language.browser")]];
   const session = me.session;
-  const box = main.querySelector(".mvd-account-more");
+  const box = view.querySelector(".mvd-account-more");
   box.innerHTML = `<section aria-labelledby="language-title"><h2 id="language-title">${esc(t("account.language"))}</h2>
       <p>${esc(t("account.language.hint"))}</p>
       <div class="mvd-choices mvd-choices--page" role="group" aria-labelledby="language-title">${picks.map(([code, label]) => `<button type="button" data-pick="${code}"${code ? ` lang="${code}"` : ""} aria-pressed="${(me.language || "") === code}">${esc(label)}</button>`).join("")}</div>
@@ -459,20 +533,20 @@ function showAccountMore() {
       if (yes) remembered.set(REMEMBER_KEY, "1");
       return yes;
     } : null;
-    showDevices(devices, { t, json, signin: () => showSignin(), remember });
+    showDevices(devices, { t, json, signin: expired, remember });
   }
   for (const button of box.querySelectorAll("[data-pick]")) {
     button.addEventListener("click", async () => {
       const code = button.dataset.pick;
       await chooseLanguage(code || null);
-      main.querySelector(`[data-pick="${code}"]`)?.focus(); // the page was drawn again
+      view.querySelector(`[data-pick="${code}"]`)?.focus(); // the page was drawn again
     });
   }
 }
 
 // After a change the page was drawn again: with its password section, or asking to sign in.
 function sayMethods(key) {
-  const line = main.querySelector(".mvd-password-methods [role=status]") || document.getElementById("passkeys-status");
+  const line = view.querySelector(".mvd-password-methods [role=status]") || document.getElementById("passkeys-status");
   line.scrollIntoView({ block: "center" });
   line.textContent = t(key);
 }
@@ -526,7 +600,7 @@ function showPasswordMethods(box, state) {
       await showPasskeys();
       sayMethods(key);
     } catch (error) {
-      if (error.signin) return showSignin();
+      if (error.signin) return expired();
       say(error.status === 403 ? "passkeys.sign_in_again" : error.status === 409 ? "account.refused" : "error.load");
     }
   };
@@ -539,7 +613,7 @@ function showPasswordMethods(box, state) {
       const setup = await json("/api/core/account/totp", { method: "POST" });
       showTotpSetup(box, setup, state.totp);
     } catch (error) {
-      if (error.signin) return showSignin();
+      if (error.signin) return expired();
       say(error.status === 403 ? "passkeys.sign_in_again" : "error.load");
     }
   });
@@ -577,7 +651,7 @@ function showTotpSetup(box, setup, replacing) {
       await showPasskeys();
       sayMethods(replacing ? "account.totp.replaced" : "account.totp.added");
     } catch (error) {
-      if (error.signin) return showSignin();
+      if (error.signin) return expired();
       // Next to the code: the status line at the top of the section can be out of view.
       box.querySelector(".mvd-totp-problem").textContent = t(error.status === 403 ? "passkeys.sign_in_again" : "account.totp.wrong_code");
     }
@@ -624,7 +698,7 @@ async function countWaiting(read = json) {
 }
 
 function showUnknown() {
-  main.innerHTML = `<h1>${esc(t("page.unknown"))}</h1><p><a href="#/reception">${esc(t("page.unknown.back"))}</a></p>`;
+  view.innerHTML = `<h1>${esc(t("page.unknown"))}</h1><p><a href="#/reception">${esc(t("page.unknown.back"))}</a></p>`;
 }
 
 // The address last drawn: another one starts at its top, the same one drawn again keeps its
@@ -636,10 +710,13 @@ const pageNow = () => (pageFromHash(location.hash) === "dashboard" ? "reception"
 async function route() {
   // Nobody is known here yet, but another tab may have signed somebody in: first learn who it is.
   if (!me) return begin();
+  const another = drawn !== null && location.hash !== drawn;
   if (location.hash !== drawn) {
     window.scrollTo(0, 0);
     pageLeft();
+    openView();
   }
+  const mine = view;
   const address = location.hash;
   drawn = location.hash;
   // Pages that got another address keep their old one working (docs/design/product.md 2.6).
@@ -658,42 +735,52 @@ async function route() {
   let read = true;
   markCurrent(document.querySelector(".ds-domains"), page);
   try {
-    if (page === "reception") waiting = await showReception({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() }, showCount);
+    if (page === "reception") {
+      const list = await showReception({ main: view, t, i18n, json, icons, loadIcon, signin: expired }, showCount);
+      if (view === mine) waiting = list;
+    }
     else if (page === "account" || page === "passkeys") await showPasskeys();
-    else if (page === "approvals") await showApprovals({ main, t, i18n, json, signin: () => showSignin() });
-    else if (page === "push") await showPush({ main, t, json });
-    else if (page === "monitoring") await showMonitoring({ main, t, i18n, json, icons, loadIcon, confirmYou, fresh: () => tools.fresh() });
-    else if (page === "who") await showWho({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
-    else if (page === "roles") await showRoles({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
-    else if (page === "machines") await showMachines({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
-    else if (page === "domains") await showDomains({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
-    else if (page === "services") await showServices({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
-    else if (page === "home-devices") await showHomeDevices({ main, t, json, signin: () => showSignin() });
-    else if (page === "visitors") await showVisitors({ main, t, i18n, json });
-    else if (page === "oauth") await showOAuth({ main, t, i18n, json, icons, loadIcon });
-    else if (page === "oidc") await showOidc({ main, t, json, passkey: passkeysSupported() ? signInWithPasskey : null });
-    else if (page === "docs") await showWiki({ main, t, i18n, json, signin: () => showSignin() });
-    else if (page === "search") await showSearch({ main, t, json });
-    else if (page === "conversations") await showConversations({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
-    else if (page === "tasks") await showTasks({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
-    else if (page === "dropboxes") await showDropboxes({ main, t, json, signin: () => showSignin() });
-    else if (page === "concierge") await showConcierge({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin(), stays: () => Boolean(me?.session?.remembered) });
-    else if (page === "log") await showLog({ main, t, i18n, json, icons, loadIcon });
-    else if (page === "settings") await showSettings({ main, t, json, signin: () => showSignin() });
-    else if (page === "vault") await showSecurity({ main, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? confirmWithPasskey : null });
+    else if (page === "approvals") await showApprovals({ main: view, t, i18n, json, signin: expired });
+    else if (page === "push") await showPush({ main: view, t, json });
+    else if (page === "monitoring") await showMonitoring({ main: view, t, i18n, json, icons, loadIcon, confirmYou, saved, fresh: () => tools.fresh() });
+    else if (page === "who") await showWho({ main: view, t, i18n, json, icons, loadIcon, signin: expired });
+    else if (page === "roles") await showRoles({ main: view, t, i18n, json, icons, loadIcon, signin: expired });
+    else if (page === "machines") await showMachines({ main: view, t, i18n, json, icons, loadIcon, signin: expired });
+    else if (page === "domains") await showDomains({ main: view, t, i18n, json, icons, loadIcon, signin: expired });
+    else if (page === "services") await showServices({ main: view, t, i18n, json, icons, loadIcon, signin: expired });
+    else if (page === "home-devices") await showHomeDevices({ main: view, t, json, signin: expired });
+    else if (page === "visitors") await showVisitors({ main: view, t, i18n, json });
+    else if (page === "oauth") await showOAuth({ main: view, t, i18n, json, icons, loadIcon });
+    else if (page === "oidc") await showOidc({ main: view, t, json, passkey: passkeysSupported() ? signInWithPasskey : null });
+    else if (page === "docs") await showWiki({ main: view, t, i18n, json, saved, signin: expired });
+    else if (page === "search") await showSearch({ main: view, t, json });
+    else if (page === "conversations") await showConversations({ main: view, t, i18n, json, icons, loadIcon, signin: expired });
+    else if (page === "tasks") await showTasks({ main: view, t, i18n, json, icons, loadIcon, signin: expired });
+    else if (page === "dropboxes") await showDropboxes({ main: view, t, json, signin: expired });
+    else if (page === "concierge") await showConcierge({ main: view, t, i18n, json, icons, loadIcon, signin: expired, stays: () => Boolean(me?.session?.remembered) });
+    else if (page === "log") await showLog({ main: view, t, i18n, json, icons, loadIcon });
+    else if (page === "settings") await showSettings({ main: view, t, json, signin: expired });
+    else if (page === "vault") await showSecurity({ main: view, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? confirmWithPasskey : null });
     else showUnknown();
   } catch (error) {
     if (error.signin) {
-      showSignin();
+      expired();
       return false;
     }
+    if (view !== mine) return false; // the next page is there already
     read = false;
     console.error(error);
-    main.innerHTML = figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`);
+    view.innerHTML = figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`);
   }
-  // Another page was asked for while this one was read: that one tells its own time.
-  if (read && location.hash === address) tools.fresh();
-  document.getElementById("route-status").textContent = main.querySelector("h1")?.textContent || "";
+  // Another page was asked for while this one was read: that one tells its own time and name.
+  if (view !== mine || location.hash !== address) return read;
+  if (read) tools.fresh();
+  document.getElementById("route-status").textContent = view.querySelector("h1")?.textContent || "";
+  titled();
+  if (told) tellAbove(told);
+  // The link that was followed is gone with its page: go on reading at the new one.
+  else if (another && document.activeElement === document.body) main.focus({ preventScroll: true });
+  told = "";
   // The Reception has just read the same lists.
   if (page !== "reception") countWaiting().catch(() => null);
   return read;
@@ -742,8 +829,13 @@ function bindConcierge() {
   // (there Concierge is a tab). Closed until asked for; a wide screen remembers it.
   const wide = matchMedia("(min-width:1101px)");
   const OPEN_KEY = "mvd.concierge.open";
+  // Over the page the panel is all there is: what lies behind it takes no focus.
+  const coverRest = (covered) => {
+    for (const part of document.querySelectorAll(".ds-skip, .ds-top, .ds-domains, .mvd-page, .ds-foot")) part.inert = covered;
+  };
   const setOpen = (open) => {
     panel.hidden = !open;
+    coverRest(open && !wide.matches);
     panel.parentElement.classList.toggle("mvd-with-concierge", open);
     openButton.setAttribute("aria-expanded", String(open));
     if (!open) {
@@ -767,7 +859,14 @@ function bindConcierge() {
   log.addEventListener("click", (event) => {
     if (event.target.closest("a") && !wide.matches) setOpen(false);
   });
-  wide.addEventListener("change", () => { if (!wide.matches && !panel.hidden) setOpen(false); });
+  // Another width, another place for the panel: next to the page, over it, or not at all.
+  for (const width of [wide, matchMedia("(max-width:600px)")]) {
+    width.addEventListener("change", () => {
+      if (panel.hidden) return;
+      if (wide.matches) coverRest(false);
+      else setOpen(false);
+    });
+  }
   panel.querySelector("form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.target;
@@ -821,7 +920,7 @@ async function start() {
   await renderNav(menu);
   setSignedIn(person, menu);
   i18n.apply(document);
-  await route();
+  if (!putBack(person)) await route();
 }
 
 // A one-time sign-in link carries its secret in the fragment (never sent to a server).
@@ -840,6 +939,10 @@ async function redeemLink() {
   }
 }
 
+document.querySelector(".ds-skip").addEventListener("click", (event) => {
+  event.preventDefault(); // the part after # is the page here
+  main.focus();
+});
 // The header and the footer are on the sign-in page too, so they get their texts first.
 i18n.apply(document);
 const concierge = bindConcierge();
@@ -854,7 +957,7 @@ const begin = () => start().catch((error) => {
   if (error.signin) return showSignin();
   // Never an empty page: say that it failed, and leave the reason in the console.
   console.error(error);
-  main.innerHTML = figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`);
+  view.innerHTML = figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`);
 });
 // A link opened in a tab where MVD is already open changes only the fragment, so the
 // hashchange handler redeems it too before drawing the page.

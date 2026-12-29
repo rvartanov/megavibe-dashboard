@@ -118,6 +118,7 @@ function bindSave(ctx, root) {
           source: String(data.get("source") || "").trim(),
         }),
       });
+      ctx.saved(ctx.t("docs.edit.saved"));
       const target = pageHref(path);
       // Saving at the page's own address changes no hash: draw it again by hand, so the
       // editor builds on the version just saved.
@@ -270,6 +271,12 @@ function cell(field, value, names) {
   return esc(Array.isArray(value) ? value.map((v) => one(field.of, v)).join(", ") : one(field.type, value));
 }
 
+// Today on this device; the server only knows the day in UTC.
+function today() {
+  const now = new Date();
+  return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+}
+
 async function showRegisters(ctx) {
   const t = ctx.t;
   const [{ registers }, { checks }, { templates }, { values }] = await Promise.all([
@@ -418,7 +425,7 @@ async function showLog(ctx, kind, before) {
         body: JSON.stringify({
           kind: String(data.get("kind") || "note"),
           text: String(data.get("text") || "").trim(),
-          date: String(data.get("date") || "") || null,
+          date: String(data.get("date") || "") || today(),
           page: page || null,
           source: String(data.get("source") || "").trim(),
         }),

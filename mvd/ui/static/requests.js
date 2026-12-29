@@ -257,7 +257,7 @@ export async function showRequestRules(ctx, box) {
         await json(`${API}/request-rules/${encodeURIComponent(button.closest("[data-rule]").dataset.rule)}/${change}`, { method: "POST" });
         await showRequestRules(ctx, box);
       } catch (error) {
-        if (error.signin) return location.reload();
+        if (error.signin) return; // the sign-in page is there already
         button.disabled = false;
         said = t(error?.detail?.code === "strong_sign_in" ? "communication.request.strong" : "communication.request.failed");
       }

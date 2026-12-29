@@ -373,6 +373,7 @@ function newCheck(ctx, list, params) {
         system = made.id;
       }
       const check = await send(ctx, "POST", "/checks", { system, type, settings, ...(agent ? { via: form.elements.via.value } : {}), ...readHow(form) });
+      ctx.saved(t("monitoring.edit.saved"));
       // A thing that reports by itself still has to be told how.
       location.hash = PUSH.has(type) ? `${PAGE}/check/${check.id}` : CHECKS;
     });
@@ -431,10 +432,20 @@ function editCheck(ctx, list, check) {
   const find = (id) => ctx.main.querySelector(id);
   const form = find("#monitoring-form");
   bindTest(ctx, form, check.type, fields, check.id);
+  const before = readHow(form);
+  try {
+    if (known) before.settings = readFields(form, fields);
+  } catch {
+    /* what is stored does not fit the form: then every setting is sent */
+  }
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     change(ctx, form.querySelector("[type=submit]"), form.querySelector("[data-mon-said]"), async () => {
-      await send(ctx, "PUT", `/checks/${check.id}`, { ...readHow(form), ...(known ? { settings: readFields(form, fields) } : {}) });
+      // Only what was changed here, so a change made elsewhere meanwhile stays.
+      const now = { ...readHow(form), ...(known ? { settings: readFields(form, fields) } : {}) };
+      const changed = Object.entries(now).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key]));
+      if (changed.length) await send(ctx, "PUT", `/checks/${check.id}`, Object.fromEntries(changed));
+      ctx.saved(t("monitoring.edit.saved"));
       location.hash = CHECKS;
     });
   });
@@ -456,6 +467,7 @@ function editCheck(ctx, list, check) {
   drawPause(check);
   find("#monitoring-remove").addEventListener("click", (e) => change(ctx, e.currentTarget, find("#monitoring-remove-said"), async () => {
     await send(ctx, "DELETE", `/checks/${check.id}`);
+    ctx.saved(t("monitoring.edit.removed"));
     location.hash = CHECKS;
   }));
 }
@@ -477,11 +489,13 @@ function editThing(ctx, list, thing) {
       const name = form.elements.thing.value.trim();
       if (!name) throw wrongInput("thing", "required");
       await send(ctx, "PUT", `/systems/${thing.id}`, { name, kind: form.elements.kind.value, parent: form.elements.parent.value || null });
+      ctx.saved(t("monitoring.edit.saved"));
       location.hash = CHECKS;
     });
   });
   ctx.main.querySelector("#monitoring-remove").addEventListener("click", (e) => change(ctx, e.currentTarget, ctx.main.querySelector("#monitoring-remove-said"), async () => {
     await send(ctx, "DELETE", `/systems/${thing.id}`);
+    ctx.saved(t("monitoring.edit.removed"));
     location.hash = CHECKS;
   }));
 }

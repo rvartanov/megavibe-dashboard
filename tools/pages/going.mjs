@@ -1,0 +1,136 @@
+// Going from page to page in a real browser, on the MVD of tools/pages/serve.py: a slow page
+// never draws over the next one, what was typed survives the end of a session, two tabs keep
+// each other's changes, and the keyboard always has a place to go on from.
+//
+//   node tools/pages/going.mjs https://localhost:PORT STATE.json
+import assert from "node:assert/strict";
+import { ANSWERED, launch, name } from "./browser.mjs";
+
+const [base, state] = process.argv.slice(2);
+const browser = await launch();
+try {
+  const context = await browser.newContext({ ...ANSWERED, storageState: state, locale: "en-GB", viewport: { width: 900, height: 800 } });
+  const problems = [];
+  const open = async (hash) => {
+    const page = await context.newPage();
+    page.on("pageerror", (error) => problems.push(error.message));
+    await page.goto(`${base}/${hash}`);
+    await page.locator("#page-tools [data-updated]").filter({ hasText: /\d\d:\d\d/ }).waitFor();
+    return page;
+  };
+  const go = (page, hash) => page.evaluate((to) => { location.hash = to; }, hash);
+  const heading = (page, text) => page.locator("main h1").filter({ hasText: text }).waitFor();
+  const page = await open("#/settings");
+
+  // The title says which page this is.
+  await heading(page, "Settings");
+  assert.equal(await page.title(), "Settings · MegaVibe Dashboard");
+
+  // "Skip to content" goes to the content of this page.
+  await page.locator(".ds-skip").focus();
+  await page.keyboard.press("Enter");
+  assert.equal(new URL(page.url()).hash, "#/settings");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "main");
+
+  // A page that answers late does not draw over the page that was opened after it.
+  let letGo;
+  const held = new Promise((resolve) => { letGo = resolve; });
+  let holding = true;
+  await page.route(/\/api\/(?!core\/(me|changed|nav))/, async (route) => { if (holding) await held; await route.continue(); });
+  for (const slow of ["#/roles", "#/domains"]) await Promise.all([page.waitForRequest(/\/api\/(?!core\/(me|changed|nav))/), go(page, slow)]);
+  holding = false;
+  await go(page, "#/push");
+  await heading(page, "Notifications");
+  letGo();
+  await page.waitForLoadState("networkidle");
+  await heading(page, "Notifications");
+  assert.equal(await page.title(), "Notifications · MegaVibe Dashboard");
+  await page.unrouteAll({ behavior: "wait" });
+
+  // The session ends while somebody writes: signed in again, the text is there and is saved.
+  await go(page, "#/docs?view=log");
+  await page.locator("main details summary, main [aria-controls=wiki-log-new]").first().click();
+  const text = page.locator("form[data-log-add] textarea");
+  await text.fill("A line that must not get lost");
+  const { cookies } = await context.storageState();
+  await context.clearCookies();
+  await page.locator("form[data-log-add] button[type=submit]").click();
+  await page.locator(".mvd-signin").waitFor();
+  assert.equal(await page.locator("main textarea").count(), 0, "nothing of the page is there while signed out");
+  await context.addCookies(cookies);
+  await page.route("**/api/core/session", (route) => route.fulfill({ json: {} }), { times: 1 });
+  await page.locator(".mvd-signin details:has(.mvd-token-signin) > summary").click();
+  await page.locator(".mvd-token-signin input").fill("made-up");
+  await page.locator(".mvd-token-signin button").click();
+  await text.waitFor();
+  assert.equal(await text.inputValue(), "A line that must not get lost");
+  assert.match(await page.locator("main [data-told]").innerText(), /still here/);
+  await page.locator("form[data-log-add] button[type=submit]").click();
+  await page.locator("main li").filter({ hasText: "A line that must not get lost" }).first().waitFor();
+
+  // Two tabs with the same check: the second one only changes what was changed in it.
+  const check = await page.evaluate(async () => {
+    const send = async (path, body) => {
+      const answer = await fetch(`/api/monitoring${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!answer.ok) throw new Error(`${path}: ${answer.status} ${await answer.text()}`);
+      return (await answer.json()).id;
+    };
+    const system = await send("/systems", { name: "A made-up site", kind: "service", parent: null });
+    return send("/checks", { system, type: "http", settings: { url: "https://site.example.test" }, interval_seconds: 300, severity: 2 });
+  });
+  const [one, two] = [await open(`#/monitoring/check/${check}`), await open(`#/monitoring/check/${check}`)];
+  const save = (tab) => tab.locator("#monitoring-form [type=submit]").click();
+  await one.locator("#monitoring-form [name=severity][value='1']").check();
+  await save(one);
+  const line = one.locator("main [data-told]");
+  await line.filter({ hasText: "Saved." }).waitFor();
+  await two.locator("#monitoring-form [name=interval_seconds]").selectOption("3600");
+  const [sent] = await Promise.all([two.waitForRequest((r) => r.method() === "PUT"), save(two)]);
+  assert.deepEqual(sent.postDataJSON(), { interval_seconds: 3600 });
+  await one.close();
+  await two.close();
+
+  // A task that is saved is not called failed because the list cannot be read again.
+  await go(page, "#/tasks");
+  await page.locator("[data-add]").click();
+  await page.locator("#task-add [name=title]").fill("A made-up task");
+  await page.route("**/api/tasks/tasks?*", (route) => route.fulfill({ status: 500, json: {} }));
+  await page.locator("#task-add [type=submit]").first().click();
+  await page.locator("#task-status").filter({ hasText: "The task is added." }).waitFor();
+  assert.equal(await page.locator("#task-add [name=title]").inputValue(), "");
+  await page.unrouteAll({ behavior: "wait" });
+
+  // The panel of the Concierge over the page keeps the focus, and Escape closes it.
+  await page.locator(".mvd-concierge-open").click();
+  for (let i = 0; i < 6; i += 1) {
+    await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement === document.body || Boolean(document.activeElement.closest("#concierge"))), true, "the focus stays in the panel");
+  }
+  await page.locator("#concierge textarea").focus();
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator("#concierge").isVisible(), false);
+  assert.equal(await page.locator("[inert]").count(), 0);
+
+  // On a phone: the number that waits stays on one line, and a long name does not widen the page.
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.route("**/api/monitoring/checks*", async (route) => {
+    const answer = await (await route.fetch()).json();
+    answer.systems[0].name = "photosbackupserver.internal.example.test";
+    await route.fulfill({ json: answer });
+  });
+  await go(page, "#/monitoring?tab=checks");
+  await page.getByText("photosbackupserver").first().waitFor();
+  const [wide, high] = await page.evaluate(() => {
+    const link = document.querySelector('.ds-domains__bar a[data-page="reception"]');
+    link.querySelector(".mvd-count")?.remove();
+    link.insertAdjacentHTML("beforeend", '<span class="mvd-count"><span>99+</span></span>');
+    return [document.documentElement.scrollWidth, link.querySelector(".mvd-count").getBoundingClientRect().height];
+  });
+  assert.equal(wide, 320);
+  assert.ok(high <= 21, `the number is ${high} px high`);
+
+  assert.deepEqual(problems, []);
+  console.log(`${name} going from page to page: 0 problems`);
+} finally {
+  await browser.close();
+}

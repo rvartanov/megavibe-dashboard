@@ -468,7 +468,7 @@ async function runChecks(ctx, page, button, check) {
       ? ctx.t("monitoring.run.done_none")
       : ctx.t(broken ? "monitoring.run.done" : "monitoring.run.done_ok", { count, broken });
   } catch (error) {
-    if (error.signin) return location.reload();
+    if (error.signin) return; // the sign-in page is there already
     message = ctx.t(error.status === 409 ? "monitoring.run.running" : error.status === 429 ? "monitoring.run.soon" : "monitoring.run.failed");
   }
   if (!onPage(page.shown)) return;
@@ -512,7 +512,7 @@ function bind(ctx, page) {
       await draw(ctx, page, false);
       say(ctx, ctx.t("monitoring.close.done"));
     } catch (error) {
-      if (error.signin) return location.reload();
+      if (error.signin) return; // the sign-in page is there already
       say(ctx, ctx.t(error.status === 409 ? "monitoring.close.already" : "monitoring.close.failed"));
     }
   });

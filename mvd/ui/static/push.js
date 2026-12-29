@@ -117,7 +117,8 @@ export async function showPush(ctx) {
       try {
         const answer = await json(`${API}/devices/${id}/test`, { method: "POST" });
         say(answer.delivered ? "push.test_sent" : "push.test_failed");
-      } catch {
+      } catch (error) {
+        if (error.signin) return;
         say("push.test_failed");
       }
     });
@@ -142,7 +143,8 @@ export async function showPush(ctx) {
         await json(`${API}/choices`, { method: "PUT", body: JSON.stringify({ event: select.dataset.choice, way }) });
         saved = way;
         tell("push.saved");
-      } catch {
+      } catch (error) {
+        if (error.signin) return;
         select.value = saved;
         tell("push.choice_failed");
       } finally {
@@ -163,8 +165,9 @@ export async function showPush(ctx) {
         body: JSON.stringify({ from, to, time_zone: String(form.get("time_zone") || "UTC") }),
       });
       say("push.saved");
-    } catch {
-      say("push.not_saved");
+    } catch (error) {
+      if (error.signin) return;
+      say(error.status === 422 || error.status === 400 ? "push.not_saved" : "error.load");
     }
   });
 }

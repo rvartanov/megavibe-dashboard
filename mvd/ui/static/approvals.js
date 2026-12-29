@@ -106,7 +106,7 @@ export async function showApprovals(ctx) {
         item.remove();
         say(t("approvals.withdrawn"));
       } catch (error) {
-        if (error.signin) return location.reload();
+        if (error.signin) return; // the sign-in page is there already
         say(t("approvals.failed"));
       }
     });
@@ -183,7 +183,7 @@ async function showStanding(ctx) {
         say(t("standing.ended"));
         await showStanding(ctx);
       } catch (error) {
-        if (error.signin) return location.reload();
+        if (error.signin) return; // the sign-in page is there already
         say(t("approvals.failed"));
       }
     });
@@ -201,7 +201,7 @@ async function showStanding(ctx) {
       say(t("standing.given"));
       await showStanding(ctx);
     } catch (error) {
-      if (error.signin) return location.reload();
+      if (error.signin) return; // the sign-in page is there already
       if (error?.detail?.code === "strong_sign_in") return say(t("standing.strong"));
       say(t(error.status === 403 ? "approvals.fresh" : "standing.refused"));
     }
