@@ -263,8 +263,10 @@ function closePage() {
 // The session ended while a page was open.
 function expired(keep = true) {
   if (!me) return;
-  // A message that is on its way is kept by the page itself, when it did not arrive.
-  const message = keep && pageNow() === "concierge" ? view.querySelector("form:not([data-busy]) textarea[name=text]")?.value.trim() : "";
+  // A message that is on its way is kept by the page itself, when it did not arrive. Only what
+  // was typed at this address: the page of before can still be in view.
+  const message = keep && pageNow() === "concierge" && tools.typed()
+    ? view.querySelector(":is(.mvd-concierge-new, .mvd-concierge-reply):not([data-busy]) textarea")?.value.trim() : "";
   if (message) keepDraft(CONCIERGE_DRAFT, message);
   kept = keep && tools.typed() && !NOT_KEPT.has(pageNow()) ? { view, who: me.id, hash: location.hash } : null;
   closePage();

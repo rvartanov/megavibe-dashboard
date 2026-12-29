@@ -187,6 +187,7 @@ function keptDraft(main, selector) {
   field.value = text;
   field.focus();
   field.setSelectionRange(text.length, text.length);
+  field.dispatchEvent(new Event("input", { bubbles: true })); // it counts as typed, so it is kept again
   dropDraft(DRAFT);
 }
 

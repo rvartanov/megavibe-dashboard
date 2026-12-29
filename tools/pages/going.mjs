@@ -68,6 +68,37 @@ try {
   await page.locator("form[data-log-add] button[type=submit]").click();
   await page.locator("main li").filter({ hasText: "A line that must not get lost" }).first().waitFor();
 
+  // A message to the Concierge is kept when the session ends; words of the page before are not.
+  const draft = (on) => on.evaluate(() => JSON.parse(sessionStorage.getItem("mvd-concierge-draft"))?.value ?? null);
+  const writing = await open("#/docs?view=log");
+  await writing.locator("main details summary, main [aria-controls=wiki-log-new]").first().click();
+  await writing.locator("form[data-log-add] textarea").fill("Not for the Concierge");
+  await context.clearCookies();
+  await go(writing, "#/concierge?view=conversations");
+  await writing.locator(".mvd-signin").waitFor();
+  assert.equal(await draft(writing), null);
+  await context.addCookies(cookies);
+  await writing.reload();
+  await writing.locator(".mvd-concierge-new-wrap > summary").click();
+  await writing.locator(".mvd-concierge-new textarea").fill("For the Concierge");
+  await context.clearCookies();
+  await go(writing, "#/concierge?view=conversations&again=1");
+  await writing.locator(".mvd-signin").waitFor();
+  assert.equal(await draft(writing), null, "left for another address");
+  await context.addCookies(cookies);
+  await writing.reload();
+  await writing.locator(".mvd-concierge-new-wrap > summary").click();
+  await writing.locator(".mvd-concierge-new textarea").fill("For the Concierge");
+  await context.clearCookies();
+  await writing.locator(".mvd-concierge-open").click();
+  await writing.locator(".mvd-signin").waitFor();
+  assert.equal(await draft(writing), "For the Concierge");
+  await context.addCookies(cookies);
+  await writing.reload();
+  await writing.locator(".mvd-concierge-new textarea").waitFor();
+  assert.equal(await writing.locator(".mvd-concierge-new textarea").inputValue(), "For the Concierge");
+  await writing.close();
+
   // Signing out while a page is still being read: nothing of it is drawn, and no name of
   // something in it stays in the title.
   const leaving = await open("#/settings");
