@@ -36,6 +36,9 @@ export function bindPageTools({ box, main, t, page, redraw }) {
   let touched = new WeakSet();
 
   main.addEventListener("input", (event) => { touched.add(event.target); });
+  // What went along with the last form that was sent: saved when its step worked.
+  let sent = [];
+  main.addEventListener("submit", (event) => { sent = [...event.target.elements].filter((field) => touched.has(field)); }, { capture: true });
   // What would be gone after drawing again: text not saved yet, or a key shown only once.
   const loses = () => [...main.querySelectorAll("input, textarea, select, code.mvd-secret")].some((field) =>
     (touched.has(field) && field.value !== "") || ((field.readOnly || field.matches("code")) && visible(field)));
@@ -83,6 +86,18 @@ export function bindPageTools({ box, main, t, page, redraw }) {
     hide() { box.hidden = true; },
     /** The page of before the sign-in is there again, with what was typed. */
     back() { box.hidden = WITHOUT.has(page()); show(); },
+    /** A step on this page worked, or did not: what its form held is saved, or not yet. */
+    stepped(worked) {
+      for (const field of sent) if (worked) touched.delete(field); else touched.add(field);
+      if (!worked) sent = [];
+    },
+    /** Whether leaving would lose text. Not what only looks something up, a code of the moment,
+        or a form that keeps its own draft. */
+    unsaved: () => [...main.querySelectorAll("input, textarea")].some((field) =>
+      touched.has(field) && field.value !== "" && field.value !== field.defaultValue && !field.readOnly
+      && !["search", "checkbox", "radio", "file"].includes(field.type)
+      && !["one-time-code", "current-password"].includes(field.autocomplete)
+      && !field.closest("[role=search], [data-nothing-lost]")),
     /** Whether something was typed here that is not saved yet. */
     typed: () => [...main.querySelectorAll("input, textarea, select")].some((field) =>
       touched.has(field) && field.type !== "password" && field.value !== ""),

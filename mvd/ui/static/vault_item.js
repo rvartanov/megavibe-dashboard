@@ -2,6 +2,7 @@
 // its value and notes, who used it, who can reach it, and moving or removing it. The value and the
 // notes show after a tap only and hide again. Plain ES module; every text goes through ctx.t and esc().
 import { esc } from "/static/ds/js/nav.js";
+import { moveTo } from "/static/leave.js";
 import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 import { confirmPart, quietIcon, rights } from "/static/access.js";
 import { addRolePart, bindAddRole, bindMove, loadReach, loadRoles, moveForm, reachPart } from "/static/vault_reach.js";
@@ -134,7 +135,7 @@ export async function showItem(ctx, ref, said = "") {
   if (left()) return;
   const place = { folder: facts.folder, name: facts.name };
   // Asked for at its old address: the page goes on at the one it has now.
-  if (place.folder !== ref.folder || place.name !== ref.name) return void location.replace(itemLink(place.folder, place.name));
+  if (place.folder !== ref.folder || place.name !== ref.name) return void moveTo(itemLink(place.folder, place.name));
   const { me, may } = await rights(ctx);
   if (left()) return;
   const secretLabel = t(facts.kind === "login" ? "vault.item.password" : "vault.add.value");
@@ -345,7 +346,7 @@ export async function showItem(ctx, ref, said = "") {
     bindMove(ctx, box, place, (what, one) => step.run(what, one, one), async (to) => {
       if (left()) return;
       const now = { folder: to.to_folder, name: to.to_name };
-      history.replaceState(null, "", itemLink(now.folder, now.name));
+      history.replaceState(history.state, "", itemLink(now.folder, now.name));
       await showItem(ctx, now, t("vault.move.done", { name: place.name, place: `${now.folder} / ${now.name}` }));
     });
   });

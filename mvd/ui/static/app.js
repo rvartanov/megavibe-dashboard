@@ -36,6 +36,7 @@ import { showReception } from "/static/reception.js";
 import { bindPageTools } from "/static/page_tools.js";
 import { inBackground, keepLive } from "/static/live.js";
 import { CONCIERGE_DRAFT, endSession, keepDraft, pageFor, personHeader, somebodyElse, startAgain } from "/static/page_person.js";
+import { bindLeaving, moveTo } from "/static/leave.js";
 import { keepRelease, pageLeft, stepTaken } from "/static/new_release.js";
 import { loadWaiting, waitingCount } from "/static/waiting.js";
 
@@ -65,6 +66,7 @@ async function json(url, options = {}) {
     throw Object.assign(new Error("signin"), { signin: true });
   }
   // Also what waits for an approval, and what is said to have failed, may have changed the lists.
+  if (options.method && options.method !== "GET" && !options.headers?.["MVD-Background"]) tools.stepped(response.ok);
   // Opening a thread with the Concierge marks its answers as read.
   if ((options.method && options.method !== "GET") || url.startsWith("/api/concierge/threads/")) steppedAt = performance.now();
   if (response.status === 202) {
@@ -808,7 +810,7 @@ async function route() {
     ? location.hash.replace(/^#\/?(agents|people)/, "#/who") // also one agent, connecting and removing
     : { system: "#/machines", security: "#/vault" }[old];
   if (moved) {
-    location.replace(moved);
+    moveTo(moved);
     return false;
   }
   const page = pageNow();
@@ -1013,11 +1015,11 @@ async function start() {
 async function redeemLink() {
   const secret = new URLSearchParams(location.hash.slice(1)).get("link");
   if (!secret || !methods.link) return true;
-  history.replaceState(null, "", location.pathname + location.search);
+  history.replaceState(history.state, "", location.pathname + location.search);
   try {
     await json("/api/core/session/link", { method: "POST", keepOn401: true, body: JSON.stringify({ secret }) });
     // Replace, not assign: no hashchange, so the caller's start() draws the page once.
-    history.replaceState(null, "", `${location.pathname}${location.search}#/account`);
+    history.replaceState(history.state, "", `${location.pathname}${location.search}#/account`);
     return true;
   } catch (error) {
     showSignin(error.status === 429 ? "throttled" : "link");
@@ -1033,6 +1035,7 @@ document.querySelector(".ds-skip").addEventListener("click", (event) => {
 i18n.apply(document);
 const concierge = bindConcierge();
 const tools = bindPageTools({ box: document.getElementById("page-tools"), main, t, page: pageNow, redraw: route });
+bindLeaving({ t, unsaved: () => Boolean(me) && tools.unsaved() });
 const account = bindAccountMenu({
   i18n,
   onLanguage: (code) => { if (code !== picked) chooseLanguage(code); },

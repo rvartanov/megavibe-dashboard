@@ -5,6 +5,7 @@
 // problem (#/monitoring/problem/<id>). The Checks tab and the pages that change what is watched
 // are in monitoring_edit.js. Words for states, never colour alone. Plain ES module.
 import { esc } from "/static/ds/js/nav.js";
+import { moveTo } from "/static/leave.js";
 import { inBackground } from "/static/live.js";
 import { figurePage } from "/static/brand.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
@@ -620,7 +621,7 @@ let timer = null;
 export async function showMonitoring(ctx) {
   const route = parseRoute();
   if (route.redirect) {
-    location.replace(`${PAGE}/thing/${route.id}`);
+    moveTo(`${PAGE}/thing/${route.id}`);
     return;
   }
   await Promise.all(MONITORING_ICONS.map(ctx.loadIcon));

@@ -67,7 +67,7 @@ function routeForm(ctx, can, listeners) {
     .map((l) => `<option value="${esc(l.port)}">${esc(l.process ? ctx.t("system.discovery.option", { process: l.process }) : "")}</option>`)
     .join("");
   const unavailable = listeners.length === 0 ? `<p class="ds-hint">${esc(ctx.t("system.discovery.unavailable"))}</p>` : "";
-  return `<form class="ds-card mvd-route-form" id="system-form" novalidate>
+  return `<form class="ds-card mvd-route-form" id="system-form" data-nothing-lost novalidate>
     <h3 id="system-form-title">${esc(ctx.t("system.route.form_new"))}</h3>
     <input type="hidden" name="id">
     <label class="ds-field"><span class="ds-label">${esc(ctx.t("system.field.domain"))}</span>

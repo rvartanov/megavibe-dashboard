@@ -152,7 +152,7 @@ async function sitePage(ctx, ask) {
     <nav class="ds-tabs" aria-label="${esc(t("visitors.period"))}">${PERIODS.map((n) =>
       `<a href="${address}?days=${n}"${!own && n === ask.days ? ' aria-current="page"' : ""}>${esc(t("visitors.days", { count: n }))}</a>`).join("")}</nav>
     <details class="mvd-mon-more"${own ? " open" : ""}><summary>${esc(t("visitors.own_period"))}</summary>
-    <form class="mvd-visits__period" data-period><label class="ds-field"><span class="ds-label">${esc(t("visitors.from"))}</span><input class="ds-input" type="date" name="from" required value="${esc(start)}"></label>
+    <form class="mvd-visits__period" data-period data-nothing-lost><label class="ds-field"><span class="ds-label">${esc(t("visitors.from"))}</span><input class="ds-input" type="date" name="from" required value="${esc(start)}"></label>
     <label class="ds-field"><span class="ds-label">${esc(t("visitors.to"))}</span><input class="ds-input" type="date" name="to" required value="${esc(end)}"></label>
     <button class="ds-btn" type="submit">${esc(t("visitors.show"))}</button><p class="mvd-settings__said" role="status"></p></form></details>
     ${found.since > start ? `<p class="ds-muted">${esc(t("visitors.since", { day: dayText(found.since) }))}</p>` : ""}
