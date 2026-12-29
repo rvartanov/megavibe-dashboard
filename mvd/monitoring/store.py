@@ -194,6 +194,36 @@ SCHEMA = Schema(
                 ) STRICT, WITHOUT ROWID""",
             ),
         ),
+        Migration(
+            7,
+            "the devices at home, found by the agent of a machine",
+            (
+                # ``since`` stays NULL for a phone or another personal device: only the last
+                # time it was seen is kept.
+                """CREATE TABLE monitoring_device (
+                    id        TEXT PRIMARY KEY,
+                    machine   TEXT NOT NULL,
+                    address   TEXT NOT NULL,
+                    heard     TEXT,
+                    name      TEXT,
+                    kind      TEXT,
+                    added     INTEGER NOT NULL DEFAULT 0,
+                    last_seen TEXT NOT NULL,
+                    since     TEXT,
+                    check_id  TEXT
+                ) STRICT""",
+                """CREATE TABLE monitoring_device_mac (
+                    mac    TEXT PRIMARY KEY,
+                    device TEXT NOT NULL
+                ) STRICT, WITHOUT ROWID""",
+                "CREATE INDEX monitoring_device_mac_device ON monitoring_device_mac (device)",
+                # Every check a device ever had, to erase what they measured.
+                """CREATE TABLE monitoring_device_check (
+                    check_id TEXT PRIMARY KEY,
+                    device   TEXT NOT NULL
+                ) STRICT, WITHOUT ROWID""",
+            ),
+        ),
     ),
 )
 
@@ -552,6 +582,15 @@ class Ledger:
                 (ts(before),),
             )
             return int(cursor.rowcount)
+
+    def forget(self, check_id: str) -> None:
+        """Everything that was measured for a removed check, with its incidents and notices."""
+        with self._store.transaction() as conn:
+            for table in ("observation", "check_state", "incident", "notice", "daily"):
+                conn.execute(
+                    f"DELETE FROM monitoring_{table} WHERE check_id = ?",  # noqa: S608 - fixed names
+                    (check_id,),
+                )
 
     # -- history -------------------------------------------------------------------
 

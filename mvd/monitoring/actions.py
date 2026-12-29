@@ -25,6 +25,8 @@ ALERT_READ = "monitoring.alert.read"
 REGISTRY_READ = "monitoring.registry.read"
 REGISTRY_MANAGE = "monitoring.registry.manage"
 VISITORS_VIEW = "monitoring.visitors.view"
+DEVICE_READ = "monitoring.device.read"
+DEVICE_MANAGE = "monitoring.device.manage"
 
 ACTIONS = (
     Action(STATUS_READ, Risk.READ, "action.monitoring.status.read"),
@@ -41,6 +43,10 @@ ACTIONS = (
     Action(REGISTRY_READ, Risk.READ, "action.monitoring.registry.read"),
     Action(REGISTRY_MANAGE, Risk.RISKY, "action.monitoring.registry.manage"),
     Action(VISITORS_VIEW, Risk.READ, "action.monitoring.visitors.view"),
+    # What is in somebody's house and which phone was seen when: risky, so no role template and
+    # no pattern gives it, only its exact name.
+    Action(DEVICE_READ, Risk.RISKY, "action.monitoring.device.read", proposable=False),
+    Action(DEVICE_MANAGE, Risk.RISKY, "action.monitoring.device.manage", proposable=False),
 )
 
 READ_ACTIONS = (STATUS_READ, INCIDENT_READ)

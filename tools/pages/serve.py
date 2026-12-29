@@ -209,6 +209,7 @@ class Seed:
         ]
         self.call(agent, "POST", "system/agent/checks", {"results": results})
         self.visits(agent)
+        self.home_devices(me, agent)
         for name, status in (("backup", "healthy"), ("job", "failed")):
             seen = {
                 "schema_version": 2,
@@ -245,6 +246,27 @@ class Seed:
                 outcomes = service.apply(batch)
             service.publish(outcomes, "operator:cli")
             seen = at
+
+    def home_devices(self, me: dict[str, str], agent: dict[str, str]) -> None:
+        """A router that is watched, a phone that is not, and two that were only found."""
+        seen: list[tuple[str, int, str | None]] = [
+            ("00:00:5e:00:53:01", 5, "gate"),
+            ("02:00:5e:00:53:02", 7200, "phone-of-robin"),
+            ("00:00:5e:00:53:03", 60, "printer"),
+            ("06:00:5e:00:53:04", 90000, None),
+        ]
+        found = [
+            {"mac": mac, "address": f"192.0.2.{n}", "ago": ago, "name": name}
+            for n, (mac, ago, name) in enumerate(seen, 1)
+        ]
+        self.call(agent, "POST", "system/agent/devices", {"devices": found})
+        lines = self.call(me, "GET", "monitoring/devices")["found"]
+        ids = {d["name"]: d["id"] for d in lines}
+        for name, body in (
+            ("gate", {"kind": "router", "name": "Front door router"}),
+            ("phone-of-robin", {"kind": "phone", "name": "Phone of Robin"}),
+        ):
+            self.call(me, "POST", f"monitoring/devices/{ids[name]}/add", body)
 
     def visits(self, agent: dict[str, str]) -> None:
         """Two sites with visitors, and one that only bots ask for."""

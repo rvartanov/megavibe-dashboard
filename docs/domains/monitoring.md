@@ -516,6 +516,42 @@ Asking disks and reading the firewall takes heavy rights (`CAP_SYS_ADMIN`, `CAP_
 treat the program as root: it only reads, but a fault in it would not be harmless. Leave the unit
 out on a machine where these checks are not wanted; the other checks work without it.
 
+## Devices at home
+
+The page "Devices at home" lists what is on the network of the house and has no agent: name, kind,
+address and when it was last seen. The agent of a machine that is always on there fills it when it
+is started with `mvd-agent report --devices` (Linux only; it needs `ip`, `ping` and, for names, avahi).
+
+- **How it looks.** Every five minutes the agent reads the kernel's neighbour table and, when avahi is
+  installed, the names avahi heard (mDNS). It scans nothing and signs in nowhere. Only an added device
+  gets one `ping` to its last address, and only on the machine's own private network; with more than
+  50 added devices, the 50 that were seen last.
+- **Found and added.** A found device is only listed, and forgotten after 30 days away. An added one says
+  whether it answers and since when.
+- **More machines.** A line belongs to the machine that saw it first; another machine takes it over
+  only after a day of silence. A machine has at most 300 lines that were only found.
+- **Mail.** Per device: on for a router, off for the rest until somebody turns it on. With mail on it
+  is a check of type `device`, with incidents, and its name shows on the page Monitoring too, also to
+  who has no right to this list. It makes no case for the agents: people get the mail at once.
+- **Personal devices.** Of a phone, another personal device and a device of an unknown kind only the
+  last time it was seen is kept, also when it is added. It cannot give mail, because its incidents
+  would say when somebody was at home. Making a device personal, or merging it with a personal one,
+  also erases what its checks ever measured, with their incidents. What cannot be erased is mail that
+  was sent, an older backup, and that an incident opened or closed then, without a name, in the log.
+  The log of the list names the line that was changed, never a name, an address or a time it was seen.
+- **One line per device**, also when its address changes. A phone can make up a new hardware address;
+  the list says so, and you can merge two lines.
+- **Rights.** `monitoring.device.read` and `monitoring.device.manage`. No role template and no pattern
+  gives them, only their exact names.
+
+| Request | Right |
+|---|---|
+| `GET /api/monitoring/devices` | `monitoring.device.read` |
+| `POST /api/monitoring/devices/{id}/add` `{name?, kind?, alert?}`, `PUT /api/monitoring/devices/{id}` with the same, `POST …/{id}/remove`, `POST …/{id}/merge` `{into}` | `monitoring.device.manage` |
+
+An agent has the tools `home_devices`, `home_device_add`, `home_device_change` and
+`home_device_remove`.
+
 ## Visitors of the public sites
 
 The page `#/visitors` (Visitors) shows how many people come to every public site, today, in 7

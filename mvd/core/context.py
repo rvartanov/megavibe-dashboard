@@ -29,6 +29,7 @@ from mvd.core.domain import Domain
 from mvd.core.events import EventBus
 from mvd.core.files import Files
 from mvd.core.given import Way, giving
+from mvd.core.home_devices import HomeDevices
 from mvd.core.identity import Identities, Kind, Principal, Restriction
 from mvd.core.links import Links
 from mvd.core.machine_checks import MachineChecks
@@ -118,6 +119,7 @@ class Core:
     machine_checks: MachineChecks | None = None
     # Visitors of the public sites, counted on the machines; None without a monitoring domain.
     visits: Visits | None = None
+    home_devices: HomeDevices | None = None
     tasks: TaskBridge = field(default_factory=TaskBridge)
     # The tools of these domains, made once (``mcp.tools_of``).
     tools: tuple[Sequence[Domain], dict[str, Tool]] | None = field(default=None, repr=False)

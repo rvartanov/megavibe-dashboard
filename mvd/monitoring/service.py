@@ -46,6 +46,8 @@ from mvd.core.settings import (
 from mvd.monitoring import engine, first, notify, runner
 from mvd.monitoring.actions import INCIDENT_READ
 from mvd.monitoring.catalog import AlreadyInDatabase, Catalog, ImportReport, OtherList
+from mvd.monitoring.devices import TYPE as DEVICE
+from mvd.monitoring.devices import Devices
 from mvd.monitoring.editor import EditError, Editor, Merge
 from mvd.monitoring.model import Observation, ObservationError, Status, worst
 from mvd.monitoring.monitors import (
@@ -413,6 +415,9 @@ class Service:
             )
         except (KeyError, ValueError, OSError):
             raise BadTimezone("the server time zone is not a known time zone") from None
+
+    def devices(self) -> Devices:
+        return Devices(self.core.store, self.now, self.editor)
 
     def visits(self) -> SiteVisits:
         return SiteVisits(self.core.store, self.now, lambda: self.policy().timezone)
@@ -1068,8 +1073,11 @@ class Service:
         return self._mail(registry)
 
     def publish(self, outcomes: list[Outcome], actor: str) -> None:
-        """Publish the incident events; the mail waits in the outbox for the next run."""
+        """Publish the incident events; the mail waits in the outbox for the next run. Not of a
+        device at home: a case could not be erased when the device turns out to be personal."""
         for outcome in outcomes:
+            if outcome.check.type == DEVICE:
+                continue
             for event in outcome.events:
                 if event is Event.OPENED and outcome.incident is not None:
                     self.core.events.publish(
@@ -1087,6 +1095,10 @@ class Service:
                     self.incident_closed(outcome.incident, actor, "recovered")
 
     def incident_closed(self, incident: Incident, actor: str, how: str) -> None:
+        registry = self.registry()
+        check = registry.checks.get(incident.check_id) if registry else None
+        if check is not None and check.type == DEVICE:
+            return
         self.core.events.publish(
             "monitoring.incident.closed", actor, {**_event_data(incident), "how": how}
         )
@@ -1219,6 +1231,10 @@ class Service:
                 continue
             check = registry.checks.get(found.check_id)
             if found.closed_at is None and check is not None and check.paused(now):
+                continue
+            if check is not None and check.type == DEVICE:
+                # No agent hears of it (:meth:`publish`), so people do at once.
+                due += [n for n in notices if n.severity == 1 or not quiet]
                 continue
             told_at = self.ledger.told_at(found.id)
             care = cares.get(found.id) or self._on_it(found)

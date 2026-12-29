@@ -15,6 +15,7 @@ from typing import Any
 
 from mvd.core.machine_checks import Recorded
 from mvd.monitoring import engine
+from mvd.monitoring.devices import TYPE
 from mvd.monitoring.model import Observation, ObservationError, Status
 from mvd.monitoring.monitors.common import fresh_for
 from mvd.monitoring.registry import AWAY, Check, Registry, RegistryError
@@ -45,11 +46,16 @@ class AgentChecks:
                 "id": c.id,
                 "type": c.type,
                 "interval_seconds": c.interval_seconds,
-                # How long it may be silent is for MVD; an agent refuses a setting it does not know.
-                "settings": {k: v for k, v in c.settings.items() if k != AWAY},
+                "settings": self._settings(c),
             }
             for c in self._of(self._registry(), machine).values()
         ]
+
+    def _settings(self, check: Check) -> dict[str, Any]:
+        if check.type == TYPE:
+            return self._service.devices().target(str(check.settings.get(TYPE)))
+        # How long it may be silent is for MVD; an agent refuses a setting it does not know.
+        return {k: v for k, v in check.settings.items() if k != AWAY}
 
     def news(self, machine: str, results: Sequence[Mapping[str, Any]]) -> bool:
         checks = self._of(self._registry(), machine)

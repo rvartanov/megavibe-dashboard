@@ -248,6 +248,17 @@ class VisitDay(Strict):
     sites: list[SiteDay] = Field(min_length=1, max_length=20)
 
 
+class HomeDevice(Strict):
+    mac: str = Field(pattern=r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
+    address: str = Field(max_length=15)
+    ago: StrictInt = Field(ge=0, le=10**9)
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+
+
+class HomeDevices(Strict):
+    devices: list[HomeDevice] = Field(max_length=300)
+
+
 def _change(body: MachineChange) -> model.Change:
     route = None if body.route is None else body.route.model_dump()
     return model.Change(body.action, route, body.route_id)
@@ -411,7 +422,12 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
             machines.seen(name, version)
             found = wanted.desired(name)
             checks = core.machine_checks
-            return {**found, "checks": checks.wanted(name) if checks else []}
+            home = core.home_devices
+            return {
+                **found,
+                "checks": checks.wanted(name) if checks else [],
+                "devices": home.ask(name) if home else [],
+            }
 
         with errors():
             return perform(core, who, actions.AGENT_POLL, run, scope=scope(name))
@@ -595,6 +611,37 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
                         who,
                         actions.AGENT_POLL,
                         lambda: port.record(name, body.day, sites),
+                        scope=scope(name),
+                    )
+                except ValueError:
+                    raise _invalid() from None
+                return stored
+
+        return {"stored": await run_in_threadpool(store)}
+
+    @api.post("/agent/devices")
+    async def home_devices(request: Request, who: CallerDep) -> dict[str, int]:
+        """What is on the machine's own network. Not audited: a line would say when somebody's
+        phone was at home."""
+        name = own_machine(who)
+        try:
+            body = HomeDevices.model_validate_json(await _limited(request))
+        except ValueError:
+            raise _invalid() from None
+        port = core.home_devices
+        if port is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "nobody keeps a list of devices here")
+
+        def store() -> int:
+            with errors():
+                require(core, who, actions.AGENT_REPORT, scope(name))
+                found = [d.model_dump() for d in body.devices]
+                try:
+                    stored: int = perform(
+                        core,
+                        who,
+                        actions.AGENT_POLL,
+                        lambda: port.record(name, found),
                         scope=scope(name),
                     )
                 except ValueError:

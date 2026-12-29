@@ -16,6 +16,7 @@ from mvd.core.care import AGENTS, FIRST, PEOPLE
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem
 from mvd.core.heartbeat import Job
+from mvd.core.home_devices import HomeDevices
 from mvd.core.identity import Principal
 from mvd.core.links import LinkResolver, Target
 from mvd.core.packages import Part
@@ -23,7 +24,14 @@ from mvd.core.settings import Kind, Setting, TopicStatus
 from mvd.core.tools import Tool
 from mvd.core.visits import Visits
 from mvd.monitoring import notify, web
-from mvd.monitoring.actions import ACTIONS, INCIDENT_READ, ROLES, STATUS_READ, VISITORS_VIEW
+from mvd.monitoring.actions import (
+    ACTIONS,
+    DEVICE_READ,
+    INCIDENT_READ,
+    ROLES,
+    STATUS_READ,
+    VISITORS_VIEW,
+)
 from mvd.monitoring.agents import AgentChecks
 from mvd.monitoring.catalog import AlreadyInDatabase, OtherList
 from mvd.monitoring.editor import EditError
@@ -137,7 +145,12 @@ PACKAGES = (
             "monitoring.visitors.view",
         ),
         work=("monitoring.check.run", "monitoring.observation.record", "monitoring.incident.close"),
-        by_name=("monitoring.alert.read", "monitoring.registry.manage"),
+        by_name=(
+            "monitoring.alert.read",
+            "monitoring.registry.manage",
+            "monitoring.device.read",
+            "monitoring.device.manage",
+        ),
     ),
 )
 
@@ -162,6 +175,9 @@ def domain(settings: Settings | None = None) -> Domain:
 
     def visits(core: Core) -> Visits:
         return Service(core, settings).visits()
+
+    def home_devices(core: Core) -> HomeDevices:
+        return Service(core, settings).devices()
 
     # The scheduled round every minute; it keeps its own heartbeat row. Not used while
     # nothing is watched (no registry).
@@ -217,6 +233,7 @@ def domain(settings: Settings | None = None) -> Domain:
         schemas=(SCHEMA,),
         nav=(
             NavItem("/monitoring", "domain.monitoring", "activity", STATUS_READ, group="estate"),
+            NavItem("/home-devices", "home_devices.title", "house", DEVICE_READ, group="estate"),
             NavItem("/visitors", "visitors.title", "footprints", VISITORS_VIEW, group="estate"),
         ),
         router=router,
@@ -226,6 +243,7 @@ def domain(settings: Settings | None = None) -> Domain:
         setup=setup,
         machine_checks=machine_checks,
         visits=visits,
+        home_devices=home_devices,
         jobs=jobs,
         links=links,
         order=50,

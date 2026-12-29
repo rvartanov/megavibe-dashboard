@@ -544,7 +544,7 @@ mvd-agent enrol --url https://mvd.example.test --machine server-a --token-file /
 # every minute (a systemd service), or --once to try it
 mvd-agent report --url https://mvd.example.test --token-file /var/lib/mvd-agent/token \
     [--caddy-admin http://127.0.0.1:2019] [--caddy /usr/bin/caddy] [--tailscale /usr/bin/tailscale] \
-    [--backup-marker nightly=/var/lib/backup/last-success] [--version-file app-a=/opt/app-a/VERSION] [--facts /var/lib/mvd-agent-facts/facts.json] \
+    [--backup-marker nightly=/var/lib/backup/last-success] [--version-file app-a=/opt/app-a/VERSION] [--devices] [--facts /var/lib/mvd-agent-facts/facts.json] \
     [--managed-file /etc/caddy/mvd.d/mvd.caddy --caddyfile /etc/caddy/Caddyfile] \
     [--vault-token-file /var/lib/mvd-agent/vault-token]
 ```
@@ -555,6 +555,9 @@ the machine itself (issuer, validity and whether the system trust store verifies
 certificate for another name counts as unknown) and `tailscale serve status --json`. A reader that fails gives an empty list; the
 report still goes out. The token file must be mode 0600 and owned by the agent user; the
 address must be https.
+
+With `--devices` it also tells which devices are on its own home network, see
+[Devices at home](monitoring.md#devices-at-home).
 
 **On a Mac** the same program only reports, without root, as a LaunchAgent of the user
 ([example](../../examples/launchd/org.example.mvd-agent.plist)). It needs Python 3.11 or later; the

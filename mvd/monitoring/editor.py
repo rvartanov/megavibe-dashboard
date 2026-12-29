@@ -273,6 +273,9 @@ class Editor:
         except ValueError as exc:
             raise EditError("invalid", str(exc)) from None
 
+    def registry(self) -> Registry:
+        return self._current()
+
     def _start(self, by: str, at: datetime) -> None:
         if not self.catalog.active():
             self.catalog.fill(Registry({}, {}), by, at)
@@ -369,6 +372,22 @@ class Editor:
             DEFAULT_INTERVAL if interval_seconds is None else interval_seconds,
             DEFAULT_SEVERITY if severity is None else severity,
             found,
+            via,
+        )
+        return self._save(registry, check, None)
+
+    def add_device_check(self, system: str, via: str, device: str, interval: int) -> Check:
+        """The check of a device at home; only the list of those devices makes one."""
+        registry = self._current()
+        if via not in self.machines():
+            raise EditError("unknown_machine", "no agent of that machine reports here", "via")
+        check = Check(
+            _free(f"{system}.device", lambda i: i in registry.checks or self.ledger.knows(i)),
+            system,
+            "device",
+            interval,
+            DEFAULT_SEVERITY,
+            {"device": device},
             via,
         )
         return self._save(registry, check, None)

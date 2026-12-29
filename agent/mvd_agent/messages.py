@@ -32,6 +32,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "cli.version_file.help": "a file whose first line is the version of an app (repeatable)",
         "error.version_file": "--version-file takes NAME=/absolute/path, each name once",
         "cli.once.help": "report once and stop",
+        "cli.devices.help": "also report the devices on this machine's own network",
+        "devices.unreadable": "the devices on the network cannot be read",
         "cli.managed_file.help": "apply MVD's routes to this file, which the Caddyfile imports",
         "cli.caddyfile.help": "the Caddyfile to validate and reload after an apply",
         "cli.vault_token_file.help": (
@@ -132,6 +134,8 @@ TEXTS: dict[str, dict[str, str]] = {
         ),
         "error.version_file": "--version-file krijgt NAAM=/absoluut/pad, elke naam één keer",
         "cli.once.help": "meld één keer en stop",
+        "cli.devices.help": "meld ook de apparaten op het eigen netwerk van deze machine",
+        "devices.unreadable": "de apparaten op het netwerk zijn niet te lezen",
         "cli.managed_file.help": (
             "pas de routes van MVD toe op dit bestand, dat de Caddyfile importeert"
         ),
