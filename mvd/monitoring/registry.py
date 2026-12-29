@@ -17,7 +17,7 @@ import json
 import re
 import tomllib
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -46,6 +46,11 @@ class System:
     parent: str | None = None
 
 
+# A setting of every check that a machine measures: MVD keeps it, the agent never gets it.
+AWAY = "away_days"
+MAX_AWAY_DAYS = 365
+
+
 @dataclass(frozen=True)
 class Check:
     id: str
@@ -58,6 +63,11 @@ class Check:
     via: str | None = None
     # Not measured and no alarms until then. Set in the database only, never in a file.
     paused_until: datetime | None = None
+
+    @property
+    def away(self) -> timedelta:
+        """How long its machine may be away (a laptop that sleeps) without an alarm."""
+        return timedelta(days=self.settings.get(AWAY, 0))
 
     def paused(self, now: datetime) -> bool:
         return self.paused_until is not None and now < self.paused_until

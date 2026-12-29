@@ -29,6 +29,7 @@ PORT = re.compile(r"(?:tcp|https?):([1-9][0-9]{0,4})|https?:([1-9][0-9]{0,4}):([
 MAX_CONTAINERS = 30
 MAX_PORTS = 20
 MAX_MIRROR_DISKS = 16
+MAC_PARTS = ("FileVault", "Firewall", "Gatekeeper", "SIP")
 
 
 def _known(check: Check, names: Collection[str]) -> None:
@@ -93,6 +94,20 @@ def timers(check: Check) -> None:
         )
     for name, hours in found.items():
         _positive(check, hours, name)
+
+
+def mac_security(check: Check) -> None:
+    """``accept_off`` (none): the parts of macOS' protection that may be off."""
+    _known(check, {"accept_off"})
+    off = check.settings.get("accept_off", [])
+    if not isinstance(off, list) or not all(o in MAC_PARTS for o in off):
+        raise ValueError(f"check {check.id}: accept_off must be a list of {', '.join(MAC_PARTS)}")
+
+
+def time_machine(check: Check) -> None:
+    """``warn_hours`` (48), ``fail_hours`` (168)."""
+    _known(check, {"warn_hours", "fail_hours"})
+    _rising(check, ("warn_hours", 48), ("fail_hours", 168))
 
 
 def load(check: Check) -> None:
@@ -191,6 +206,8 @@ def fail2ban(check: Check) -> None:
 HEALTH: dict[str, Callable[[Check], None]] = {
     "timers": timers,
     "load": load,
+    "mac_security": mac_security,
+    "time_machine": time_machine,
     "temperature": temperature,
     "backup": backup,
     "disk_health": disk_health,

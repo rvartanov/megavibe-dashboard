@@ -459,6 +459,8 @@ many addresses are blocked now and in 7 days (`monitoring.status.read`).
 | `load` | `warn_per_cpu` (1.5), `fail_per_cpu` (4) | The 15-minute load average per processor reaches a limit; a short peak does not count. |
 | `temperature` | `sensors` (the processor), `warn_celsius` (80), `fail_celsius` (95) | The hottest of these sensors reaches a limit. `sensors` holds kernel driver names, for example `["nvme"]`. |
 | `backup` | `marker`, `max_age_hours` (26), `restore_marker`, `restore_max_age_days` (35) | `failed`: no good backup, or too old. `degraded`: the restore test is too old or was never done. |
+| `mac_security` | `accept_off` (none) | `degraded`: FileVault, the firewall, Gatekeeper or SIP is off and not in `accept_off`. `unknown`: one could not be read. |
+| `time_machine` | `warn_hours` (48), `fail_hours` (168) | The newest Time Machine backup is that old. |
 | `disk_health` | `disks` (none), `max_bad_sectors` (0), `warn_wear_percent` (90) | What the disks say themselves (SMART). `failed`: a disk says it is failing, or a disk named in `disks` is gone. `degraded`: more bad sectors than allowed, or nearly worn out. A sleeping disk keeps its last verdict; it is woken once a week to ask again. A disk with SMART switched off is `unknown`. |
 | `mirror` | `mirror_disks` (2), `max_scrub_age_days` (40) | A btrfs file system on more disks. `failed`: a disk is missing. `degraded`: a disk gave errors, a part of the data is on one disk only, or the last check of all data (scrub) found errors, did not finish or is too long ago. Every mounted one with more disks is judged with the same settings; one that is not mounted is not seen, so give its folder a `disk` check with `mount`. |
 | `containers` | `containers` (required) | `failed`: a container of Docker or Podman with this name does not run, or calls itself unhealthy. Asked once an hour. |
@@ -468,6 +470,13 @@ many addresses are blocked now and in 7 days (`monitoring.status.read`).
 | `ssh` | `allow_password_for_some` (false), `allow_root_key` (false) | `failed`: the SSH server accepts a password. `degraded`: it does so in a `Match` block, or lets root sign in. The two settings allow a declared exception. |
 | `fail2ban` | `jails` (required), `jump_least` (20), `jump_factor` (3), `max_log_quiet_hours` (48) | `failed`: fail2ban does not run or an expected jail is missing. `degraded`: a log file it reads stopped growing (a jail that reads the journal has no such test), or a day has at least `jump_least` bans and `jump_factor` times the average day of the week before. |
 
+- **A Mac** measures `disk`, `memory`, `load`, `ports`, `reboot`, `mac_security` and `time_machine`;
+  another type is `unknown` there. `disk` with path `/` reads the data volume. `reboot` says that
+  updates are waiting, with the version of macOS and the days since the start. macOS tells the time of
+  the last backup only to a program with Full Disk Access; without it `time_machine` is `unknown`.
+- **A machine that may be away.** Every check measured on a machine takes `away_days` (1 to 365), for
+  a laptop that sleeps. Until that many days after the last result, silence is no problem and the last
+  result still counts, with its own time. MVD does not send this setting to the agent.
 - **Not there is not a problem.** A machine without such a sensor is `healthy`, with "not
   available" as its summary and the fact `available` false. Something that is there but cannot be
   read is `unknown`.

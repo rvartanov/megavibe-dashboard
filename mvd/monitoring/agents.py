@@ -17,7 +17,7 @@ from mvd.core.machine_checks import Recorded
 from mvd.monitoring import engine
 from mvd.monitoring.model import Observation, ObservationError, Status
 from mvd.monitoring.monitors.common import fresh_for
-from mvd.monitoring.registry import Check, Registry, RegistryError
+from mvd.monitoring.registry import AWAY, Check, Registry, RegistryError
 from mvd.monitoring.runner import Outcome
 from mvd.monitoring.service import Service, TooSoon
 
@@ -45,7 +45,8 @@ class AgentChecks:
                 "id": c.id,
                 "type": c.type,
                 "interval_seconds": c.interval_seconds,
-                "settings": c.settings,
+                # How long it may be silent is for MVD; an agent refuses a setting it does not know.
+                "settings": {k: v for k, v in c.settings.items() if k != AWAY},
             }
             for c in self._of(self._registry(), machine).values()
         ]

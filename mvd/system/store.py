@@ -274,6 +274,12 @@ SCHEMA = Schema(
             # Principals with the role each acts as, as JSON; NULL when the role asked by itself.
             ("ALTER TABLE system_order ADD COLUMN within TEXT",),
         ),
+        Migration(
+            13,
+            "a machine that may be away, such as a laptop that sleeps",
+            # The days without a report before it is told; 0: a machine that is always on.
+            ("ALTER TABLE system_machine ADD COLUMN away_days INTEGER NOT NULL DEFAULT 0",),
+        ),
     ),
 )
 

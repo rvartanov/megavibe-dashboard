@@ -65,6 +65,33 @@ def test_a_silent_machine_opens_one_case_until_it_reports_again(
     assert open_cases(core) == {}
 
 
+def test_a_machine_that_may_be_away_is_only_silent_after_its_days(
+    world: tuple[Core, TestClient],
+) -> None:
+    core, client = world
+    who = core.identities.add("manager", Kind.PERSON)
+    core.permissions.grant(who, by=who, bootstrap=True, pattern="system.machine.manage")
+    core.permissions.grant(who, by=who, bootstrap=True, pattern="system.machine.read")
+    head = strong_headers(core, core.identities.issue_token(who.id, "t")[1])
+    away = "/api/system/machines/server-a/away"
+    assert client.get("/api/system/machines", headers=head).json()[0]["away_days"] == 0
+    assert client.put(away, json={"days": 7}, headers=head).json() == {"away_days": 7}
+    assert client.get("/api/system/machines", headers=head).json()[0]["away_days"] == 7
+    seen(core, timedelta(days=6))
+    assert watch(core, NOW)["silent"] == 0
+    assert open_cases(core) == {}
+    seen(core, timedelta(days=8))
+    assert watch(core, NOW)["silent"] == 1
+    for wrong in (-1, 366, "7", True):
+        assert client.put(away, json={"days": wrong}, headers=head).status_code == 422
+    missing = "/api/system/machines/server-z/away"
+    assert client.put(missing, json={"days": 1}, headers=head).status_code in (404, 409)
+    reader = core.identities.add("reader", Kind.PERSON)
+    core.permissions.grant(reader, by=who, bootstrap=True, pattern="system.machine.read")
+    other = strong_headers(core, core.identities.issue_token(reader.id, "t")[1])
+    assert client.put(away, json={"days": 0}, headers=other).status_code == 403
+
+
 def test_a_certificate_close_to_expiry_opens_a_case_until_a_newer_one_is_seen(
     world: tuple[Core, TestClient],
 ) -> None:

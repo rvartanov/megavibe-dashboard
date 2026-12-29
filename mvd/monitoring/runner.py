@@ -256,6 +256,8 @@ def measure(
         elif last is None or is_silence(last) or last.is_stale(now):
             if own_line.excuses_silence(check):
                 continue
+            if last is not None and now - last.observed_at <= check.away:
+                continue  # its machine may be away; the page shows when it was last heard
             obs = _silence(check, last, now, timezone)
         else:
             continue

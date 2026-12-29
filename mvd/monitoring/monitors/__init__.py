@@ -11,15 +11,15 @@ coming. An agent type is measured by ``mvd-agent`` on the machine the check name
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from mvd.monitoring.model import Observation
 from mvd.monitoring.monitors import dns, domain, http, line, repository, site, tcp, tls, usage
 from mvd.monitoring.monitors.agent import AGENT
-from mvd.monitoring.monitors.agent_fields import AGENT_FIELDS
+from mvd.monitoring.monitors.agent_fields import AGENT_FIELDS, AWAY_FIELD
 from mvd.monitoring.monitors.common import Field
-from mvd.monitoring.registry import Check, Registry, RegistryError
+from mvd.monitoring.registry import AWAY, MAX_AWAY_DAYS, Check, Registry, RegistryError
 
 
 @dataclass(frozen=True)
@@ -73,7 +73,7 @@ PUSH: Mapping[str, PushType] = {
 }
 # Not every type of AGENT: the others are for ``mvd monitoring merge`` on the server.
 AGENT_EDITABLE: Mapping[str, AgentType] = {
-    name: AgentType(fields) for name, fields in AGENT_FIELDS.items()
+    name: AgentType((*fields, AWAY_FIELD)) for name, fields in AGENT_FIELDS.items()
 }
 
 
@@ -99,7 +99,12 @@ def validate_check(check: Check, pull: Mapping[str, PullType] = PULL) -> None:
     kind = pull.get(check.type) or PUSH.get(check.type)
     try:
         if agent is not None:
-            agent(check)
+            days = check.settings.get(AWAY, 1)
+            if type(days) is not int or not 1 <= days <= MAX_AWAY_DAYS:
+                raise ValueError(
+                    f"check {check.id}: {AWAY} must be a whole number from 1 to {MAX_AWAY_DAYS}"
+                )
+            agent(replace(check, settings={k: v for k, v in check.settings.items() if k != AWAY}))
         elif kind is not None:
             kind.validate(check)
     except ValueError as exc:

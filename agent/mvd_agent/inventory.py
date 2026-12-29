@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from mvd_agent import macos
 from mvd_agent.checks import facts_file
 from mvd_agent.collect import _run
 
@@ -165,6 +166,13 @@ def _is_count(item: Any) -> bool:
 def collect(
     facts: Path, versions: Mapping[str, Path], now: datetime, runner: Runner = _run
 ) -> dict[str, Any]:
+    if macos.ACTIVE:
+        return {
+            "services": macos.services(runner=runner),
+            "timers": None,
+            "containers": None,
+            "apps": apps(versions),
+        }
     return {
         "services": units("service", runner),
         "timers": units("timer", runner),

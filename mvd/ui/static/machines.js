@@ -25,14 +25,17 @@ const OWN = "_server";
 const NAME = /^[a-z0-9][a-z0-9-]{0,30}$/;
 const TABS = ["overview", "routes", "certificates", "access"];
 const STALE_MS = 5 * 60 * 1000;
-const STATE_ICON = { online: "circle-check", stale: "triangle-alert", paused: "triangle-alert", waiting: "clock" };
-const STATE_TONE = { online: "mvd-cert--valid", stale: "mvd-cert--expiring", paused: "mvd-cert--expiring", waiting: "" };
+const DAY_MS = 24 * 3600 * 1000;
+const STATE_ICON = { online: "circle-check", stale: "triangle-alert", away: "clock", paused: "triangle-alert", waiting: "clock" };
+const STATE_TONE = { online: "mvd-cert--valid", stale: "mvd-cert--expiring", paused: "mvd-cert--expiring", away: "", waiting: "" };
 const ICONS = [...new Set([...Object.values(STATE_ICON), ...MACHINE_ROUTE_ICONS, ...CERT_ICONS, ...REPORT_ICONS, ...ACCESS_ICONS])];
 
 export function machineState(machine, now = Date.now()) {
   if (!machine.enrolled) return "waiting";
   const seen = machine.last_seen ? Date.parse(machine.last_seen) : NaN;
-  return Number.isFinite(seen) && now - seen <= STALE_MS ? "online" : "stale";
+  if (!Number.isFinite(seen)) return "stale";
+  if (now - seen <= STALE_MS) return "online";
+  return now - seen <= (machine.away_days || 0) * DAY_MS ? "away" : "stale";
 }
 
 function parseRoute() {
@@ -162,7 +165,11 @@ function overview(ctx, box, machine, has) {
     ${line("system.machine.enrolled", machine.enrolled_at)}${line("system.machine.reported", machine.reported_at)}
     ${machine.report ? `<div class="mvd-machine__report" data-report></div><h2>${esc(t("system.machine.tailscale"))}</h2>${list(serve, (e) => `<li>${esc(String(e.port))} · ${esc(e.target)}${e.funnel ? ` <span class="ds-muted">· ${esc(t("system.access.funnel"))}</span>` : ""}</li>`, t("system.machine.none"))}` : ""}
     ${machine.enrolled && has(WATCH) ? `<p><a class="ds-btn" href="#/monitoring/new?via=${esc(machine.name)}">${esc(t("system.machine.watch_machine"))}</a></p>` : ""}
-    ${has(MANAGE) ? `<p class="mvd-form-actions"><button class="ds-btn" type="button" data-new-code>${esc(t("system.machine.new_code"))}</button>
+    ${has(MANAGE) ? `<form class="mvd-form-actions" data-away><label>${esc(t("system.machine.away.label"))}
+      <input class="ds-input" name="days" type="number" min="0" max="365" step="1" required value="${esc(String(machine.away_days || 0))}"></label>
+      <button class="ds-btn" type="submit">${esc(t("system.machine.away.save"))}</button></form>
+    <p class="ds-muted">${esc(t("system.machine.away.hint"))}</p>
+    <p class="mvd-form-actions"><button class="ds-btn" type="button" data-new-code>${esc(t("system.machine.new_code"))}</button>
       <button class="ds-btn" type="button" data-remove>${esc(t("system.machine.remove"))}</button></p>` : ""}
     <div data-code></div><p data-notice role="status"></p>`;
   const notice = box.querySelector("[data-notice]");
@@ -184,6 +191,15 @@ function overview(ctx, box, machine, has) {
   box.querySelector("[data-new-code]")?.addEventListener("click", (event) => attempt(event.currentTarget, async () => {
     showCode(ctx, box.querySelector("[data-code]"), await ctx.json(`${path}/code`, { method: "POST", body: "{}" }));
   }));
+  box.querySelector("[data-away]")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    attempt(form.querySelector("button"), async () => {
+      const days = Number(form.elements.days.value);
+      machine.away_days = (await ctx.json(`${path}/away`, { method: "PUT", body: JSON.stringify({ days }) })).away_days;
+      notice.textContent = t("system.machine.away.saved");
+    });
+  });
   // Removing cuts the agent off for good: the first press asks, the second removes.
   box.querySelector("[data-remove]")?.addEventListener("click", (event) => {
     const button = event.currentTarget;

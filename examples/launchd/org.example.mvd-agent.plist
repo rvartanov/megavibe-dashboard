@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- mvd-agent on a Mac, as the user who is signed in; it only reports. launchd does not know $HOME:
+     replace /Users/example and the address by your own. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>org.example.mvd-agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/example/.local/bin/mvd-agent</string>
+    <string>report</string>
+    <string>--url</string><string>https://mvd.example.test</string>
+    <string>--token-file</string><string>/Users/example/Library/Application Support/mvd-agent/token</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>60</integer>
+  <key>ProcessType</key><string>Background</string>
+  <key>Umask</key><integer>63</integer>
+  <key>StandardOutPath</key><string>/dev/null</string>
+  <key>StandardErrorPath</key><string>/Users/example/Library/Logs/mvd-agent.log</string>
+</dict>
+</plist>

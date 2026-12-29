@@ -590,7 +590,10 @@ class Service:
         checks: dict[str, list[dict[str, Any]]] = {sid: [] for sid in registry.systems}
         for check in registry.checks.values():
             obs = self.ledger.latest(check.id)
-            status = Status.UNKNOWN if obs is None else obs.effective_status(now)
+            # What a machine that may be away said last still counts, with its own time.
+            away = obs is not None and now - obs.observed_at <= check.away
+            stale = obs is not None and not away and obs.is_stale(now)
+            status = Status.UNKNOWN if obs is None or stale else obs.status
             entry: dict[str, Any] = {
                 "id": check.id,
                 "type": check.type,
@@ -602,7 +605,7 @@ class Service:
                 "status": status.value,
                 "summary": {"en": "", "nl": ""},
                 "observed_at": None,
-                "stale": obs is not None and obs.is_stale(now),
+                "stale": stale,
                 "measured": obs is not None,
                 "metrics": {},
                 "facts": {},

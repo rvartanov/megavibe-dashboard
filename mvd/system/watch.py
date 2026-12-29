@@ -30,14 +30,15 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
     now = now or datetime.now(UTC)
     with core.store.reading() as conn:
         rows = conn.execute(
-            "SELECT name, last_seen, report FROM system_machine"
+            "SELECT name, last_seen, report, away_days FROM system_machine"
             " WHERE enrolled_at IS NOT NULL ORDER BY name"
         ).fetchall()
     counts = {"machines": 0, "silent": 0, "expiring": 0}
-    for name, last_seen, body in rows:
+    for name, last_seen, body, away_days in rows:
         counts["machines"] += 1
         seen = when(last_seen)
-        if seen is None or now - seen > SILENT_AFTER:
+        # A machine that may be away (a laptop that sleeps) is only told after that many days.
+        if seen is None or now - seen > max(SILENT_AFTER, timedelta(days=away_days)):
             counts["silent"] += 1
             core.events.publish(
                 "system.machine.silent", ACTOR, {"machine": name, "last_seen": last_seen}

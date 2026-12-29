@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- `mvd-agent` also runs on a Mac, without root and only to report: disk, memory, load, waiting updates, FileVault, firewall, Gatekeeper, SIP, Time Machine, installed launchd programs and listening ports. A machine can now be marked as one that may be away for some days, such as a laptop that sleeps: until then silence opens no case and gives no alarm.
+- `mvd-agent` draait ook op een Mac, zonder root en alleen om te melden: schijf, geheugen, belasting, wachtende updates, FileVault, firewall, Gatekeeper, SIP, Time Machine, geïnstalleerde launchd-programma's en luisterende poorten. Van een machine kun je nu aangeven dat hij een aantal dagen weg mag zijn, zoals een laptop die slaapt: tot die tijd geeft stilte geen melding en geen alarm.
 - A sign-out message that MVD has to send to a service again keeps the same `jti`. So the service can tell a repeat from a new sign-out, and does not end a sign-in made in the meantime (ADR 0005).
 - Een afmeldbericht dat MVD opnieuw naar een dienst moet sturen, houdt dezelfde `jti`. Zo ziet de dienst dat het een herhaling is en beëindigt die geen aanmelding van daarna (ADR 0005).
 - `mvd-agent` can also watch mirrored disks (btrfs), containers and the ports of a service on the machine's own network, and how old the newest file of a backup really is. You add these with "Add a check" on the Monitoring page (#54).
