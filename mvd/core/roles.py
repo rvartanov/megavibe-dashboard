@@ -195,14 +195,14 @@ class Roles:
     def free_name(self, wanted: str) -> str:
         """``wanted``, or the first of ``wanted-2``, ``wanted-3``... that a new connection can
         have: as an entity and as a role of its own. Only a suggestion; nothing is kept."""
-        with self._store.reading() as conn:
-            for name in (wanted, *(f"{wanted}-{n}" for n in range(2, 100))):
-                try:
-                    self._identities.check_free(name)
+        for name in (wanted, *(f"{wanted}-{n}" for n in range(2, 100))):
+            try:
+                self._identities.check_free(name)
+                with self._store.reading() as conn:
                     self._check_free(conn, name)
-                except (IdentityError, RoleError):
-                    continue
-                return name
+            except (IdentityError, RoleError):
+                continue
+            return name
         return wanted
 
     def role_once_named(self, name: str) -> Role | None:
