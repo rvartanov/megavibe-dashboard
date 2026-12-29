@@ -155,7 +155,7 @@ async function showAudit(ctx) {
         showChain(result, true);
         if (!broken(result)) document.getElementById("log-verify").focus();
       } catch (error) {
-        if (error.signin) throw error;
+        if (error.signin) return; // the sign-in page is there already
         line.textContent = t("log.chain.failed");
         button.disabled = false;
       }
@@ -192,7 +192,7 @@ async function showAudit(ctx) {
       if (older.length < PAGE) more.remove();
       else more.disabled = false;
     } catch (error) {
-      if (error.signin) throw error;
+      if (error.signin) return; // the sign-in page is there already
       more.disabled = false;
       document.getElementById("log-more-status").textContent = t("error.load");
     }

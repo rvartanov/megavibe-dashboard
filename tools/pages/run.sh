@@ -34,7 +34,7 @@ check() {
   timeout "$1" node "tools/pages/$2" "https://localhost:$port" "$work/mvd/state.json"
 }
 # vault.mjs and agents.mjs early: erasing and removing take a sign-in of the last minutes. release.mjs last: it leaves another release in place.
-if ! { check 60 oauth.mjs && check 60 services.mjs && check 60 vault.mjs && check 60 agents.mjs && check 600 walk.mjs && check 120 voice.mjs && check 120 tools.mjs && check 120 waiting.mjs && check 120 release.mjs; }; then
+if ! { check 60 oauth.mjs && check 60 services.mjs && check 60 vault.mjs && check 60 agents.mjs && check 600 walk.mjs && check 120 voice.mjs && check 120 tools.mjs && check 120 going.mjs && check 120 waiting.mjs && check 120 release.mjs; }; then
   echo "The end of the server's log (made-up data only):" >&2
   tail -n 20 "$work/server.log" >&2
   exit 1

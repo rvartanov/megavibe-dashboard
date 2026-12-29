@@ -82,7 +82,7 @@ export function passkeyStep(ctx, root, { say, under }) {
       await step();
       if (mine === runs) box.hidden = true;
     } catch (error) {
-      if (error.signin) return location.reload();  // in a handler: the sign-in page
+      if (error.signin) return; // the sign-in page is there already
       // Only the last step gets the question: a late answer never puts another one in its place.
       if (needsPasskey(error) && ctx.passkey && mine === runs) {
         retry = step;

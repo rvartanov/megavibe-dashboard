@@ -399,12 +399,25 @@ def test_boards_are_named_and_archived(a: User) -> None:
     a("PATCH", "/boards/estate", 400, archived=True)
 
 
+def test_half_a_character_is_refused_not_a_fault(a: User) -> None:
+    headers = {**a.headers, "Content-Type": "application/json"}
+    body = '{"title": "Half \\ud800 a smile"}'
+    refused = a.client.post(f"{API}/tasks", content=body, headers=headers)
+    assert (refused.status_code, refused.json()["detail"]) == (
+        400,
+        "the text holds half a character",
+    )
+    # A number that the database has no room for, likewise.
+    assert a.client.get(f"{API}/tasks/T-{10**20}", headers=a.headers).status_code in (400, 404)
+
+
 def test_limits(monkeypatch: pytest.MonkeyPatch, a: User) -> None:
     monkeypatch.setattr(task_store, "MAX_OPEN", 2)
     monkeypatch.setattr(task_store, "MAX_COMMENTS", 1)
     a.add()
     a.add()
-    a.add(want=409)
+    full = a("POST", "/tasks", 409, title="One too many")
+    assert full["detail"]["code"] == "full"
     a("POST", "/tasks/T-1/close", outcome="done")
     a.add()
     a("POST", "/tasks/T-1/reopen", 409)

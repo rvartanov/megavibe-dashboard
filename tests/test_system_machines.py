@@ -201,8 +201,26 @@ def test_the_agent_polls_and_reports_only_for_its_own_machine(
     assert "app.example.test" not in entry.target
     audited = len(core.audit.entries())
     # The same report again is a sign of life, not a change: no audit entry.
+    # Nor does it make every open page read its lists again.
+    mark = core.store.change_mark()
     again = client.post(f"{BASE}/agent/report", json=report(), headers=agent)
     assert again.json() == {"stored": True, "changed": False}
+    assert core.store.change_mark() == mark
+    # A service that fails is told, although it is not audited; so is a machine that was silent.
+    failed = {**report(), "inventory": {"services": [{"name": "web.service", "state": "failed"}]}}
+    client.post(f"{BASE}/agent/report", json=failed, headers=agent)
+    mark = core.store.change_mark()
+    failed["inventory"]["services"][0]["state"] = "active"
+    client.post(f"{BASE}/agent/report", json=failed, headers=agent)
+    assert core.store.change_mark() != mark
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE system_machine SET last_seen = '2026-01-01T00:00:00+00:00'")
+    mark = core.store.change_mark()
+    client.post(f"{BASE}/agent/report", json=failed, headers=agent)
+    assert core.store.change_mark() != mark
+    client.post(f"{BASE}/agent/report", json=report(), headers=agent)
+    audited = len(core.audit.entries())
+    client.post(f"{BASE}/agent/report", json=report(), headers=agent)
     assert len(core.audit.entries()) == audited
     # The agent cannot read machines, routes or anything else.
     assert client.get(f"{BASE}/machines", headers=agent).status_code == 403

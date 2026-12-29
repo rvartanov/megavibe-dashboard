@@ -225,6 +225,14 @@ SCHEMA = Schema(
                 ) STRICT, WITHOUT ROWID""",
             ),
         ),
+        Migration(
+            8,
+            "when MVD last measured something itself, without reading the whole history",
+            (
+                "CREATE INDEX monitoring_observation_generated"
+                " ON monitoring_observation (observed_at) WHERE generated = 1",
+            ),
+        ),
     ),
 )
 
