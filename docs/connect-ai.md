@@ -89,6 +89,9 @@ and second step) and choose what the connection gets:
 
 The service then gets an access key for 15 minutes at a time and renews it itself for the
 number of days you chose. The agent's page (Agents) ends it at once.
+The keys come with the scopes `mcp` and `offline_access`, whatever the service asked for; what it may do
+is in its role, not in a scope. MVD logs which other scopes a service asked for, because some stop
+without a word when they do not get one.
 `GET /api/core/oauth/connections` lists the open connections (service, agent, role, end; never
 a token) and `DELETE /api/core/oauth/connections/{id}` ends one, with `core.token.revoke`: its
 keys stop at once and its role ends, as when the service disconnects itself.
@@ -283,7 +286,9 @@ On the public address the proxy opens only what a client needs:
 
 `/oauth/authorize` sends the browser on to the consent page on the `--consent-origin`
 address, where your passkey works; the request keeps the public address as its issuer, so
-the codes and tokens are valid there and only there.
+the codes and tokens are valid there and only there. An address
+that sends people on like this answers `/.well-known/openid-configuration` too, but leaves out `scopes_supported`: people do not sign in there, and an
+AI service that reads it would ask for `openid`.
 
 ## A public entrance (ADR 0013)
 

@@ -187,7 +187,7 @@ def test_the_mcp_server_says_where_to_sign_in(client: TestClient) -> None:
     refused = client.post("/mcp", json={}, headers=MCP_HEADERS)
     assert refused.status_code == 401
     assert refused.headers["www-authenticate"] == (
-        f'Bearer resource_metadata="{MVD}/.well-known/oauth-protected-resource/mcp"'
+        f'Bearer resource_metadata="{MVD}/.well-known/oauth-protected-resource/mcp", scope="mcp"'
     )
     for path in (
         "/.well-known/oauth-protected-resource/mcp",
@@ -196,8 +196,10 @@ def test_the_mcp_server_says_where_to_sign_in(client: TestClient) -> None:
         meta = client.get(path).json()
         assert meta["resource"] == f"{MVD}/mcp"
         assert meta["authorization_servers"] == [MVD]
+        assert meta["scopes_supported"] == ["mcp"]
     server = client.get("/.well-known/oauth-authorization-server").json()
     assert server["issuer"] == MVD
+    assert server["scopes_supported"] == ["mcp", "offline_access"]
     assert server["code_challenge_methods_supported"] == ["S256"]
     assert server["client_id_metadata_document_supported"] is True
     assert server["authorization_response_iss_parameter_supported"] is True
@@ -550,6 +552,37 @@ def test_a_client_that_needs_another_proof_is_refused_and_the_log_says_why(
     assert answer.status_code == 400
     assert answer.json() == {"detail": "unknown client"}
     assert "only public clients" in caplog.text
+
+
+def test_a_client_hears_which_scopes_it_got_and_the_log_which_it_did_not(
+    core: Core, client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    admin_token = _admin(core)
+    _signed_in(client, admin_token)
+    role_id = _role(client)
+    client.cookies.clear()
+    code, verifier = _consent(client, admin_token, role_id, scope="openid mcp profile")
+    assert "asks for scopes it does not get: openid profile" in caplog.text
+    first = _exchange(client, code, verifier).json()
+    assert first["scope"] == "mcp offline_access"
+    assert "id_token" not in first
+    again = _token(
+        client,
+        client_id=DOC_URL,
+        grant_type="refresh_token",
+        refresh_token=first["refresh_token"],
+    )
+    assert again.json()["scope"] == "mcp offline_access"
+
+
+def test_known_scopes_and_strange_ones_in_the_log(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert _authorize(client, scope="mcp offline_access").status_code == 303
+    assert "asks for scopes" not in caplog.text
+    assert _authorize(client, scope="a\x1b[31m openid").status_code == 303
+    assert "\x1b" not in caplog.text
+    assert "does not get: ? openid" in caplog.text
 
 
 def test_registering_still_asks_for_a_client_without_a_secret(client: TestClient) -> None:
@@ -942,6 +975,14 @@ def test_a_public_entrance_sends_the_person_to_the_consent_address(tmp_path: Pat
                 headers=FORM,
             )
             assert answer.status_code == 200, answer.text
+            # Nobody signs in there, so it does not offer the scopes of signing in: an AI service
+            # would ask for them and wait for an ID token that never comes.
+            for path in ("openid-configuration", "oauth-authorization-server"):
+                offered = outside.get(f"/.well-known/{path}").json().get("scopes_supported", [])
+                assert "openid" not in offered
+        with TestClient(create_app(built), base_url=MVD) as inside:
+            offered = inside.get("/.well-known/openid-configuration").json()["scopes_supported"]
+            assert "openid" in offered
     finally:
         built.store.close()
 
