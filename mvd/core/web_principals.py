@@ -30,6 +30,7 @@ from mvd.core.web import (
     BrowserDep,
     CallerDep,
     _principal_json,
+    bad_request,
     method_notice,
     perform,
     person_strong,
@@ -139,7 +140,7 @@ def routes(api: APIRouter, core: Core) -> None:
             try:
                 core.identities.set_display_name(target.id, body.display_name)
             except IdentityError as exc:
-                raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+                raise bad_request(exc) from None
             return one(who, target)
 
         return perform(

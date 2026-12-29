@@ -408,3 +408,68 @@ def test_what_a_role_or_group_holds_is_known_while_nobody_fills_it(env: Env) -> 
     env.roles.add_to_umbrella(umbrella.id, group.id, by=env.admin)
     assert env.perms.holder_allowed(group.holder, close)
     assert not env.perms.holder_allowed(Holder("role", "r_unknown"), read)
+
+
+def _old_right(env: Env, role_id: str, pattern: str) -> None:
+    """A right on an action MVD had when it was given."""
+    with env.perms.store.transaction() as conn:
+        conn.execute(
+            "INSERT INTO holder_grant (id, role, pattern, mode, granted_by, granted_at)"
+            " VALUES ('hg_old', ?, ?, 'free', 'person:admin', '2026-01-01T00:00:00+00:00')",
+            (role_id, pattern),
+        )
+
+
+def test_a_right_mvd_no_longer_has_does_not_stop_a_role(env: Env) -> None:
+    role = env.roles.create_role("helper", by=env.admin)
+    env.perms.grant_holder(role.holder, by=env.admin, pattern="monitoring.incident.read")
+    _old_right(env, role.id, "docs.overview.read")
+    agent, assignment, _ = env.roles.connect(role.id, "service-a", by=env.admin, days=1)
+    acting = _acting(env, agent, assignment.id)
+    assert env.perms.allowed(acting, "monitoring.incident.read")
+    assert not env.perms.allowed(acting, "docs.overview.read")
+
+
+def test_any_other_unknown_right_still_stops_a_role(env: Env) -> None:
+    # Its part of MVD may be off and come back: then it would give something.
+    role = env.roles.create_role("helper", by=env.admin)
+    _old_right(env, role.id, "docs.page.erase")
+    with pytest.raises(RoleError, match=r"docs\.page\.erase"):
+        env.roles.connect(role.id, "service-a", by=env.admin, days=1)
+
+
+def test_a_retired_name_never_comes_back() -> None:
+    registry = ActionRegistry()
+    with pytest.raises(ValueError, match="retired"):
+        registry.register([Action("docs.overview.read", Risk.READ, "x")], domain="docs")
+
+
+def test_a_refusal_names_the_role_and_only_the_missing_rights(env: Env) -> None:
+    role = env.roles.create_role("root-keeper", by=env.admin)
+    for pattern in ("monitoring.incident.read", "system.machine.root"):
+        env.perms.grant_holder(role.holder, by=env.admin, pattern=pattern)
+    other = env.ids.add("other", Kind.PERSON)
+    env.perms.grant(other, by=env.admin, pattern="monitoring.*")
+    agent = env.ids.add("service-a", Kind.AGENT)
+    with pytest.raises(RoleError) as refused:
+        env.roles.assign(role.id, by=other, principal=agent)
+    assert refused.value.code == "not_held"
+    assert refused.value.about == {
+        "kind": "role",
+        "name": "root-keeper",
+        "rights": ["system.machine.root"],
+    }
+
+
+def test_a_free_name_avoids_agents_and_roles(env: Env) -> None:
+    assert env.roles.free_name("helper") == "helper"
+    env.ids.add("helper", Kind.AGENT)
+    env.roles.create_role("helper-2", by=env.admin)
+    assert env.roles.free_name("helper") == "helper-3"
+
+
+def test_a_used_role_name_is_said_with_a_code(env: Env) -> None:
+    env.roles.create_role("helper", by=env.admin)
+    with pytest.raises(RoleError) as refused:
+        env.roles.create_role("helper", by=env.admin)
+    assert (refused.value.code, refused.value.about) == ("name_used", {"name": "helper"})
