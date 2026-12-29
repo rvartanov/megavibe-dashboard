@@ -2693,7 +2693,6 @@
   "settings.status.concierge.fallback": "De AI antwoordt. Deze maand: {spent} van {limit}. De terugval kan nog niet werken: er ontbreekt een sleutel, een adres, een prijs of een model.",
   "settings.status.concierge.fallback_paid": "De AI antwoordt. Deze maand: {spent} van {limit}. De terugval kost geld en de eerste keuze niet, dus die wacht op je ja bij Meer keuzes.",
   "settings.status.concierge.fallback_same": "De AI antwoordt. Deze maand: {spent} van {limit}. De terugval is hetzelfde model als de eerste keuze en kan het dus niet overnemen. Kies een ander.",
-  "settings.status.concierge.fallback_paid": "De AI antwoordt. Deze maand: {spent} van {limit}. De terugval kost geld en de eerste keuze niet, dus die wacht op je ja bij Meer keuzes.",
   "settings.status.concierge.key_refused": "De AI-dienst neemt deze sleutel niet aan. Vul een andere in.",
   "settings.status.concierge.limit": "De limiet van deze maand is bereikt: {spent} van {limit}. Er antwoordt geen AI tot volgende maand of een hogere limiet.",
   "settings.status.concierge.missing": "De AI staat aan, maar er ontbreekt nog iets. Tot dan gaat er niets uit MVD.",

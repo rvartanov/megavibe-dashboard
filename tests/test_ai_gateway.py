@@ -123,6 +123,7 @@ def test_its_own_tools_stay_off_and_each_question_is_new(core: Core, gateway: Ga
         ({"payment": "paid", "cost": True, "currency": "USD"}, None),
         ({"payment": "paid", "cost": float("inf"), "currency": "USD"}, None),
         ({"payment": ["plan"], "cost": 1, "currency": "USD"}, 1_000_001),
+        ({"payment": "plan", "cost": 2.0, "currency": "USD"}, 2_000_001),
         ("free", None),
         (None, None),
     ],
@@ -134,11 +135,45 @@ def test_what_it_cost_is_what_the_gateway_says(
     assert ask(core).cost == cost
 
 
-def test_until_it_says_so_it_counts_as_dear(core: Core, gateway: Gateway) -> None:
+def test_what_is_set_aside_is_of_the_model_behind_the_name(core: Core) -> None:
     layer = Layer(core.settings)
-    assert layer.most(Choice("gateway", PAID), 1000) >= layer.most(Choice("openai", "x"), 1000) / 2
+    for name, provider, model in (
+        ("api-a-main/o1-pro", "openai", "o1-pro"),
+        ("api-a-main/gpt-6.2-sol/high", "openai", "gpt-6.2-sol"),
+        ("api-b-main/claude-opus-5-6/max", "anthropic", "claude-opus-5-6"),
+        (PAID, "openai", "of nobody"),
+    ):
+        for size in (0, 100_000, 2_000_000):
+            most = layer.most(Choice("gateway", name), size)
+            assert most == layer.most(Choice(provider, model), size) > 0
     assert layer.most(Choice("gateway", PLAN), 10**6) == 0
     assert layer.most(Choice("gateway", "local-box/llama"), 10**6) == 0
+
+
+def test_a_level_the_model_does_not_have_is_left_out(core: Core, gateway: Gateway) -> None:
+    """Its refusal names no field and does not say that it is about the level."""
+    answers = [400, 200]
+    gateway.says("Hello.", {"payment": "plan", "cost": None})
+    good = gateway.answer
+    error = {"message": "words of the gateway", "type": "x", "code": "unsupported", "param": None}
+
+    def answer() -> httpx.Response:
+        return good() if answers.pop(0) == 200 else httpx.Response(400, json={"error": error})
+
+    gateway.answer = answer
+    assert ask(core, level="medium").text == "Hello."
+    assert ["reasoning_effort" in json.loads(r.content) for r in gateway.sent] == [True, False]
+    # Another field that it does not take is no reason to ask again.
+    error["param"], answers[:] = "tools", [400, 200]
+    with pytest.raises(ModelError, match="provider_failed"):
+        ask(core, level="medium")
+
+
+def test_a_key_withdrawn_while_it_answers(core: Core, gateway: Gateway) -> None:
+    raw = stream({"error": {"message": "words", "code": "denied"}})
+    gateway.answer = lambda: httpx.Response(200, content=raw)
+    with pytest.raises(ModelError, match="key_refused"):
+        ask(core)
 
 
 @pytest.mark.parametrize(

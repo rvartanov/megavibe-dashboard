@@ -36,6 +36,7 @@ NO_CREDIT = {
     "price_missing",
 }
 BUSY = {"rate_limit_exceeded", "slow_down", "server_is_overloaded", "overloaded_error"}
+BAD_KEY = {"invalid_api_key", "invalid_key", "denied"}  # also when the answer already streams
 # A gateway that gave up waiting: the model may have done the work, and charged for it.
 GAVE_UP = {502, 504, *range(520, 528)}
 TOO_LONG = {"context_length_exceeded", "string_above_max_length", "context_too_long"}
@@ -56,11 +57,14 @@ def code_of(status: int, error: Any) -> str:
     about = str(said.get("message") or "").lower()
     if status == 400 and any(name in about for name in ("effort", "thinking", "reasoning")):
         return "level_refused"
+    # GatewaySynergy says only "unsupported" for a level, and names the field for anything else.
+    if "unsupported" in words and not said.get("param"):
+        return "level_refused"
     if words & TOO_LONG or status == 413:
         return "too_long"
     if words & {"model_not_found", "unknown_model"} or status == 404:
         return "model_missing"
-    if status in (401, 403):
+    if status in (401, 403) or words & BAD_KEY:
         return "key_refused"
     if words & BUSY or status in (429, 503, 529):
         return "provider_busy"

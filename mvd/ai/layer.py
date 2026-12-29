@@ -187,10 +187,14 @@ class Layer:
         if choice.provider == COMPATIBLE:
             return compatible.most(self._price(), size)
         if choice.provider == GATEWAY:
-            # What it costs is known afterwards, so until then as much as the dearest model.
-            dearest = openai_models.OTHER
-            price = (dearest.input, dearest.output)
-            return 0 if gateway.free(choice.model) else compatible.most(price, size)
+            # What it cost is known afterwards. Until then: the price of the model behind the
+            # name, and of one that is not known here as much as the dearest.
+            if gateway.free(choice.model):
+                return 0
+            model = gateway.behind(choice.model)
+            if model in claude.PRICES:
+                return claude.most(model, size)
+            return openai_models.most(model, size)
         return claude.most(choice.model, size)
 
     def ask(

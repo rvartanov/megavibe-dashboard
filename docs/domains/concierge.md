@@ -128,8 +128,10 @@ Turning it off is choosing Off for the provider.
 A gateway of your own in front of several providers can be the choice too; MVD works just as well
 without it. Make an application for MVD there, with only the models it may use and a limit, and enter
 its address and key. The Concierge gets no tools of the gateway. A model on a plan or on a machine of
-your own costs no dollars; of the others the gateway says what an answer cost, and until then it
-counts as the dearest model, so a limit per month below about four dollars gives no answers.
+your own costs no dollars; of the others the gateway says what an answer cost, and until then the
+most it can cost is set aside. A model whose price MVD does not know counts as a dear one, so with a
+limit per month below about four dollars it gives no answers. Let the gateway count in dollars: an
+answer with a cost in another currency keeps the most it can have cost.
 
 ### A fallback
 

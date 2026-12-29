@@ -26,13 +26,20 @@ def free(model: str) -> bool:
     return model.startswith(FREE)
 
 
+def behind(name: str) -> str:
+    """The provider's own name of the model: without the connection and the level."""
+    model = name.partition("/")[2]
+    rest, _, level = model.rpartition("/")
+    return rest if rest and level in LEVELS else model
+
+
 def cost(bill: Any) -> int | None:
     """Millionths of a dollar by the gateway's own count, or None when it does not say."""
     if not isinstance(bill, Mapping):
         return None
-    if str(bill.get("payment")) in UNPAID:
-        return 0
     amount = bill.get("cost")
+    if str(bill.get("payment")) in UNPAID and not amount:
+        return 0
     if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not 0 <= amount < 1e6:
         return None
     return int(amount * 1_000_000) + 1 if bill.get("currency") == "USD" else None

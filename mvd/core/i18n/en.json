@@ -2693,7 +2693,6 @@
   "settings.status.concierge.fallback": "The AI answers. This month: {spent} of {limit}. The fallback cannot work yet: it misses a key, an address, a price or a model.",
   "settings.status.concierge.fallback_paid": "The AI answers. This month: {spent} of {limit}. The fallback costs money and the first choice does not, so it waits for your yes under More choices.",
   "settings.status.concierge.fallback_same": "The AI answers. This month: {spent} of {limit}. The fallback is the same model as the first choice, so it cannot take over. Choose another.",
-  "settings.status.concierge.fallback_paid": "The AI answers. This month: {spent} of {limit}. The fallback costs money and the first choice does not, so it waits for your yes under More choices.",
   "settings.status.concierge.key_refused": "The AI provider does not accept this key. Enter another one.",
   "settings.status.concierge.limit": "The limit of this month is reached: {spent} of {limit}. No AI answers until next month or a higher limit.",
   "settings.status.concierge.missing": "The AI is on, but something it needs is still missing. Until then nothing leaves MVD.",
