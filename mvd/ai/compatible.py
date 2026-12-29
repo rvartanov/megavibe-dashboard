@@ -8,7 +8,7 @@ import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
-from mvd.ai import gateway, wire
+from mvd.ai import openrouter, wire
 from mvd.ai.patience import patiently
 from mvd.core.aiport import Answer, Listed, Message, ModelError
 
@@ -24,7 +24,7 @@ def most(price: tuple[float, float], size: int) -> int:
     return int((size / 2 + 1000) * price[0] + MAX_TOKENS * price[1])
 
 
-def _items(messages: Sequence[Message]) -> Iterable[dict[str, Any]]:
+def _items(messages: Sequence[Message], by: str) -> Iterable[dict[str, Any]]:
     for message in messages:
         said = message["content"]
         blocks = [{"type": "text", "text": said}] if isinstance(said, str) else said
@@ -50,6 +50,9 @@ def _items(messages: Sequence[Message]) -> Iterable[dict[str, Any]]:
                 }
         if texts or calls:
             item: dict[str, Any] = {"role": message["role"], "content": "\n\n".join(texts)}
+            own = message.get("own")
+            if own and own["by"] == by and own["content"]:
+                item.update(own["content"])
             yield {**item, "tool_calls": calls} if calls else item
 
 
@@ -65,17 +68,21 @@ def ask(
     messages: Sequence[Message],
     last: bool,
     may_go_on: Callable[[], bool],
+    by: str = "",
     more: Mapping[str, str] | None = None,
+    extra: Mapping[str, Any] | None = None,
+    cost: Callable[[Any, Any], int | None] | None = None,
 ) -> Answer:
-    """One answer of the model; see :meth:`mvd.core.aiport.AiPort.ask`. ``price``: None when the
-    provider says itself what it cost."""
+    """One answer of the model; see :meth:`mvd.core.aiport.AiPort.ask`. ``more`` and ``extra``:
+    headers and fields of this provider only. ``cost``: instead of ``price``, for a provider that
+    says it in its usage or its bill."""
     first = {"role": "system", "content": "\n\n".join(part["text"] for part in system)}
     request: dict[str, Any] = {
         "model": model,
         "stream": True,
         "stream_options": {"include_usage": True},
         "max_tokens": MAX_TOKENS,
-        "messages": [first, *_items(messages)],
+        "messages": [first, *_items(messages, by)],
     }
     # Not every program knows ``tool_choice``, so without tools is the way to say: no tool now.
     if tools and not last:
@@ -92,8 +99,9 @@ def ask(
         ]
     if level:
         request["reasoning_effort"] = level
+    request.update(extra or {})
     return patiently(
-        lambda given_up: _request(address, key, price, request, given_up, more), may_go_on
+        lambda given_up: _request(address, key, price, request, given_up, more, cost), may_go_on
     )
 
 
@@ -104,12 +112,14 @@ def _request(
     request: Mapping[str, Any],
     given_up: threading.Event,
     more: Mapping[str, str] | None,
+    counted: Callable[[Any, Any], int | None] | None,
 ) -> Answer:
     text, refused, finish = "", False, ""
     calls: list[dict[str, str]] = []
     places: dict[int, dict[str, str]] = {}  # the call each place in the answer is about now
     usage: Mapping[str, Any] | None = None
     bill: Any = None
+    thoughts: list[Any] = []
     for event in wire.events(f"{address}/chat/completions", key, request, given_up, more):
         if event.get("error"):
             raise ModelError(wire.code_of(0, event["error"]))
@@ -123,6 +133,7 @@ def _request(
         delta = choices[0].get("delta") or {}
         text += str(delta.get("content") or "")
         refused = refused or bool(delta.get("refusal"))
+        thoughts += delta.get("reasoning_details") or []
         for at, part in enumerate(delta.get("tool_calls") or []):
             place = part.get("index")
             _add(calls, places, place if isinstance(place, int) else at, part)
@@ -143,14 +154,15 @@ def _request(
     tokens_out = wire.count(usage, "completion_tokens")
     cost: int | None
     if price is None:
-        cost = gateway.cost(bill)
+        cost = counted(usage, bill) if counted else None
     elif price == (0, 0):
         cost = 0
     elif tokens_in is None or tokens_out is None:
         cost = None
     else:
         cost = int(tokens_in * price[0] + tokens_out * price[1]) + 1
-    return Answer(stop, None, text.strip(), asked, cost, tokens_in or 0, tokens_out or 0)
+    own = {"reasoning_details": openrouter.join(thoughts)} if thoughts else None
+    return Answer(stop, own, text.strip(), asked, cost, tokens_in or 0, tokens_out or 0)
 
 
 def _add(

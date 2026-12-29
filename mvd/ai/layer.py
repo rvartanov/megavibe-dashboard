@@ -9,25 +9,33 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
-from mvd.ai import claude, compatible, gateway, openai_models
+from mvd.ai import claude, compatible, gateway, openai_models, openrouter
 from mvd.core.aiport import Answer, Choice, Listed, Message, ModelError, Source
 from mvd.core.settings import Kind, Setting, SettingError, Settings
 
 ANTHROPIC, OPENAI, COMPATIBLE = "anthropic", "openai", "compatible"
-GATEWAY = "gateway"
+GATEWAY, OPENROUTER = "gateway", "openrouter"
 # The setting of the Concierge from before the layer: a key that is saved keeps its place.
 ANTHROPIC_KEY = "concierge.ai.anthropic_key"
 OPENAI_KEY = "ai.openai.key"
 ADDRESS = "ai.compatible.address"
 ADDRESS_KEY = "ai.compatible.key"
 CENTS_IN, CENTS_OUT = "ai.compatible.cents_in", "ai.compatible.cents_out"
+OPENROUTER_KEY = "ai.openrouter.key"
 GATEWAY_ADDRESS, GATEWAY_KEY = "ai.gateway.address", "ai.gateway.key"
-PROVIDERS = (ANTHROPIC, OPENAI, COMPATIBLE, GATEWAY)
-KEYS = {ANTHROPIC: ANTHROPIC_KEY, OPENAI: OPENAI_KEY, COMPATIBLE: ADDRESS_KEY, GATEWAY: GATEWAY_KEY}
+PROVIDERS = (ANTHROPIC, OPENAI, OPENROUTER, GATEWAY, COMPATIBLE)
+KEYS = {
+    ANTHROPIC: ANTHROPIC_KEY,
+    OPENAI: OPENAI_KEY,
+    OPENROUTER: OPENROUTER_KEY,
+    GATEWAY: GATEWAY_KEY,
+    COMPATIBLE: ADDRESS_KEY,
+}
 ADDRESSES = {COMPATIBLE: ADDRESS, GATEWAY: GATEWAY_ADDRESS}
 NEEDS: Mapping[str, tuple[str, ...]] = {
     ANTHROPIC: (ANTHROPIC_KEY,),
     OPENAI: (OPENAI_KEY,),
+    OPENROUTER: (OPENROUTER_KEY,),
     COMPATIBLE: (ADDRESS, CENTS_IN, CENTS_OUT),  # a program of one's own often asks for no key
     GATEWAY: (GATEWAY_ADDRESS, GATEWAY_KEY),
 }
@@ -74,6 +82,15 @@ SETTINGS = (
         env=("MVD_AI_OPENAI_KEY_FILE",),
         hint="settings.ai.openai_key.hint",
         only=OPENAI,
+    ),
+    Setting(
+        OPENROUTER_KEY,
+        Kind.SECRET,
+        "settings.ai.openrouter_key",
+        "concierge",
+        env=("MVD_AI_OPENROUTER_KEY_FILE",),
+        hint="settings.ai.openrouter_key.hint",
+        only=OPENROUTER,
     ),
     Setting(
         ADDRESS,
@@ -184,6 +201,8 @@ class Layer:
     def most(self, choice: Choice, size: int) -> int:
         if choice.provider == OPENAI:
             return openai_models.most(choice.model, size)
+        if choice.provider == OPENROUTER:
+            return openrouter.most(choice.model, size)
         if choice.provider == COMPATIBLE:
             return compatible.most(self._price(), size)
         if choice.provider == GATEWAY:
@@ -219,9 +238,30 @@ class Layer:
         }
 
         def one(level: str) -> Answer:
+            try:
+                return its(level)
+            except ModelError as exc:
+                if exc.code != "refused":
+                    raise
+                # Somebody before the model did not want the question: the same as when it says so.
+                return Answer("refusal", None, "", (), 0 if exc.free else None, 0, 0)
+
+        def its(level: str) -> Answer:
             if choice.provider == OPENAI:
                 return openai_models.ask(
                     source.key, choice.model, level=level, by=source.name, **asked
+                )
+            if choice.provider == OPENROUTER:
+                return compatible.ask(
+                    openrouter.ADDRESS,
+                    source.key,
+                    choice.model,
+                    level="",
+                    price=None,
+                    by=source.name,
+                    extra=openrouter.more(choice.model, level),
+                    cost=lambda usage, _: openrouter.cost(usage),
+                    **asked,
                 )
             if choice.provider in ADDRESSES:
                 own = choice.provider == GATEWAY
@@ -232,6 +272,7 @@ class Layer:
                     level=level,
                     price=None if own else self._price(),
                     more=gateway.headers() if own else None,
+                    cost=(lambda _, bill: gateway.cost(bill)) if own else None,
                     **asked,
                 )
             return claude.ask(source.key, choice.model, level=level, by=source.name, **asked)
@@ -262,6 +303,8 @@ class Layer:
             raise ModelError("no_key", free=True)
         if provider == OPENAI:
             return openai_models.models(key)
+        if provider == OPENROUTER:
+            return openrouter.models(key)
         if provider == COMPATIBLE:
             return compatible.models(address, key)
         if provider == GATEWAY:
@@ -274,6 +317,8 @@ class Layer:
             return "key_refused"
         if choice.provider == OPENAI:
             return openai_models.check(source.key, choice.model)
+        if choice.provider == OPENROUTER:
+            return openrouter.check(source.key, choice.model)
         if choice.provider in ADDRESSES:
             return compatible.check(source.address, source.key, choice.model)
         return claude.check(source.key, choice.model)

@@ -36,6 +36,7 @@ NO_CREDIT = {
     "price_missing",
 }
 BUSY = {"rate_limit_exceeded", "slow_down", "server_is_overloaded", "overloaded_error"}
+REFUSED = {"content_policy_violation", "refusal"}  # not the key but the question
 BAD_KEY = {"invalid_api_key", "invalid_key", "denied"}  # also when the answer already streams
 # A gateway that gave up waiting: the model may have done the work, and charged for it.
 GAVE_UP = {502, 504, *range(520, 528)}
@@ -47,6 +48,14 @@ def code_of(status: int, error: Any) -> str:
     """The word of MVD for a refusal. ``error`` is what the provider said, never passed on."""
     said = error if isinstance(error, Mapping) else {}
     words = {str(said.get(name) or "") for name in ("code", "type")}
+    # OpenRouter gives its word apart, and in a stream the status as the code.
+    about = said.get("metadata")
+    apart = about if isinstance(about, Mapping) else {}
+    words.add(str(apart.get("error_type") or ""))
+    code = said.get("code")
+    status = status or (code if isinstance(code, int) else 0)
+    if words & REFUSED or (status == 403 and apart.keys() & {"reasons", "patterns"}):
+        return "refused"
     if words & NO_CREDIT or status == 402:
         return "provider_limit"
     if words & {"unsupported_value", "unsupported_parameter"} and any(
@@ -54,8 +63,8 @@ def code_of(status: int, error: Any) -> str:
     ):
         return "level_refused"
     # Other programs say it in words only. A request without a level is never refused for this.
-    about = str(said.get("message") or "").lower()
-    if status == 400 and any(name in about for name in ("effort", "thinking", "reasoning")):
+    message = str(said.get("message") or "").lower()
+    if status == 400 and any(name in message for name in ("effort", "thinking", "reasoning")):
         return "level_refused"
     # GatewaySynergy says only "unsupported" for a level, and names the field for anything else.
     if "unsupported" in words and not said.get("param"):
