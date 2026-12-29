@@ -753,10 +753,33 @@ function showCount(count) {
 
 // The list on the Reception, while that page is open.
 let waiting = null;
+// The open conversation: { connected(), refresh(json) }, and the change it has shown.
+let thread = null;
+let threadMark = null;
+let looks = 0; // how often there was a change to look at
+function keepThread(shown, looksBefore) {
+  [thread, threadMark] = [shown, null];
+  // What changed while the page was being read may not be on it yet.
+  if (looks !== looksBefore) live.again();
+}
+
+async function refreshThread(mark, timed) {
+  if (!thread?.connected() || (mark === threadMark && !timed)) return;
+  try {
+    await thread.refresh(inBackground(json));
+  } catch (error) {
+    if (error.signin || !error.status) throw error;
+    // Refused: this conversation is no longer yours to read, or gone. The page says so when it is used.
+  }
+  threadMark = mark;
+}
+
 const live = keepLive({
   json,
-  changed: () => {
+  changed: async (mark, timed) => {
     if (!me) return null; // before the sign-in there is nothing to keep up to date
+    looks += 1;
+    await refreshThread(mark, timed);
     if (waiting?.connected()) {
       const list = waiting;
       // Left while it was read: nothing was counted then, so that is done at the next look.
@@ -820,6 +843,7 @@ async function route() {
   const page = pageNow();
   // An answer of before the last sign-in says nothing about the session of now.
   const session = signIns;
+  const looksBefore = looks;
   const signin = () => { if (session === signIns) expired(); };
   tools.leave();
   live.wake();
@@ -845,10 +869,16 @@ async function route() {
     else if (page === "oidc") await showOidc({ main: view, t, json, passkey: passkeysSupported() ? signInWithPasskey : null });
     else if (page === "docs") await showWiki({ main: view, t, i18n, json, saved, signin });
     else if (page === "search") await showSearch({ main: view, t, json });
-    else if (page === "conversations") await showConversations({ main: view, t, i18n, json, icons, loadIcon, signin });
+    else if (page === "conversations") {
+      const shown = await showConversations({ main: view, t, i18n, json, icons, loadIcon, signin });
+      if (view === mine) keepThread(shown, looksBefore);
+    }
     else if (page === "tasks") await showTasks({ main: view, t, i18n, json, icons, loadIcon, signin });
     else if (page === "dropboxes") await showDropboxes({ main: view, t, json, signin });
-    else if (page === "concierge") await showConcierge({ main: view, t, i18n, json, icons, loadIcon, signin, stays: () => Boolean(me?.session?.remembered) });
+    else if (page === "concierge") {
+      const shown = await showConcierge({ main: view, t, i18n, json, icons, loadIcon, signin, stays: () => Boolean(me?.session?.remembered) });
+      if (view === mine) keepThread(shown, looksBefore);
+    }
     else if (page === "log") await showLog({ main: view, t, i18n, json, icons, loadIcon });
     else if (page === "settings") await showSettings({ main: view, t, json, signin });
     else if (page === "vault") await showSecurity({ main: view, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? confirmWithPasskey : null });

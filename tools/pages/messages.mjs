@@ -1,0 +1,132 @@
+// New messages in an open conversation, in two tabs on the MVD of tools/pages/serve.py: they
+// show by themselves, the answer that is being written stays with the keyboard in it, and they
+// count as read only once the person does something.
+//
+//   node tools/pages/messages.mjs https://localhost:PORT STATE.json
+import assert from "node:assert/strict";
+import { ANSWERED, launch, name } from "./browser.mjs";
+
+const [base, state] = process.argv.slice(2);
+const browser = await launch();
+try {
+  const context = await browser.newContext({ ...ANSWERED, storageState: state, locale: "en-GB", viewport: { width: 900, height: 800 } });
+  const problems = [];
+  const open = async (hash) => {
+    const page = await context.newPage();
+    page.on("pageerror", (error) => problems.push(error.message));
+    await page.goto(`${base}/${hash}`);
+    await page.locator("main h1").waitFor();
+    return page;
+  };
+  const say = async (page, form, text) => {
+    await page.locator(`${form} textarea`).fill(text);
+    await page.locator(`${form} button[type=submit]`).click();
+    await page.locator(".mvd-thread li").filter({ hasText: text }).waitFor();
+  };
+  const row = (page, text) => page.locator(".mvd-thread > li").filter({ hasText: text });
+
+  const there = await open("#/conversations");
+  await there.locator("main a").filter({ hasText: "Moving the photos" }).click();
+  await there.locator(".mvd-conv-reply").waitFor();
+  const here = await open(new URL(there.url()).hash);
+  // On this page the newest message looks as if an assistant wrote it.
+  await here.route(/\/api\/communication\/conversations\/cv_[0-9a-f]+\?/, async (route) => {
+    const response = await route.fetch();
+    const found = await response.json();
+    for (const m of found.messages) if (m.text.startsWith("As an assistant")) Object.assign(m, { author: "p_made_up", author_name: "assistant-a" });
+    await route.fulfill({ response, json: found });
+  });
+  const read = [];
+  here.on("request", (request) => { if (request.url().endsWith("/read")) read.push(request.postDataJSON().up_to); });
+
+  const reply = here.locator(".mvd-conv-reply textarea");
+  await reply.click();
+  await reply.pressSequentially("Half an answer");
+  const note = here.locator(".mvd-thread [name=note]").first();
+  await note.evaluate((field) => { field.closest("details")?.setAttribute("open", ""); });
+  await note.fill("Half a note");
+  await reply.focus();
+  const place = await reply.evaluate((field) => field.getBoundingClientRect().top);
+  await say(there, ".mvd-conv-reply", "As an assistant: the photos are moved");
+  await row(here, "the photos are moved").waitFor({ timeout: 15_000 });
+  assert.equal(await reply.inputValue(), "Half an answer");
+  assert.equal(await note.inputValue(), "Half a note");
+  assert.equal(await reply.evaluate((field) => field === document.activeElement), true);
+  assert.ok(Math.abs(await reply.evaluate((field) => field.getBoundingClientRect().top) - place) < 3, "the answer stays in its place");
+  assert.equal(await here.locator("#conv-status").innerText(), "New from assistant-a");
+  assert.deepEqual(read, [], "nobody was here yet");
+  await Promise.all([here.waitForRequest(/\/read$/), here.keyboard.type("!")]);
+  assert.equal(read.length, 1);
+
+  // Once more: every message once, in its order.
+  await say(there, ".mvd-conv-reply", "One more line");
+  await row(here, "One more line").waitFor({ timeout: 15_000 });
+  const texts = await here.locator(".mvd-thread .mvd-conv-text").allInnerTexts();
+  assert.deepEqual(texts.slice(-2), ["As an assistant: the photos are moved", "One more line"]);
+  await here.locator(".mvd-conv-reply button[type=submit]").click();
+  await row(here, "Half an answer!").waitFor();
+  assert.equal(await row(here, "Half an answer!").count(), 1);
+
+  // A new conversation without messages gets its first one too.
+  await there.evaluate(() => { location.hash = "#/conversations"; });
+  await there.locator("[aria-controls=conv-new]").click();
+  await there.locator(".mvd-conv-new [name=title]").fill("Nothing said yet");
+  await there.locator(".mvd-conv-new button[type=submit]").click();
+  await there.locator("[data-no-messages]").waitFor();
+  const empty = await open(new URL(there.url()).hash);
+  await empty.locator("[data-no-messages]").waitFor();
+  assert.equal(await empty.locator(".mvd-thread").isVisible(), false);
+  await say(there, ".mvd-conv-reply", "The first words");
+  await row(empty, "The first words").waitFor({ timeout: 15_000 });
+  assert.equal(await empty.locator("[data-no-messages]").count(), 0);
+
+  // The same for a thread with the Concierge.
+  await there.evaluate(() => { location.hash = "#/concierge?view=conversations"; });
+  await there.locator('main a[href*="thread="]').first().click();
+  await there.locator(".mvd-concierge-reply").waitFor();
+  const asked = await open(new URL(there.url()).hash);
+  await asked.locator(".mvd-concierge-reply textarea").fill("Half a question");
+  await say(there, ".mvd-concierge-reply", "And the one after that?");
+  await asked.bringToFront();
+  await row(asked, "And the one after that?").waitFor({ timeout: 15_000 });
+  assert.equal(await asked.locator(".mvd-concierge-reply textarea").inputValue(), "Half a question");
+  assert.equal(await asked.locator(".mvd-aloud").count(), await asked.locator("[data-aloud]").count());
+
+  // Closed in the other tab: what is being written stays. What the page reads by itself says so,
+  // so it does not keep the session going.
+  const byHand = [];
+  asked.on("request", (request) => { if (request.url().includes("/api/") && !request.headers()["mvd-background"]) byHand.push(request.url()); });
+  await say(there, ".mvd-concierge-reply", "The last one");
+  await asked.bringToFront();
+  await row(asked, "The last one").waitFor({ timeout: 15_000 });
+  await there.locator(".mvd-concierge-close-thread").click();
+  await there.locator(".mvd-concierge-reply").waitFor({ state: "detached" });
+  await asked.bringToFront();
+  await asked.locator("#concierge-status").filter({ hasText: "is closed" }).waitFor({ timeout: 15_000 });
+  assert.equal(await asked.locator(".mvd-concierge-reply textarea").inputValue(), "Half a question");
+  assert.equal(await asked.locator(".mvd-concierge-reply button[type=submit]").isDisabled(), true);
+  assert.deepEqual(byHand, []);
+
+  // Away for more messages than one page holds: the earlier ones are a link away.
+  await there.goto(`${base}/#/conversations`);
+  await there.locator("main a").filter({ hasText: "Nothing said yet" }).click();
+  await there.locator(".mvd-conv-reply").waitFor();
+  const away = await open(new URL(there.url()).hash);
+  await row(away, "The first words").waitFor();
+  assert.equal(await away.locator("[data-earlier]").count(), 0);
+  await away.route(/\/api\/communication\/conversations\/cv_[0-9a-f]+\?/, async (route) => {
+    const response = await route.fetch();
+    const found = await response.json();
+    const last = found.messages[found.messages.length - 1];
+    found.messages = Array.from({ length: 200 }, (_, at) => ({ ...last, id: `m_made_up_${at}`, seq: 1000 + at, text: `Line ${at}` }));
+    await route.fulfill({ response, json: found });
+  });
+  await say(there, ".mvd-conv-reply", "One of many");
+  await away.locator("[data-earlier] a").waitFor({ timeout: 15_000 });
+  assert.match(await away.locator("[data-earlier] a").getAttribute("href"), /before=1000$/);
+
+  assert.deepEqual(problems, []);
+  console.log(`${name} new messages: 0 problems`);
+} finally {
+  await browser.close();
+}

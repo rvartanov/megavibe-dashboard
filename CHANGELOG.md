@@ -15,6 +15,8 @@
 - Naast Anthropic kan de Concierge OpenAI gebruiken, of een eigen adres dat die API spreekt, zoals Ollama. Je kiest het model uit de lijst van de dienst zelf en hoeveel het nadenkt. Alles blijft uit tot je het kiest, en wat de Concierge mag is bij elke dienst hetzelfde ([ADR 0029](docs/adr/0029-ai-layer.nl.md)).
 - The Concierge asks its model through one AI layer that other providers can join ([ADR 0029](docs/adr/0029-ai-layer.md)); nothing changes in use.
 - De Concierge vraagt zijn model via één AI-laag waar andere diensten bij kunnen ([ADR 0029](docs/adr/0029-ai-layer.nl.md)); in het gebruik verandert er niets.
+- New messages show by themselves in an open conversation, also with the Concierge, while the answer you are writing stays. They count as read once you do something on the page.
+- Nieuwe berichten verschijnen vanzelf in een open gesprek, ook met de Concierge, terwijl het antwoord dat je schrijft blijft staan. Ze tellen als gelezen zodra je iets doet op de pagina.
 - A page that could not load has a button to try again.
 - Een pagina die niet kon laden, heeft een knop om het opnieuw te proberen.
 - MVD asks before you leave a page with text that is not saved: stay, or leave without saving. Also for Back and Forward, and when you close the tab.
