@@ -832,6 +832,11 @@ async def _answer_as_concierge(core: Core, ending: threading.Event) -> None:
     while True:
         busy = False
         try:
+            if core.ai.port is not None:
+                await anyio.to_thread.run_sync(core.ai.port.tend)
+        except Exception:  # a store hiccup must not stop the loop
+            log.exception("keeping the sign-in at an AI provider failed")
+        try:
             await anyio.to_thread.run_sync(concierge_runner.check_key, core)
             busy = await anyio.to_thread.run_sync(
                 lambda: concierge_runner.run_once(core, ending=ending.is_set)

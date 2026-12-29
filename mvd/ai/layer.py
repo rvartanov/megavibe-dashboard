@@ -344,6 +344,9 @@ class Layer:
             return gateway.models([m.id for m in compatible.models(address, key)])
         return claude.models(key)
 
+    def tend(self) -> None:
+        """No provider here has a sign-in that MVD keeps."""
+
     def check(self, source: Source) -> str:
         choice = source.choice
         if self._keyless(choice.provider, source.key):

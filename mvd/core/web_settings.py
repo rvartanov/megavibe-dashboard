@@ -111,6 +111,8 @@ def _setting_json(core: Core, found: Resolved) -> dict[str, Any]:
         "tied": list(setting.tied),
         "more": setting.more,
         "only": setting.only,
+        "unless": setting.unless,
+        "made": setting.made,
         "default": None if hidden else setting.default,
         "value": None if status_only else found.value,
         "present": found.present,
@@ -222,11 +224,10 @@ def all_status(core: Core) -> list[TopicStatus]:
 
 def locked(exc: Locked) -> HTTPException:
     where = str(exc)
-    message = (
-        "set on the server: clear it there to change it here"
-        if where == "environment"
-        else "this is set when the server is installed, not from a page"
-    )
+    message = {
+        "environment": "set on the server: clear it there to change it here",
+        "made": "MVD gets this from a sign-in",
+    }.get(where, "this is set when the server is installed, not from a page")
     return HTTPException(status.HTTP_409_CONFLICT, {"code": f"locked_{where}", "message": message})
 
 
@@ -242,6 +243,8 @@ def save_one(core: Core, who: Principal, key: str, value: Any, detail: str) -> d
 
     def run() -> Resolved:
         setting = core.settings.get(key)
+        if setting.made:
+            raise Locked("made")
         fixed = core.settings.resolved(key).source is Source.ENVIRONMENT
         if setting.kind is Kind.PEOPLE and setting.editable and not fixed:
             check_people(core, setting.normalise(value))
@@ -326,10 +329,14 @@ def routes(api: APIRouter, core: Core) -> None:
     def clear_setting(key: str, request: Request, who: CallerDep) -> dict[str, Any]:
         one(key)
         strong_session(core, request, who, f"key={key}")
+
+        def clear() -> Resolved:
+            if core.settings.get(key).made:
+                raise Locked("made")
+            return core.settings.clear(key)
+
         try:
-            found = perform(
-                core, who, MANAGE, lambda: core.settings.clear(key), detail=f"key={key} clear"
-            )
+            found = perform(core, who, MANAGE, clear, detail=f"key={key} clear")
         except Locked as exc:
             raise locked(exc) from None
         except NoSecretStore:
