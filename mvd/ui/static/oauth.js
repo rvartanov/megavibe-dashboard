@@ -4,7 +4,7 @@
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
 import { figurePage } from "/static/brand.js";
-import { agentChoice, optional } from "/static/access.js";
+import { agentChoice, optional, refusalText } from "/static/access.js";
 import { endSession } from "/static/page_person.js";
 
 const API = "/api/core";
@@ -17,21 +17,17 @@ function requestId() {
   return /^oar_[0-9a-f]{24}$/.test(id) ? id : "";
 }
 
-// A name suggestion from the client's own name: lower case, safe characters only.
 // The most separate rights one connection gets (``OAuthDecision.grants`` on the server).
 const MAX_RIGHTS = 30;
 // One connection can carry several roles (plan step 0c): the first and at most this many more.
 const MAX_ALSO = 4;
 
-function suggestName(text) {
-  const slug = String(text).toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 40);
-  return slug || "mcp-client";
-}
-
 function errorText(ctx, error) {
   if (error?.detail?.code === "approval_required") return ctx.t("oauth.error.approval_required");
   if (error?.detail?.code === "rights_need_approval") return ctx.t("oauth.error.rights_need_approval");
   if (error?.detail?.code === "roles_need_approval") return ctx.t("oauth.error.roles_need_approval");
+  const refusal = refusalText(ctx, error);
+  if (refusal) return refusal;
   if (error?.status === 404) return ctx.t("oauth.error.expired");
   if (error?.status === 403) return ctx.t("oauth.error.forbidden");
   if (error?.status === 400 && typeof error.detail === "string") return ctx.t("oauth.error.refused", { reason: error.detail });
@@ -122,7 +118,7 @@ export async function showOAuth(ctx) {
         <option value="approve">${esc(t("oauth.mode.approve"))}</option>
       </select><span class="ds-hint">${esc(t("oauth.mode_hint"))}</span></label></div>
       <label class="ds-field"><span class="ds-label">${esc(t("oauth.name"))}</span>
-      <input class="ds-input" name="name" required maxlength="48" pattern="${NAME_PATTERN}" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(suggestName(client.name))}">
+      <input class="ds-input" name="name" required maxlength="48" pattern="${NAME_PATTERN}" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(request.suggested_name)}">
       <span class="ds-hint">${esc(t("oauth.name_hint"))}</span></label>
       ${agentChoice(ctx, people)}
       <label class="ds-field"><span class="ds-label">${esc(t("oauth.days"))}</span>
