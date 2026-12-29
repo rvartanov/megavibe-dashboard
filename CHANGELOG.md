@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- A sign-out message that MVD has to send to a service again keeps the same `jti`. So the service can tell a repeat from a new sign-out, and does not end a sign-in made in the meantime (ADR 0005).
+- Een afmeldbericht dat MVD opnieuw naar een dienst moet sturen, houdt dezelfde `jti`. Zo ziet de dienst dat het een herhaling is en beëindigt die geen aanmelding van daarna (ADR 0005).
 - `mvd-agent` can also watch mirrored disks (btrfs), containers and the ports of a service on the machine's own network, and how old the newest file of a backup really is. You add these with "Add a check" on the Monitoring page (#54).
 - `mvd-agent` kan nu ook letten op gespiegelde schijven (btrfs), containers en de poorten van een dienst op het eigen netwerk van de machine, en op hoe oud het nieuwste bestand van een back-up echt is. Je voegt ze toe met een nieuwe controle op de pagina Monitoring (#54).
 - The page Who shows who still holds a working key of the old hub, and when each was last used. So you know who still has to move before the old address can close (#52).

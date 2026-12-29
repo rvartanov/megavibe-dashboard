@@ -946,10 +946,13 @@ class OIDC:
         label = b"sid " + session_hash.encode("ascii")
         return b64u(hmac.new(self._salt(conn, service.client_id), label, hashlib.sha256).digest())
 
-    def logout_token(self, client_id: str, principal_id: str, issuer: str, sid: str | None) -> str:
+    def logout_token(
+        self, message_id: str, client_id: str, principal_id: str, issuer: str, sid: str | None
+    ) -> str:
         """A logout token (OpenID Connect Back-Channel Logout 1.0 section 2.4) for one try:
-        two minutes, its own ``jti``, never a ``nonce``. Without a ``sid`` it ends every
-        session the service has for this person."""
+        two minutes, never a ``nonce``. The ``jti`` is the message's own random id, the same
+        at every try, so a service can tell a repeat from a new sign-out. Without a ``sid``
+        it ends every session the service has for this person."""
         now = int(datetime.now(UTC).timestamp())
         claims: dict[str, Any] = {
             "iss": issuer,
@@ -957,7 +960,7 @@ class OIDC:
             "sub": self.subject(client_id, principal_id),
             "iat": now,
             "exp": now + LOGOUT_TOKEN_SECONDS,
-            "jti": secrets.token_urlsafe(16),
+            "jti": message_id,
             "events": {LOGOUT_EVENT: {}},
         }
         if sid is not None:

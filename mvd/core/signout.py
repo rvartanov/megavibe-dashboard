@@ -18,7 +18,9 @@ was registered with (``logout_uri``).
   sign-in here: one message per service, person and MVD session. The service ends all it has
   under that session id, so every sign-in that shares it ends here too.
 - **Deliver.** One message at a time is claimed with a lease (as in :mod:`mvd.core.wake`),
-  posted outside any transaction with a token signed for this try, and closed. A passing
+  posted outside any transaction with a token signed for this try, and closed. Every try of
+  a message has the same ``jti`` (the id of its row), with a new ``iat`` and ``exp``: when it
+  arrived but the answer was lost, the service knows the repeat. A passing
   problem (no connection, 429, 5xx) is tried again after 1, 2, 4, 8 and 16 minutes; any other
   answer is final, as the specification asks. A service that fails gets nothing more in that
   round, so one dead service cannot hold up the others. A send has ``TIMEOUT`` seconds in
@@ -279,7 +281,9 @@ class SignOuts:
             elif service is None or service.logout_uri is None:
                 error = "no address"
             else:
-                token = self._oidc.logout_token(client_id, principal, issuer, sid or None)
+                token = self._oidc.logout_token(
+                    message_id, client_id, principal, issuer, sid or None
+                )
                 try:
                     self.send(service.logout_uri, token)
                 except Refused as exc:

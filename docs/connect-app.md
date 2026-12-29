@@ -75,7 +75,8 @@ the message below may never arrive, and an MVD session that runs out sends none.
 With a sign-out address MVD tells the app when a sign-in ended
 ([how to check that message](sso.md#sign-out-at-the-services)). The app then ends the sessions
 with that `sid`; without a `sid`, all that came through MVD for that `sub`. A session from the
-app's own sign-in goes on.
+app's own sign-in goes on. MVD may send the same message again, with the same `jti`: the app
+remembers the `jti` and does nothing the second time.
 
 **Taking away `core.service.use` closes the way through MVD, not the app's own sign-in.** To keep
 somebody out, block the account in the app as well.
