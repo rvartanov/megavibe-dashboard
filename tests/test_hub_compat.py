@@ -266,6 +266,39 @@ def test_revoked_in_mvd_is_refused_at_once(core: Core, client: TestClient) -> No
     assert any(e.action == "communication.hub_token.revoke" for e in core.audit.entries())
 
 
+def test_mvd_tells_which_old_keys_are_still_used(
+    core: Core, client: TestClient, admin: Principal
+) -> None:
+    def keys(who: Principal) -> Any:
+        token = core.identities.issue_token(who.id, "test")[1]
+        with TestClient(create_app(core), base_url="http://127.0.0.1") as main:
+            return main.get(
+                "/api/communication/hub-keys", headers={"Authorization": f"Bearer {token}"}
+            )
+
+    before = keys(admin).json()
+    # Only what still works: not the revoked and expired ones, nor of who is switched off.
+    assert [(k["id"], k["last_used_at"]) for k in before["keys"]] == [
+        ("t_eve", None),
+        ("t_bot", None),
+    ]
+    assert call(client, "GET", "/me", BOT_TOKEN).status_code == 200
+    assert call(client, "GET", "/me", REVOKED).status_code == 401
+    after = keys(admin)
+    assert [k["id"] for k in after.json()["keys"]] == ["t_bot", "t_eve"]
+    first, second = after.json()["keys"]
+    assert first["last_used_at"] >= before["since"]
+    assert second["last_used_at"] is None
+    assert BOT_TOKEN not in after.text
+    assert digest(BOT_TOKEN) not in after.text
+    # Written once a minute, and a second look within a long wait is no new use.
+    assert call(client, "GET", "/me", BOT_TOKEN).status_code == 200
+    assert hub_compat.authenticate(core, [f"Bearer {EVE_TOKEN}"], again=True) is not None
+    assert keys(admin).json()["keys"] == after.json()["keys"]
+    # Only for whoever may read people and agents.
+    assert keys(principal(core, "eve-agent")).status_code == 403
+
+
 def test_the_cli_revokes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     data = tmp_path / "d"
     source = hub_db(tmp_path / "hub.sqlite3")

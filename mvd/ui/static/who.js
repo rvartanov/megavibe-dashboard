@@ -1,6 +1,7 @@
 // The page Who (docs/design/product.md 2.8, ADR 0028 decisions 15 and 19): everybody who can do
 // something in MVD in one list. #/who is the list, #/who/<id> one person or agent, #/who/connect
 // connects an AI or program and #/who/remove removes paused ones. Plain ES module, no build step.
+import { formatDateTime } from "/static/ds/js/i18n.js";
 import { esc } from "/static/ds/js/nav.js";
 import { ACCESS_ICONS, API, bindOnce, idFromHash, onceBoxes, optional, quietIcon, rights, rolesText, seenText, technicalName } from "/static/access.js";
 import { agentShown } from "/static/actor.js";
@@ -61,10 +62,24 @@ function agentRow(ctx, agent, wakes, connections = []) {
       <ul class="mvd-mon-list">${connections.map((c) => agentRow(ctx, c, wakes)).join("")}</ul></details>` : ""}</li>`;
 }
 
+// Who still comes in at the address of the old hub. Nobody there: that entrance can close.
+function oldKeys(ctx, old) {
+  const { t } = ctx;
+  if (!old?.keys.length) return "";
+  const used = (key) => (key.last_used_at
+    ? t("who.old_keys.used", { when: formatDateTime(key.last_used_at) })
+    : t("who.old_keys.unused", { when: formatDateTime(old.since) }));
+  return `<details class="mvd-mon-more" data-old-keys><summary>${esc(t("who.old_keys", { count: old.keys.length }))}</summary>
+    <p>${esc(t("who.old_keys.about"))}</p>
+    <ul class="mvd-mon-list">${old.keys.map((key) => `<li><a class="mvd-mon-row" href="${PAGE}/${esc(key.principal)}">${quietIcon(ctx, "clock", t("who.old_keys.one"), key.last_used_at ? "degraded" : "unknown")}
+      <span class="mvd-mon-row__body"><strong>${esc(agentShown(key.name))}</strong><span>${esc(used(key))}</span>
+      <span class="ds-muted">${esc(t("who.old_keys.label", { label: key.label }))}</span></span></a></li>`).join("")}</ul></details>`;
+}
+
 async function showList(ctx) {
   const { t, main } = ctx;
   const { me, may } = await rights(ctx);
-  const [everyone, wakes] = await Promise.all([ctx.json(`${API}/principals`), loadWakes(ctx, may)]);
+  const [everyone, wakes, old] = await Promise.all([ctx.json(`${API}/principals`), loadWakes(ctx, may), optional(ctx.json("/api/communication/hub-keys"), null)]);
   const { people, agents, under, machines, off } = sorted(everyone);
   const row = (p) => (p.kind === "person" ? personRow(ctx, p, me, may, warning(ctx, p)) : agentRow(ctx, p, wakes, under(p)));
   const rows = (list) => `<ul class="mvd-mon-list">${list.map(row).join("")}</ul>`;
@@ -81,7 +96,7 @@ async function showList(ctx) {
       <p>${esc(t("agents.machines_about"))} <a href="#/machines">${esc(t("who.to_machines"))}</a></p>
       <details class="mvd-mon-more"><summary>${esc(t("agents.machines", { count: machines.length }))}</summary>${rows(machines)}</details></section>` : ""}
     ${off.length ? `<details class="mvd-mon-more" data-off><summary>${esc(t("who.off", { count: off.length }))}</summary>
-      ${removable && may("core.principal.manage") ? `<p><a class="ds-btn" href="${PAGE}/remove">${esc(t("agents.remove.several"))}</a></p>` : ""}${rows(off)}</details>` : ""}`;
+      ${removable && may("core.principal.manage") ? `<p><a class="ds-btn" href="${PAGE}/remove">${esc(t("agents.remove.several"))}</a></p>` : ""}${rows(off)}</details>` : ""}${oldKeys(ctx, old)}`;
   bindOnce(ctx, main);
   bindAddPerson(ctx, me, may);
 }
