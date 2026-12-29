@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- An AI service that connects now hears which scopes it got (`mcp offline_access`), and an address only for AI services no longer offers the scopes of signing in. This is meant to help ChatGPT, which stopped right after it got its key. The log on the machine says which scopes a service asked for in vain.
+- Een AI-dienst die verbinding maakt, hoort nu welke scopes hij kreeg (`mcp offline_access`), en een adres alleen voor AI-diensten biedt de scopes voor aanmelden niet meer aan. Dit is bedoeld om ChatGPT te helpen, dat stopte zodra het zijn sleutel had. In het logboek op de machine staat welke scopes een dienst tevergeefs vroeg.
 - A sign-out message that MVD has to send to a service again keeps the same `jti`. So the service can tell a repeat from a new sign-out, and does not end a sign-in made in the meantime (ADR 0005).
 - Een afmeldbericht dat MVD opnieuw naar een dienst moet sturen, houdt dezelfde `jti`. Zo ziet de dienst dat het een herhaling is en beëindigt die geen aanmelding van daarna (ADR 0005).
 - `mvd-agent` can also watch mirrored disks (btrfs), containers and the ports of a service on the machine's own network, and how old the newest file of a backup really is. You add these with "Add a check" on the Monitoring page (#54).

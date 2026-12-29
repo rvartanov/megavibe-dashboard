@@ -185,6 +185,12 @@ def public_router(core: Core) -> APIRouter:
     @api.get(DISCOVERY)
     def discovery(request: Request) -> JSONResponse:
         issuer = _need_issuer(core, request)
+        # An address only for AI services, where nobody signs in: such a service also reads this
+        # document, takes these scopes for its MCP connection and waits for an ID token.
+        agents_only = issuer == core.origins.agents and issuer != core.origins.consent
+        scopes = (
+            {} if agents_only else {"scopes_supported": ["openid", "profile", "offline_access"]}
+        )
         return JSONResponse(
             {
                 "issuer": issuer,
@@ -202,7 +208,7 @@ def public_router(core: Core) -> APIRouter:
                 ],
                 "subject_types_supported": ["pairwise"],
                 "id_token_signing_alg_values_supported": ["EdDSA"],
-                "scopes_supported": ["openid", "profile", "offline_access"],
+                **scopes,
                 "claims_supported": [
                     "iss",
                     "aud",
