@@ -16,7 +16,7 @@ from test_concierge_ai import _agent, _ask, _on, _person, _said, client, core, m
 from mvd.ai import openai_models, openrouter, wire
 from mvd.ai.layer import ADDRESS, CENTS_IN, CENTS_OUT, Layer
 from mvd.concierge import runner
-from mvd.concierge.ai import FALLBACK, FALLBACK_MODEL, MODEL, OPENROUTER, PROVIDER, PROVIDERS
+from mvd.concierge.ai import FALLBACK, FALLBACK_MODEL, MODEL, OPENROUTER, PROVIDER, PROVIDERS, Ai
 from mvd.core.aiport import Answer, Choice, ModelError, as_given, size
 from mvd.core.context import Core
 from mvd.core.identity import Principal
@@ -268,3 +268,26 @@ def test_the_size_counts_all_that_goes_back(core: Core, router: Router) -> None:
     )
     answer = ask(core)
     assert size(as_given([answer.message()], answer.by)) > 50_000
+
+
+@pytest.mark.parametrize(("listed", "state"), [(BIG, "no_provider"), ("a/b", "model_missing")])
+def test_the_card_keeps_saying_that_nobody_gives_the_model(
+    core: Core, maintainer: Principal, router: Router, listed: str, state: str
+) -> None:
+    _agent(core, maintainer)
+    _on(core, **{PROVIDER: OPENROUTER, MODEL: BIG})
+    person = _person(core, maintainer, "person-a")
+    router.pages |= {"/key": (200, {"data": {}}), "/models": (200, {"data": [{"id": listed}]})}
+    ai = Ai(core)
+    ai.check_key()
+    assert ai.state() == ("ready" if listed == BIG else "model_missing")
+    router.refuses(404)
+    _ask(core, person)
+    assert runner.run_once(core)
+    ai.check_key()
+    assert ai.state() == state
+    assert ai.status().reason == f"settings.status.concierge.{state}"
+    router.says(END | {"choices": [{"delta": {"content": "Hi."}, "finish_reason": "stop"}]})
+    _ask(core, person)
+    assert runner.run_once(core)
+    assert ai.state() == "ready"

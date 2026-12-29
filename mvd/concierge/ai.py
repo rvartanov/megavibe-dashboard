@@ -196,7 +196,7 @@ LOOKS_PER_DAY = 3  # at one subject, so a check that comes and goes costs little
 # It did not get to look, through no fault of the case: it looks again.
 AGAIN = ("stopped", "server stops", "left behind")
 WARN = 0.8  # of the limit
-KEY_CODES = ("key_refused", "model_missing")  # a person has to change something
+KEY_CODES = ("key_refused", "model_missing", "no_provider")  # a person has to change something
 KEY_AGAIN = timedelta(minutes=5)
 
 
@@ -363,7 +363,8 @@ class Ai:
 
     def state(self) -> str:
         """``off``, ``stopped``, ``not_set_up`` (no key), ``key_refused`` or ``model_missing``
-        (the provider does not take the key, or not for this model), ``starting`` (the server
+        (the provider does not take the key, or not for this model), ``no_provider`` (nobody gives
+        this model on the terms of MVD), ``starting`` (the server
         makes its agent within seconds), ``no_role`` (somebody took the role away),
         ``limit`` or ``ready``."""
         if not self.on():
@@ -427,7 +428,10 @@ class Ai:
         another one by now. Only what changes is written."""
         if not self._still(about):
             return
-        if code in KEY_CODES or self._kept(about) in KEY_CODES:
+        kept = self._kept(about)
+        if code == "no_provider" and kept == "model_missing":
+            return  # the list says it more exactly
+        if code in KEY_CODES or kept in KEY_CODES:
             self._keep_key(about, code)
 
     def _still(self, about: str) -> bool:
