@@ -186,7 +186,14 @@ async function change(ctx, el, work, done) {
   };
   try {
     await oneAtATime(el, work);
-    await again(el, done);
+    try {
+      await again(el, done);
+    } catch (error) {
+      if (error.signin) return ctx.signin();
+      // It is done; only reading the page again failed. Nothing to send a second time.
+      if (el instanceof HTMLFormElement) el.reset();
+      if (still(shown)) say(ctx, `${done} ${ctx.t("tasks.not_read_again")}`);
+    }
   } catch (error) {
     if (error.signin) return ctx.signin();
     if (error.status !== 409 || fileErrorText(ctx, error)) return still(shown) ? say(ctx, errorText(ctx, error)) : undefined;
@@ -409,6 +416,8 @@ function bindDrag(ctx, tasks) {
   }
 }
 
+const MOST = 500; // what the server gives at once (LIST_LIMIT)
+
 async function showAll(ctx, boards, route) {
   const { main, t } = ctx;
   const shown = location.hash;
@@ -428,7 +437,7 @@ async function showAll(ctx, boards, route) {
     ${field(t("tasks.field.status"), `<select class="ds-input" name="status">${options([["", t("tasks.any")], ...STATUSES.map((s) => [s, t(`tasks.status.${s}`)])], route.status)}</select>`)}
     ${field(t("tasks.field.board"), `<select class="ds-input" name="board">${options([["", t("tasks.any")], ...boards.map((b) => [b.name, b.title])], route.board)}</select>`)}
     <label class="ds-check"><input type="checkbox" name="old"${route.old ? " checked" : ""}> ${esc(t("tasks.with_old"))}</label></div></details></form>`;
-  frame(ctx, "all", boards, route.board, filters + (tasks.length ? rows(ctx, tasks) : `<p class="ds-muted">${esc(t("tasks.none_found"))}</p>`));
+  frame(ctx, "all", boards, route.board, filters + (tasks.length >= MOST ? `<p class="ds-callout ds-callout--info">${esc(t("tasks.first_only", { count: MOST }))}</p>` : "") + (tasks.length ? rows(ctx, tasks) : `<p class="ds-muted">${esc(t("tasks.none_found"))}</p>`));
   main.querySelector("[data-filter]").addEventListener("submit", (event) => {
     event.preventDefault();
     const data = new FormData(event.target);

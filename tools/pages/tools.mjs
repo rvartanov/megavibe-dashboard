@@ -27,7 +27,7 @@ try {
   const folds = page.locator("details[data-fold] > summary");
   // Drawn again: the mark on the old page is gone.
   const redrawn = () => page.waitForFunction(() => !document.querySelector("#main [data-old]"));
-  const mark = () => page.evaluate(() => { document.querySelector("#main").firstElementChild.dataset.old = "1"; });
+  const mark = () => page.evaluate(() => { document.querySelector("#main h1").dataset.old = "1"; });
 
   await go("#/settings");
   assert.equal(await compact.getAttribute("aria-pressed"), "true");

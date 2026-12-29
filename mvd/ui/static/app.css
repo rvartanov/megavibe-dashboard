@@ -74,7 +74,7 @@
 .mvd-password-methods form+.ds-btn,.mvd-password-methods form+form{margin-top:var(--space-3)}
 .mvd-password-methods h3{margin-top:var(--space-5)}
 /* How much waits for you, on Reception in the menu and the phone bar. */
-.mvd-count{min-width:20px;padding:0 5px;border-radius:var(--radius-pill);background:var(--attention);color:var(--on-attention);font:700 12px/20px var(--font-body);text-align:center}
+.mvd-count{min-width:20px;padding:0 5px;border-radius:var(--radius-pill);background:var(--attention);color:var(--on-attention);font:700 12px/20px var(--font-body);text-align:center;white-space:nowrap}
 .ds-domains__all .mvd-count{margin-inline-start:auto}
 .ds-domains__bar a{position:relative}
 .ds-domains__bar .mvd-count{position:absolute;top:4px;inset-inline-start:calc(50% + 6px)}
@@ -194,6 +194,8 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-mon-thing{padding:var(--space-2) 0;border-top:1px solid var(--subtle)}
 .mvd-mon-thing>a{display:inline-flex;align-items:center;min-height:var(--target-min)}
 .mvd-mon-thing__head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 var(--space-4)}
+.mvd-mon-thing__head>a{min-width:0;overflow-wrap:anywhere}
+.mvd-mon-thing__head>a>*{min-width:0}
 .mvd-mon-thing__head>a,.mvd-mon-thing__tools a{display:inline-flex;align-items:center;min-height:var(--target-min)}
 .mvd-mon-thing__tools{display:inline-flex;flex-wrap:wrap;gap:0 var(--space-4);font-size:var(--type-secondary)}
 .mvd-mon-title{margin-bottom:var(--space-4)}
@@ -349,6 +351,7 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
   gap: var(--space-3);
 }
 .mvd-column {
+  margin-top: 0;
   min-height: 8rem;
   padding: var(--space-3);
   border-radius: var(--radius-s);

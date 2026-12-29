@@ -241,7 +241,7 @@ async function showVault(ctx, { view = "", folder: first = "", said = "" } = {})
       // The count above the list follows what was just added.
       details.querySelector("[data-count]").textContent = countText(ctx, answer.items.length);
     } catch (error) {
-      if (error.signin) return location.reload();  // in a handler: the sign-in page
+      if (error.signin) return; // the sign-in page is there already
       replace(`<p class="ds-callout ds-callout--danger" role="alert">${esc(errorText(ctx, error))}</p>`);
     }
   }
@@ -257,7 +257,7 @@ async function showVault(ctx, { view = "", folder: first = "", said = "" } = {})
     try {
       box.innerHTML = reachPart(ctx, await loadReach(ctx, { folder: event.target.closest(".mvd-folder").dataset.folder }));
     } catch (error) {
-      if (error.signin) return location.reload();  // in a handler: the sign-in page
+      if (error.signin) return; // the sign-in page is there already
       box.innerHTML = `<p role="alert">${esc(errorText(ctx, error))}</p>`;
     }
   }, true);
@@ -343,7 +343,7 @@ async function showVault(ctx, { view = "", folder: first = "", said = "" } = {})
         await showVault(ctx, { view });
         status(ctx.t("vault.folder.created", { name }));
       } catch (error) {
-        if (error.signin) return location.reload();  // in a handler: the sign-in page
+        if (error.signin) return; // the sign-in page is there already
         status(errorText(ctx, error));
       }
     }

@@ -139,6 +139,7 @@ export async function showOAuth(ctx) {
       say(t(body.approve ? "oauth.allowed" : "oauth.denied"));
       location.assign(answer.redirect);
     } catch (error) {
+      if (error.signin) return; // the sign-in page is there already
       for (const button of main.querySelectorAll("button")) button.disabled = false;
       if (needsSignIn(error)) return signInAgain(ctx);
       say(errorText(ctx, error));

@@ -176,8 +176,11 @@ export function bindRequests(ctx, root, after, { wait = () => 0 } = {}) {
           keepalive: true,
         });
       } catch (error) {
-        if (error.signin) return ctx.signin();
         free(true);
+        if (error.signin) {
+          card.querySelector("[data-said]").textContent = "";
+          return ctx.signin();
+        }
         button.focus({ preventScroll: true });
         const code = error?.detail?.code;
         card.querySelector("[data-said]").textContent = t(code === "strong_sign_in" ? "communication.request.strong"
@@ -257,7 +260,7 @@ export async function showRequestRules(ctx, box) {
         await json(`${API}/request-rules/${encodeURIComponent(button.closest("[data-rule]").dataset.rule)}/${change}`, { method: "POST" });
         await showRequestRules(ctx, box);
       } catch (error) {
-        if (error.signin) return location.reload();
+        if (error.signin) return; // the sign-in page is there already
         button.disabled = false;
         said = t(error?.detail?.code === "strong_sign_in" ? "communication.request.strong" : "communication.request.failed");
       }

@@ -28,6 +28,7 @@ export async function endSession() {
 
 // What somebody typed stays in this tab when the page loads again, also as another person's. So a
 // draft says whose it is, and only that person gets it back.
+export const CONCIERGE_DRAFT = "mvd-concierge-draft";
 export const keepDraft = (key, value) => { if (person) sessionStorage.setItem(key, JSON.stringify({ person, value })); };
 export const dropDraft = (key) => sessionStorage.removeItem(key);
 

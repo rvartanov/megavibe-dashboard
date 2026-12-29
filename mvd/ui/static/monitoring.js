@@ -5,6 +5,7 @@
 // problem (#/monitoring/problem/<id>). The Checks tab and the pages that change what is watched
 // are in monitoring_edit.js. Words for states, never colour alone. Plain ES module.
 import { esc } from "/static/ds/js/nav.js";
+import { inBackground } from "/static/live.js";
 import { figurePage } from "/static/brand.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 import { EDIT_VIEWS, bindChecksTab, checksTab, editView } from "/static/monitoring_edit.js";
@@ -468,7 +469,7 @@ async function runChecks(ctx, page, button, check) {
       ? ctx.t("monitoring.run.done_none")
       : ctx.t(broken ? "monitoring.run.done" : "monitoring.run.done_ok", { count, broken });
   } catch (error) {
-    if (error.signin) return location.reload();
+    if (error.signin) return; // the sign-in page is there already
     message = ctx.t(error.status === 409 ? "monitoring.run.running" : error.status === 429 ? "monitoring.run.soon" : "monitoring.run.failed");
   }
   if (!onPage(page.shown)) return;
@@ -512,13 +513,14 @@ function bind(ctx, page) {
       await draw(ctx, page, false);
       say(ctx, ctx.t("monitoring.close.done"));
     } catch (error) {
-      if (error.signin) return location.reload();
+      if (error.signin) return; // the sign-in page is there already
       say(ctx, ctx.t(error.status === 409 ? "monitoring.close.already" : "monitoring.close.failed"));
     }
   });
 }
 
-async function draw(ctx, page, first) {
+// ``person``: the context for the buttons, when the page itself only reads in the background.
+async function draw(ctx, page, first, person = ctx) {
   const t = ctx.t;
   const { view } = page.route;
   // A problem page reads its own incident, which stays readable after its system left the
@@ -573,8 +575,8 @@ async function draw(ctx, page, first) {
   reopenDetails(ctx.main, opened);
   const head = ctx.main.querySelector(".mvd-mon-head");
   if (head && !first && head.textContent === before) head.removeAttribute("role");
-  bind(ctx, page);
-  if (view === "checks") bindChecksTab(ctx, () => draw(ctx, page, false));
+  bind(person, page);
+  if (view === "checks") bindChecksTab(person, () => draw(person, page, false));
   restoreFocus(ctx.main, focus);
 }
 
@@ -652,6 +654,6 @@ export async function showMonitoring(ctx) {
     if (ctx.main.querySelector("#monitoring-close:not([hidden]), #monitoring-assign:not([hidden])")) return;
     // Nor over what an import just said.
     if (ctx.main.querySelector("#monitoring-import-said:not([hidden])")) return;
-    draw(ctx, page, false).then(() => { if (location.hash === page.shown) ctx.fresh(); }).catch(() => {});
+    draw({ ...ctx, json: inBackground(ctx.json) }, page, false, ctx).then(() => { if (location.hash === page.shown) ctx.fresh(); }).catch(() => {});
   }, REFRESH_MS);
 }
