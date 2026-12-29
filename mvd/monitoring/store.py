@@ -544,8 +544,11 @@ class Ledger:
         """Drop observations older than ``before``, but always keep the latest per check."""
         with self._store.transaction() as conn:
             cursor = conn.execute(
-                "DELETE FROM monitoring_observation WHERE observed_at < ? AND id NOT IN"
-                " (SELECT MAX(id) FROM monitoring_observation GROUP BY check_id)",
+                # Newest by its own time: a late result is stored after a newer one.
+                "DELETE FROM monitoring_observation AS old WHERE observed_at < ? AND EXISTS"
+                " (SELECT 1 FROM monitoring_observation AS newer"
+                " WHERE newer.check_id = old.check_id"
+                " AND (newer.observed_at, newer.id) > (old.observed_at, old.id))",
                 (ts(before),),
             )
             return int(cursor.rowcount)

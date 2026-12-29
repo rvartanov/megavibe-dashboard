@@ -197,7 +197,9 @@ function overview(ctx, box, machine, has) {
     attempt(form.querySelector("button"), async () => {
       const days = Number(form.elements.days.value);
       machine.away_days = (await ctx.json(`${path}/away`, { method: "PUT", body: JSON.stringify({ days }) })).away_days;
-      notice.textContent = t("system.machine.away.saved");
+      overview(ctx, box, machine, has); // its state may read differently now
+      box.querySelector("[data-notice]").textContent = t("system.machine.away.saved");
+      box.querySelector("[data-away] button").focus();
     });
   });
   // Removing cuts the agent off for good: the first press asks, the second removes.

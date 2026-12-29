@@ -476,7 +476,8 @@ many addresses are blocked now and in 7 days (`monitoring.status.read`).
   the last backup only to a program with Full Disk Access; without it `time_machine` is `unknown`.
 - **A machine that may be away.** Every check measured on a machine takes `away_days` (1 to 365), for
   a laptop that sleeps. Until that many days after the last result, silence is no problem and the last
-  result still counts, with its own time. MVD does not send this setting to the agent.
+  result still counts, with its own time. MVD does not send this setting to the agent. A problem in the last
+  result stays open while the machine is away, without reminders until it reports again.
 - **Not there is not a problem.** A machine without such a sensor is `healthy`, with "not
   available" as its summary and the fact `available` false. Something that is there but cannot be
   read is `unknown`.

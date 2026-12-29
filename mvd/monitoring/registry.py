@@ -67,7 +67,7 @@ class Check:
     @property
     def away(self) -> timedelta:
         """How long its machine may be away (a laptop that sleeps) without an alarm."""
-        return timedelta(days=self.settings.get(AWAY, 0))
+        return timedelta(days=0 if self.via is None else self.settings.get(AWAY, 0))
 
     def paused(self, now: datetime) -> bool:
         return self.paused_until is not None and now < self.paused_until

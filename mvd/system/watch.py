@@ -43,7 +43,7 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
             core.events.publish(
                 "system.machine.silent", ACTOR, {"machine": name, "last_seen": last_seen}
             )
-        else:
+        elif now - seen <= SILENT_AFTER:  # allowed to be away is not the same as back
             core.events.publish("system.machine.back", ACTOR, {"machine": name})
         try:
             report: dict[str, Any] = json.loads(body) if body else {}

@@ -82,6 +82,13 @@ def test_a_machine_that_may_be_away_is_only_silent_after_its_days(
     assert open_cases(core) == {}
     seen(core, timedelta(days=8))
     assert watch(core, NOW)["silent"] == 1
+    # More days do not say that it is back; a report does.
+    assert client.put(away, json={"days": 30}, headers=head).status_code == 200
+    assert watch(core, NOW)["silent"] == 0
+    assert ("system.silent", "machine:server-a") in open_cases(core)
+    seen(core, timedelta(minutes=1))
+    watch(core, NOW)
+    assert open_cases(core) == {}
     for wrong in (-1, 366, "7", True):
         assert client.put(away, json={"days": wrong}, headers=head).status_code == 422
     missing = "/api/system/machines/server-z/away"

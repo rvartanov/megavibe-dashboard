@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from mvd_agent import macos
-from mvd_agent.checks import host
+from mvd_agent.checks import host, mac
 from mvd_agent.checks.backup import BackupCheck
 from mvd_agent.checks.disk_health import DiskHealthCheck
 from mvd_agent.checks.load import LoadCheck
@@ -56,13 +56,13 @@ def types(
     """The types, for the file of ``mvd-agent-facts`` and the backup markers of this machine.
     A Mac has its own, and not those of systemd, the kernel or the facts file."""
     if macos.ACTIVE:
-        mac = macos.Checks()
+        own = mac.Checks()
         return {
-            "disk": mac.disk,
-            "memory": mac.memory,
-            "reboot": mac.reboot,
-            "mac_security": mac.security,
-            "time_machine": mac.time_machine,
+            "disk": own.disk,
+            "memory": own.memory,
+            "reboot": own.reboot,
+            "mac_security": own.security,
+            "time_machine": own.time_machine,
             "load": LoadCheck().measure,
             "ports": PortsCheck().measure,
         }

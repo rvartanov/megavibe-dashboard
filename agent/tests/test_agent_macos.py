@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import plistlib
+import subprocess
+import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from mvd_agent import checks, cli, inventory, macos
+from mvd_agent.checks import mac
 from mvd_agent.checks.result import Result
 
 NOW = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
@@ -35,14 +38,14 @@ def fake(**answers: str | None) -> Callable[[list[str]], str | None]:
 
 
 def measure(name: str, runner: Callable[[list[str]], str | None], **raw: object) -> Result:
-    found: Result = getattr(macos.Checks(runner), name)(raw, NOW, None)
+    found: Result = getattr(mac.Checks(runner), name)(raw, NOW, None)
     return found
 
 
 def test_memory_counts_what_programs_hold() -> None:
-    assert macos.used_memory(VM_STAT, 16 * GB) == 37.5
-    assert macos.used_memory("nothing", 16 * GB) is None
-    assert macos.used_memory(VM_STAT, 0) is None
+    assert mac.used_memory(VM_STAT, 16 * GB) == 37.5
+    assert mac.used_memory("nothing", 16 * GB) is None
+    assert mac.used_memory(VM_STAT, 0) is None
     assert measure("memory", fake(vm_stat=VM_STAT, sysctl=f"{16 * GB}\n")).status == "healthy"
     assert measure("memory", fake(vm_stat=VM_STAT, sysctl=f"{6 * GB}\n")).status == "failed"
     assert measure("memory", fake()).status == "unknown"
@@ -83,7 +86,7 @@ def test_waiting_updates(tmp_path: Path, content: dict[str, object] | None, stat
     path.write_bytes(b"broken" if content is None else plistlib.dumps(content))
     boot = int((NOW - timedelta(days=2)).timestamp())
     runner = fake(sw_vers="27.1\n", sysctl=f"{{ sec = {boot}, usec = 5 }} Sun\n")
-    found = macos.Checks(runner, path).reboot({}, NOW, None)
+    found = mac.Checks(runner, path).reboot({}, NOW, None)
     assert found.status == status
     assert found.facts["macos"] == "27.1"
     assert found.metrics["uptime_days"] == 2.0
@@ -126,9 +129,9 @@ tcp46      0      0  *.443                  *.*                    LISTEN
 tcp6       0      0  fe80::1%lo0.99         *.*                    LISTEN
 tcp4       0      0  192.0.2.1.50000        192.0.2.2.443          ESTABLISHED
 """
-    lsof = "p10\ncExample\nf5\nn127.0.0.1:8080\n"
+    lsof = "p10\ncExample\nf5\nn127.0.0.1:8080\nf6\nn127.0.0.1:443\nf7\nn[fe80::1]:99\n"
     assert macos.listeners(fake(netstat=netstat, lsof=lsof)) == [
-        {"bind": "fe80::1", "port": 99, "process": None},
+        {"bind": "fe80::1", "port": 99, "process": "Example"},
         {"bind": "*", "port": 443, "process": None},
         {"bind": "127.0.0.1", "port": 8080, "process": "Example"},
     ]
@@ -157,9 +160,14 @@ def test_services_are_what_somebody_installed(tmp_path: Path) -> None:
         {"name": "org.example.daemon", "state": "active"},
     ]
     assert macos.services(tmp_path, home, lambda argv: None) is None
+    # A daemon that launchd does not tell about is not "stopped".
+    shy = macos.services(tmp_path, home, lambda argv: "" if argv[1] == "list" else None)
+    assert shy is not None
+    assert shy[-1] == {"name": "org.example.daemon", "state": "unknown"}
 
 
 def test_a_mac_has_its_own_checks_and_report(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(macos, "ACTIVE", False)
     assert "units" in checks.types()
     assert "mac_security" not in checks.types()
     monkeypatch.setattr(macos, "ACTIVE", True)
@@ -173,3 +181,15 @@ def test_a_mac_has_its_own_checks_and_report(monkeypatch: pytest.MonkeyPatch) ->
     }  # fmt: skip
     report = cli.build_report("http://127.0.0.1:1", None, None, lambda hosts: [], Path("/none"))
     assert report["listeners"][0]["port"] == 1
+
+
+@pytest.mark.parametrize("module", ["cli", "macos", "checks", "checks.mac", "inventory"])
+def test_every_part_can_be_loaded_first(module: str) -> None:
+    done = subprocess.run(
+        [sys.executable, "-c", f"import mvd_agent.{module}"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
