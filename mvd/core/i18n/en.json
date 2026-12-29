@@ -1317,6 +1317,7 @@
   "dropbox.send": "Leave files",
   "dropbox.sent": "Left. The receivers get a notice.",
   "dropbox.unknown": "This drop box does not exist, or you have no access to it.",
+  "error.again": "Try again",
   "error.load": "Could not load this page. Try again.",
   "error.strong_sign_in": "This needs a fresh sign-in with your passkey, or your password and second step. Try again and confirm that it is you. No passkey or password yet? Set one up first under Account.",
   "files.add": "Add files",

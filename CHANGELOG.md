@@ -3,6 +3,8 @@
 ## Unreleased / Niet uitgebracht
 - The Concierge asks its model through one AI layer that other providers can join ([ADR 0029](docs/adr/0029-ai-layer.md)); nothing changes in use.
 - De Concierge vraagt zijn model via één AI-laag waar andere diensten bij kunnen ([ADR 0029](docs/adr/0029-ai-layer.nl.md)); in het gebruik verandert er niets.
+- A page that could not load has a button to try again.
+- Een pagina die niet kon laden, heeft een knop om het opnieuw te proberen.
 - MVD asks before you leave a page with text that is not saved: stay, or leave without saving. Also for Back and Forward, and when you close the tab.
 - MVD vraagt het eerst als je een pagina verlaat met tekst die nog niet is opgeslagen: blijven, of weggaan zonder opslaan. Ook bij Terug en Vooruit, en als je het tabblad sluit.
 - The scripts of the pages travel packed, about a third of the size. Lists of conversations and the state of monitoring are read with far less work, and a machine that only says it is alive no longer makes every open page read its lists again.

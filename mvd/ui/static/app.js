@@ -3,7 +3,7 @@
 import { registerWorker, showPush } from "/static/push.js";
 import { asksForYou, bindConfirmYou } from "/static/confirm_you.js";
 import { showDevices } from "/static/devices.js";
-import { figure, figurePage } from "/static/brand.js";
+import { figure, figurePage, notLoaded } from "/static/brand.js";
 import { boot, esc, markCurrent, pageFromHash } from "/static/ds/js/nav.js";
 import { menuIcons, menuModel } from "/static/menu.js";
 import { applyStoredTheme, bindAccountMenu, remembered } from "/static/account_menu.js";
@@ -861,7 +861,7 @@ async function route() {
     if (view !== mine) return false; // the next page is there already
     read = false;
     console.error(error);
-    view.innerHTML = figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`);
+    view.innerHTML = notLoaded(t);
   }
   // Another page was asked for while this one was read: that one tells its own time and name.
   if (view !== mine || location.hash !== address) return read;
@@ -1045,12 +1045,22 @@ const account = bindAccountMenu({
   onLanguage: (code) => { if (code !== picked) chooseLanguage(code); },
   onSignOut: signOut,
 });
+// A page that could not load is read again, also after the start itself failed.
+main.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-load-again]");
+  if (!button || button.getAttribute("aria-disabled") === "true") return;
+  button.setAttribute("aria-disabled", "true");
+  await route();
+  // The button went with the old page; when it failed again there is a new one.
+  if (document.activeElement !== document.body) return;
+  (view.querySelector("[data-load-again]") || main).focus({ preventScroll: true });
+});
 document.documentElement.dataset.started = "1"; // boot.js: from here the app reports by itself
 const begin = () => start().catch((error) => {
   if (error.signin) return drawn === null ? showSignin() : closePage();
   // Never an empty page: say that it failed, and leave the reason in the console.
   console.error(error);
-  view.innerHTML = figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`);
+  view.innerHTML = notLoaded(t);
 });
 // A link opened in a tab where MVD is already open changes only the fragment, so the
 // hashchange handler redeems it too before drawing the page.

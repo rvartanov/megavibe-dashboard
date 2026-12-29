@@ -14,5 +14,11 @@ export const figure = (size = 72) => `<span class="mvd-figure">${both("app-icon"
 // A whole page that is empty or could not load: the figure above what the page says.
 export const figurePage = (html) => `<div class="mvd-figure-page">${figure()}${html}</div>`;
 
+// Something could not be read. The button reads the page again (app.js listens for it).
+// more: markup after the words, such as a link.
+const again = (t) => `<button class="ds-btn" type="button" data-load-again>${esc(t("error.again"))}</button>`;
+export const notLoaded = (t, words = t("error.load"), more = "") =>
+  figurePage(`<p class="ds-callout ds-callout--danger" role="alert"><span>${esc(words)}${more}</span></p>${again(t)}`);
+
 export const partOf = (t) =>
   `<a class="mvd-part-of" href="https://megavibe.nl">${both("megavibe-mark", 20)}<span>${esc(t("brand.part_of"))}</span></a>`;

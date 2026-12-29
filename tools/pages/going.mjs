@@ -87,6 +87,24 @@ try {
   assert.equal(await page.title(), "Notifications · MegaVibe Dashboard");
   await page.unrouteAll({ behavior: "wait" });
 
+  // A page that could not load is read again with its button, which keeps the keyboard.
+  let broken = true;
+  await page.route("**/api/monitoring/status", (route) => (broken ? route.abort() : route.continue()));
+  await page.route("**/api/tasks/boards", (route) => (broken ? route.abort() : route.continue()));
+  for (const [hash, there] of [["#/tasks", "Tasks"], ["#/monitoring", "Monitoring"]]) {
+    broken = true;
+    await go(page, hash);
+    const again = page.locator("main [data-load-again]");
+    await again.waitFor();
+    await again.press("Enter");
+    await page.waitForFunction(() => document.activeElement.matches("[data-load-again]:not([aria-disabled=true])"));
+    broken = false;
+    await again.press("Enter");
+    await heading(page, there);
+    await again.waitFor({ state: "detached" });
+  }
+  await page.unrouteAll({ behavior: "wait" });
+
   // The session ends while somebody writes: signed in again, the text is there and is saved.
   await go(page, "#/docs?view=log");
   await page.locator("main details summary, main [aria-controls=wiki-log-new]").first().click();
