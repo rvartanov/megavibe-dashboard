@@ -433,7 +433,25 @@ def test_every_script_of_the_page_has_the_address_of_the_release(client: TestCli
     assert {"app.js", "app.css", "boot.js", "approvals.js", "ds/js/nav.js"} <= names
     for path, text in found.items():
         # Also a worklet or a style named in a script.
-        assert not re.search(r"""["'`]/static/(?!v-)[^"'`]+\.(?:js|css)["'`]""", text), path
+        assert not re.search(r"""["'`]/static/(?!v-)[^"'`]+\.(?:js|css|json)["'`]""", text), path
+
+
+def test_the_texts_of_a_page_are_one_file_per_language_of_this_release(client: TestClient) -> None:
+    app = client.get("/static/app.js").text
+    texts = {}
+    for language in ("en", "nl"):
+        path = f"{Release(STATIC).base}i18n/{language}.json"
+        assert f'"{path}"' in app
+        answer = client.get(path, headers={"Accept-Encoding": "gzip"})
+        assert "immutable" in answer.headers["cache-control"]
+        assert answer.headers["content-encoding"] == "gzip"
+        assert answer.headers["content-type"].startswith("application/json")
+        texts[language] = answer.json()
+        assert catalogue(language).items() <= texts[language].items()
+        assert texts[language]["shell.menu"]  # the design system's own
+    # A page loads one of them, so neither may lack a text.
+    assert texts["en"].keys() == texts["nl"].keys()
+    assert all(texts["nl"].values())
 
 
 def test_scripts_travel_packed_and_answers_of_the_api_never_do(client: TestClient) -> None:

@@ -64,6 +64,9 @@ async function json(url, options = {}) {
     if (!options.headers?.["MVD-Background"] && asker && me?.id === asker && session === signIns) expired();
     throw Object.assign(new Error("signin"), { signin: true });
   }
+  // Also what waits for an approval, and what is said to have failed, may have changed the lists.
+  // Opening a thread with the Concierge marks its answers as read.
+  if ((options.method && options.method !== "GET") || url.startsWith("/api/concierge/threads/")) steppedAt = performance.now();
   if (response.status === 202) {
     // Accepted but not done: the change waits for a person's approval. Never treat it as
     // success, so pages keep their input and say that it waits.
@@ -212,19 +215,30 @@ async function loadIcon(name) {
   return icons.get(name);
 }
 
-async function catalogs() {
-  const out = {};
-  for (const lang of ["en", "nl"]) {
-    const [shell, own] = await Promise.all([
-      fetch(`/static/ds/i18n/${lang}.json`).then((r) => r.json()),
-      fetch(`/api/ui/i18n/${lang}`).then((r) => r.json()),
-    ]);
-    out[lang] = { ...shell, ...own };
-  }
-  return out;
+// The texts of a language, those of the design system included, read when that language is used.
+// Both hold the same keys, so a page never needs the other one.
+const TEXTS = { en: "/static/i18n/en.json", nl: "/static/i18n/nl.json" };
+const catalogs = { en: {}, nl: {} };
+const loaded = new Set();
+
+async function loadTexts(lang) {
+  if (loaded.has(lang)) return;
+  const response = await fetch(TEXTS[lang]);
+  if (!response.ok) throw new Error(`no texts: ${response.status}`);
+  Object.assign(catalogs[lang], await response.json());
+  loaded.add(lang);
 }
 
-const i18n = createI18n({ catalogs: await catalogs() });
+function keptLanguage() {
+  try {
+    return localStorage.getItem("lang");
+  } catch {
+    return null; // private mode
+  }
+}
+
+await loadTexts(resolveLocale(keptLanguage(), navigator.languages));
+const i18n = createI18n({ catalogs });
 // The ways to sign in at this address (a public address has no token or link sign-in).
 const methods = await fetch("/api/core/session/methods")
   .then((r) => (r.ok ? r.json() : null))
@@ -507,24 +521,41 @@ async function showPasskeys() {
 }
 
 // The language of a person (null: follow the browser), used by the shell and every page.
-function useLanguage(code) {
-  i18n.setLocale(code || resolveLocale(null, navigator.languages));
-  if (code) return;
+let picks = 0;
+let picked = i18n.locale; // also while its texts are still on their way
+
+// False: another one was picked while the texts of this one were read.
+async function useLanguage(code) {
+  picks += 1;
+  const mine = picks;
+  const lang = resolveLocale(code, code ? [] : navigator.languages);
+  picked = lang;
+  try {
+    await loadTexts(lang);
+  } catch (error) {
+    if (mine !== picks) return false;
+    picked = i18n.locale;
+    throw error;
+  }
+  if (mine !== picks) return false;
+  i18n.setLocale(lang);
+  if (code) return true;
   // The design system keeps every choice in this browser; following it means keeping none.
   try {
     localStorage.removeItem("lang");
   } catch {
     /* private mode */
   }
+  return true;
 }
 
 // Draws the shell and the page in the picked language at once, then keeps it on the account.
 async function chooseLanguage(code) {
-  useLanguage(code);
-  account.draw();
-  concierge.refresh();
   let said = "account.language.saved";
   try {
+    if (!await useLanguage(code)) return;
+    account.draw();
+    concierge.refresh();
     await json("/api/core/account/language", { method: "PUT", body: JSON.stringify({ language: code }) });
     me.language = code;
   } catch (error) {
@@ -532,6 +563,7 @@ async function chooseLanguage(code) {
     said = "account.language.not_saved";
   }
   await route();
+  countNow(); // its words are in the language too
   const status = document.getElementById("language-status");
   if (status) status.textContent = t(said);
 }
@@ -700,9 +732,13 @@ async function renderNav(menu) {
 // How much waits for you, on the Reception entry of the menu (waiting.js says what counts).
 // A count that was still being read when a newer one came is dropped.
 let counted = 0;
+let countedAt = 0;
+let steppedAt = 0; // when something was last done here, which can change the count
+const COUNT_AGAIN_MS = 30_000;
 
 function showCount(count) {
   counted += 1;
+  countedAt = performance.now();
   for (const link of document.querySelectorAll('.ds-domains a[data-page="reception"]')) {
     link.querySelector(".mvd-count")?.remove();
     if (count) link.insertAdjacentHTML("beforeend", `<span class="mvd-count"><span aria-hidden="true">${count > 99 ? "99+" : count}</span><span class="ds-visually-hidden">${esc(t("nav.waiting", { count }))}</span></span>`);
@@ -713,8 +749,17 @@ function showCount(count) {
 let waiting = null;
 const live = keepLive({
   json,
-  // Before the sign-in there is nothing to keep up to date.
-  changed: () => (!me ? null : waiting?.connected() ? waiting.refresh(inBackground(json)) : countWaiting(inBackground(json))),
+  changed: () => {
+    if (!me) return null; // before the sign-in there is nothing to keep up to date
+    if (waiting?.connected()) {
+      const list = waiting;
+      // Left while it was read: nothing was counted then, so that is done at the next look.
+      return list.refresh(inBackground(json)).then((done) => (list.connected() ? done : false));
+    }
+    // On another page only the number is seen, so what others do is counted now and then.
+    if (steppedAt < countedAt && performance.now() - countedAt < COUNT_AGAIN_MS) return false;
+    return countWaiting(inBackground(json));
+  },
   state: (name) => { if (waiting?.connected()) waiting.state(name); },
   released: keepRelease({ t, box: document.getElementById("new-release") }),
 });
@@ -722,8 +767,16 @@ const live = keepLive({
 async function countWaiting(read = json) {
   counted += 1;
   const mine = counted;
+  const from = performance.now(); // a step taken while it is read may not be in it
   const lists = await loadWaiting(read, await read("/api/core/me"));
-  if (mine === counted) showCount(waitingCount(lists));
+  if (mine !== counted) return;
+  showCount(waitingCount(lists));
+  countedAt = from;
+}
+
+// Right away, unless the Reception has just read the same lists.
+function countNow() {
+  if (!waiting?.connected()) countWaiting().catch(() => null);
 }
 
 function showUnknown() {
@@ -813,8 +866,6 @@ async function route() {
   // The link that was followed is gone with its page: go on reading at the new one.
   else if (another && document.activeElement === document.body) main.focus({ preventScroll: true });
   told = "";
-  // The Reception has just read the same lists.
-  if (page !== "reception") countWaiting().catch(() => null);
   return read;
 }
 
@@ -949,11 +1000,13 @@ async function start() {
   me = person;
   signIns += 1;
   pageFor(person.id);
-  useLanguage(person.language);
+  // Without them (MVD was updated meanwhile) the page goes on in the language it has.
+  await useLanguage(person.language).catch((error) => console.error(error));
   await renderNav(menu);
   setSignedIn(person, menu);
   i18n.apply(document);
   if (!putBack(person)) await route();
+  countNow();
 }
 
 // A one-time sign-in link carries its secret in the fragment (never sent to a server).
@@ -982,7 +1035,7 @@ const concierge = bindConcierge();
 const tools = bindPageTools({ box: document.getElementById("page-tools"), main, t, page: pageNow, redraw: route });
 const account = bindAccountMenu({
   i18n,
-  onLanguage: chooseLanguage,
+  onLanguage: (code) => { if (code !== picked) chooseLanguage(code); },
   onSignOut: signOut,
 });
 document.documentElement.dataset.started = "1"; // boot.js: from here the app reports by itself
