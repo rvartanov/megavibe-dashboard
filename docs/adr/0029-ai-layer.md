@@ -38,7 +38,7 @@ nobody answers. Whoever has a plan elsewhere or a model of their own cannot use 
    | GatewaySynergy | address and key | what that gateway says, else unknown | 5 |
    | Another address with the OpenAI API (Ollama too) | address, key if it asks for one | what the maintainer fills in | 2 |
    | Claude Code on the machine | its own sign-in there | the plan | 5 |
-   | Muse | its own pairing | the account there | 5 |
+   | Muse | sign in at a server that already talks with it | the account there | 5 |
 
 5. **Models come from the provider,** when the page asks, and so do the levels of thinking where it tells them. Never a list in the code.
    A saved model that left the list stays chosen, with a word about it. Only when there is no list is there a field to type in, with why.
@@ -66,33 +66,39 @@ nobody answers. Whoever has a plan elsewhere or a model of their own cannot use 
    - *Muse* is a choice for the Concierge and other functions, also as the fallback. It takes no functions of MVD: its tools belong to a paired
      device and not to a chat. So MVD writes the tools it offers in the question, and Muse answers in one fixed form which one it wants. MVD
      checks that form strictly, runs the tool itself with exactly the rights and approvals of the Concierge, and sends the result back. What
-     does not fit exactly is not run. The form is one JSON object: one tool with its arguments, or the answer. A small trial on 29-12-2026 with
-     two made-up tools kept to it 15 times out of 15. Many tools and long conversations were not tried. The approvals
-     are those of the Concierge, the same as with every provider. Once Muse reported
-     work of its own that nobody had asked for, so the tools get names that are clearly of MVD (`mvd_...`).
+     does not fit exactly is not run. A small trial on 29-12-2026 with two made-up tools kept to the form 15 times out of 15. Many tools and long
+     conversations were not tried. Once Muse reported work of its own that nobody had asked for, so the tools get names that are clearly of
+     MVD (`mvd_...`).
+     *Only for the maintainer's own questions.* A side chat remembers, so in one that everybody shares somebody could hear what only another may
+     see, without any tool of MVD being used. The terms allow personal use only as well. For anybody else, and for work that the
+     Concierge starts by itself, Muse is not available, neither as the first choice nor as the fallback, and the page says so.
      *The way there* is an MCP server of the maintainer's own that already talks with Muse, so MVD needs no pairing and no key of Muse. MVD signs
-     in there with OAuth as a client of its own that the maintainer allows once and can end there. The address is a setting (https, or the
-     private network), the tokens are in the vault and belong to that address. MVD uses only four of its tools: the list of chats, whether one
-     exists, ask, and the history of the chosen chat. It never reads the history of another, and gives none of those tools to a model.
-     Each renewal gives a new pair of tokens and ends the old one: one process at a time renews, the new pair is in the vault before it is used,
-     and MVD renews now and then without use too. When a pair is lost the card asks the maintainer to sign in again. The sign-in there must
-     reach only the chosen chat; until that server can limit it so, MVD is not connected. What others write in that chat MVD cannot hold
-     back, so the page advises a chat that only MVD uses.
-     *The side chat* is a setting that the maintainer picks from the names in that server's list; MVD shows names only. The choice never changes by
-     itself, not after a restart, an update or a fault. Without one Muse cannot be used, and MVD does not make one silently. MVD asks first
-     whether the chat is still there: only a clear "no" means it is gone, and then nothing is sent and the maintainer chooses another; no clear
-     answer is a fault like any other. Never the main chat.
-     *An answer can take longer than that server waits.* Then MVD looks in the history of that chat for the answer after its own message, for a few
-     minutes, and never sends the question again.
-     *One question at a time* goes to a side chat, for an answer does not say which question it belongs to. A message of which nobody knows
-     whether it arrived is not sent again to Muse. Another model may take the question over while MVD has not done anything for it yet.
-     *Text from outside*, such as a report or a mail that the Concierge found, goes to Muse as to every provider (the maintainer's choice), and
-     stands in the question marked as data, not as an order.
+     in there with OAuth as a client of its own: a code with PKCE and a checked `state`, one exact address to come back to, and every address of
+     the sign-in on the server that the maintainer filled in. Only a person with a fresh strong sign-in starts or ends it. The address is a
+     setting (https), the tokens are in the vault and belong to that address. Each renewal gives a new pair and ends the old one: one
+     process at a time renews and reads the pair again first, the new pair is in the vault before it is used, and MVD renews now and then
+     without use too. When a pair is lost the card asks the maintainer to sign in again. MVD uses only four tools of that server: the list of
+     chats, whether one exists, ask, and the history of the chosen chat. No model gets those.
+     *The side chat* is chosen twice: at the sign-in the maintainer ticks on that server which chats MVD may use, and then picks one of those by
+     its name in MVD. That server gives no main chat. The choice never changes by itself, not after a restart, an update or a fault. Without one
+     Muse cannot be used, and MVD does not make one silently. MVD asks first whether the chat is still there: only a clear "no" means it is
+     gone, and then nothing is sent and the maintainer chooses another; no clear answer is a fault like any other. What others write in that
+     chat MVD cannot hold back, so the page advises a chat that only MVD uses.
+     *An answer belongs to its question by a code.* Muse does not say to which message it answers, so every question has a new random code that must
+     stand in the answer. Anything without the code of now, such as a late answer to the question before, is not shown and not run.
+     One question at a time goes to a chat.
+     *An answer can take longer than that server waits.* Then MVD looks in the history of that chat for the answer with its code, for a few
+     minutes, and never sends the question again. The same when nobody knows whether the question arrived. After that the fallback goes on
+     as decision 15 says: what was done is in the conversation, and Muse does nothing in MVD by itself.
+     *Text from outside*, such as a report or a mail that the Concierge found, goes to Muse as to every provider (the maintainer's choice). It
+     stands in the question as data, written as JSON so that it cannot end its own part. Other providers get instructions and results
+     apart; Muse gets one text, and it has tools of its own that MVD can only ask it to leave alone. That is an exception to ADR 0023, which rests
+     no safety on instructions to a model. It holds for what Muse may do on its own side; what happens in MVD is still guarded by MVD.
+     *What it costs* is unknown, and it picks the model itself. It counts as a plan for decision 14 and not in dollars; the number of answers per
+     hour limits it.
      *What the page says at the choice:* questions and what the Concierge found go to Meta and stay in the side chat; Muse can remember in one
-     conversation what was said in another; its use is unknown and it picks the model itself. MVD asks it to leave its own tools alone but
-     cannot enforce that, and text from outside in what was found could lead it to use them on the paired device. "Stop waiting" does not stop
-     the work there.
-     The terms allow personal, non-commercial use.
+     conversation what was said in another; it can do things in its own surroundings, which MVD cannot prevent; and "stop waiting"
+     does not stop the work there.
 
 ### Choosing
 
