@@ -565,7 +565,8 @@ export async function showSettings(ctx) {
 
   // Which fields count, and which models there are, follows from the provider that is chosen.
   for (const form of root.querySelectorAll("form[data-save]")) showChosen(form);
-  const models = (form) => { for (const field of form.querySelectorAll('[data-kind="model"]')) fillModels(ctx, field); };
+  const filling = new WeakMap(); // the list of models that a card still waits for
+  const models = (form) => { for (const field of form.querySelectorAll('[data-kind="model"]')) filling.set(form, fillModels(ctx, field)); };
   root.addEventListener("change", (event) => {
     const form = event.target.closest("form[data-save]");
     if (!form || !event.target.closest('[data-kind="choice"]')) return;
@@ -592,6 +593,13 @@ export async function showSettings(ctx) {
   // typed, on its own (the server keeps a secret apart). That order matters: a new server address
   // removes the saved password, and the one typed with it must come after.
   const saveCard = async (form) => {
+    // Until its list is there, the model on the card can be one of the provider before.
+    const submit = form.querySelector('[type="submit"]');
+    if (submit.disabled) return null;
+    submit.disabled = true;
+    for (let now; now !== filling.get(form);) await (now = filling.get(form));
+    submit.disabled = false;
+    if (!form.isConnected) return null;
     const { topic } = form.closest("[data-topic]").dataset;
     const part = form.closest("[data-more]") ? "[data-more] " : "";
     const fields = [...form.querySelectorAll("[data-kind]")].filter((field) => !field.hidden);

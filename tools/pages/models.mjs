@@ -17,7 +17,11 @@ try {
     openai: { models: [{ id: "big", name: "Big", levels: [] }, { id: "small", name: "Small", levels: ["low", "high"] }], why: "", first: "" },
     compatible: { models: [], why: "no_list", first: "" },
   };
-  await page.route("**/api/ai/models?*", (route) => route.fulfill({ json: lists[new URL(route.request().url()).searchParams.get("provider")] }));
+  let hold = null;
+  await page.route("**/api/ai/models?*", async (route) => {
+    await hold;
+    await route.fulfill({ json: lists[new URL(route.request().url()).searchParams.get("provider")] });
+  });
   let sent = null;
   await page.route("**/api/core/settings", (route) => {
     if (route.request().method() !== "PATCH") return route.fallback();
@@ -67,6 +71,24 @@ try {
   // Drawn again, with what was saved next to the button. (The made-up answer kept nothing.)
   await card.locator(".mvd-settings__save .mvd-settings__said").filter({ hasText: "How much it thinks" }).waitFor();
   assert.deepEqual(sent, { "concierge.ai.provider": "openai", "concierge.ai.model": "small", "concierge.ai.level": "high" });
+
+  // Saved before the list is there: Save waits, and the model of the other provider does not go along.
+  await provider.selectOption("anthropic");
+  await said.filter({ hasText: "Save first" }).waitFor();
+  await model.fill("claude-made-up");
+  let go;
+  hold = new Promise((resolve) => { go = resolve; });
+  sent = null;
+  await provider.selectOption("openai");
+  const save = card.locator("form[data-save] button[type=submit]").first();
+  await save.click();
+  await page.waitForTimeout(300);
+  assert.equal(sent, null);
+  assert.equal(await save.isDisabled(), true);
+  hold = null;
+  go();
+  await card.locator(".mvd-settings__save .mvd-settings__said").filter({ hasText: /\S/ }).waitFor();
+  assert.deepEqual(sent, { "concierge.ai.provider": "openai" });
 
   // Without a list the name is typed.
   await provider.selectOption("compatible");
