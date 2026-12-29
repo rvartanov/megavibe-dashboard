@@ -35,10 +35,16 @@ export function bindPageTools({ box, main, t, page, redraw }) {
   let at = null;
   let touched = new WeakSet();
 
-  main.addEventListener("input", (event) => { touched.add(event.target); });
-  // What went along with the last form that was sent: saved when its step worked.
+  // The form that was just sent, for the request it makes, and whether a step worked since the
+  // person last did something: then a page that goes to another address does so by itself.
   let sent = [];
-  main.addEventListener("submit", (event) => { sent = [...event.target.elements].filter((field) => touched.has(field)); }, { capture: true });
+  let worked = false;
+  const acts = () => { sent = []; worked = false; };
+  main.addEventListener("input", (event) => { touched.add(event.target); worked = false; });
+  for (const act of ["click", "keydown"]) document.addEventListener(act, acts, { capture: true });
+  main.addEventListener("submit", (event) => {
+    sent = [...event.target.elements].filter((field) => touched.has(field)).map((field) => ({ field, text: field.value }));
+  }, { capture: true });
   // What would be gone after drawing again: text not saved yet, or a key shown only once.
   const loses = () => [...main.querySelectorAll("input, textarea, select, code.mvd-secret")].some((field) =>
     (touched.has(field) && field.value !== "") || ((field.readOnly || field.matches("code")) && visible(field)));
@@ -82,15 +88,23 @@ export function bindPageTools({ box, main, t, page, redraw }) {
       show();
     },
     /** Another page is being drawn: no time until it is there. */
-    leave() { at = null; touched = new WeakSet(); warning.textContent = ""; box.hidden = WITHOUT.has(page()); show(); },
+    leave() { at = null; touched = new WeakSet(); sent = []; warning.textContent = ""; box.hidden = WITHOUT.has(page()); show(); },
     hide() { box.hidden = true; },
     /** The page of before the sign-in is there again, with what was typed. */
     back() { box.hidden = WITHOUT.has(page()); show(); },
-    /** A step on this page worked, or did not: what its form held is saved, or not yet. */
-    stepped(worked) {
-      for (const field of sent) if (worked) touched.delete(field); else touched.add(field);
-      if (!worked) sent = [];
+    /** A request goes out: what the form that makes it holds, for saved(). */
+    sending() {
+      const held = sent;
+      sent = [];
+      return held;
     },
+    /** That request worked: its text is saved, but not what was typed since. */
+    saved(held) {
+      worked = true;
+      for (const { field, text } of held) if (field.value === text) touched.delete(field);
+    },
+    /** Whether a page that goes to another address now does so by itself, after its step. */
+    goesOn: () => worked,
     /** Whether leaving would lose text. Not what only looks something up, a code of the moment,
         or a form that keeps its own draft. */
     unsaved: () => [...main.querySelectorAll("input, textarea")].some((field) =>

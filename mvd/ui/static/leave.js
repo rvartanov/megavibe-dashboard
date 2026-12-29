@@ -49,8 +49,16 @@ function question(t) {
   });
 }
 
-/** t: texts. unsaved(): whether the page holds text that would be gone. */
-export function bindLeaving({ t, unsaved }) {
+/** Text that is put back in a field after a new drawing counts as typed, like before it. */
+export function typeAgain(field, text) {
+  field.value = text;
+  if (text) field.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+/** t: texts. unsaved(): whether the page holds text that would be gone. goesOn(): whether the page
+    itself goes on now, after a step that worked. Returns a function that asks the question for
+    something else that loses the text: resolves to whether that may go on. */
+export function bindLeaving({ t, unsaved, goesOn }) {
   number();
   let asking = false;
   let undone = null; // called when the step that was not wanted yet is undone
@@ -58,29 +66,38 @@ export function bindLeaving({ t, unsaved }) {
 
   // First of all listeners, so nothing on the page hears of a step that is undone.
   window.addEventListener("hashchange", (event) => {
+    const to = history.state?.mvd;
+    const known = Number.isInteger(to);
     if (undone) {
       event.stopImmediatePropagation();
-      undone();
+      // More steps were on their way: back again until this page is the one in the history.
+      if (to === here) undone(); else history.go(known ? here - to : -1);
       return;
     }
-    const to = history.state?.mvd;
-    if (allowed || !Number.isInteger(to) || to === here || !unsaved()) {
+    // Left over from quick steps that are undone already: this page stands there as it was.
+    if (event.isTrusted && to === here) {
+      event.stopImmediatePropagation();
+      return;
+    }
+    // An entry without a number is new: a typed address, or the page that goes to another one.
+    if (allowed || to === here || (!known && (replacing || goesOn())) || !unsaved()) {
       allowed = false;
       number();
       return;
     }
     event.stopImmediatePropagation();
     const back = new Promise((resolve) => { undone = resolve; }).then(() => { undone = null; });
-    history.go(here - to);
+    const steps = known ? to - here : 1;
+    const address = location.hash;
+    history.go(-steps);
     if (asking) return;
     asking = true;
-    const steps = to - here;
     question(t).then(async (go) => {
       asking = false;
       await back;
       if (!go) return;
       allowed = true;
-      history.go(steps);
+      if (known) history.go(steps); else location.hash = address;
     });
   }, { capture: true });
 
@@ -96,9 +113,20 @@ export function bindLeaving({ t, unsaved }) {
     asking = true;
     question(t).then((go) => {
       asking = false;
-      if (go) location.hash = to.hash;
+      if (!go) return;
+      allowed = true;
+      location.hash = to.hash;
     });
   });
 
   window.addEventListener("beforeunload", (event) => { if (!freely && unsaved()) event.preventDefault(); });
+
+  return async () => {
+    if (!unsaved()) return true;
+    if (asking) return false;
+    asking = true;
+    const go = await question(t);
+    asking = false;
+    return go;
+  };
 }

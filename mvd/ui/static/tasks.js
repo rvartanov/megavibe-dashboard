@@ -9,6 +9,7 @@ import { esc } from "/static/ds/js/nav.js";
 import { actorName, agentShown, roleShown } from "/static/actor.js";
 import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 import { CASE_ICONS, caseTitle, casesSection, loadCases } from "/static/cases.js";
+import { typeAgain } from "/static/leave.js";
 
 const API = "/api/tasks";
 const PAGE = "#/tasks";
@@ -165,7 +166,7 @@ function putBack(main, kept) {
     const el = found?.elements[name];
     if (!el) continue;
     if (box) el.checked = value;
-    else el.value = value;
+    else typeAgain(el, value);
     const fold = found.closest("details");
     if (fold) fold.open = true;
     if (found.hidden) main.querySelector("[data-add]").click();

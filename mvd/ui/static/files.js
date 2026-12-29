@@ -102,7 +102,7 @@ function uploadName(file) {
 export async function uploadFile(ctx, file, limits) {
   if (file.size > limits.max_mb * MB) throw Object.assign(new Error("413"), { status: 413, detail: { code: "file", limit: limits.max_mb } });
   const headers = { "Content-Type": "application/octet-stream", "MVD-File-Name": uploadName(file) };
-  return (await ctx.json(FILES, { method: "POST", body: file, headers })).file;
+  return (await ctx.json(FILES, { method: "POST", body: file, headers, aside: true })).file;
 }
 
 // Uploads what is picked, one after the other, and keeps the list. ``pasteInto`` is a text

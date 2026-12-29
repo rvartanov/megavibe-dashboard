@@ -115,6 +115,7 @@ try {
   await writing.locator("form[data-log-add] textarea").fill("Not for the Concierge");
   await context.clearCookies();
   await go(writing, "#/concierge?view=conversations");
+  await writing.locator("dialog [data-leave]").click(); // it asks first: the text is not saved
   await writing.locator(".mvd-signin").waitFor();
   assert.equal(await draft(writing), null);
   await context.addCookies(cookies);
@@ -123,6 +124,7 @@ try {
   await writing.locator(".mvd-concierge-new textarea").fill("For the Concierge");
   await context.clearCookies();
   await go(writing, "#/concierge?view=conversations&again=1");
+  await writing.locator("dialog [data-leave]").click(); // it asks first: the text is not saved
   await writing.locator(".mvd-signin").waitFor();
   assert.equal(await draft(writing), null, "left for another address");
   await context.addCookies(cookies);

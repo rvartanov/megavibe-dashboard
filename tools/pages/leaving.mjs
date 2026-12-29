@@ -109,6 +109,66 @@ try {
   await heading("Reception");
   assert.equal(await question.count(), 0);
 
+  // An address that is typed, or that a script goes to, asks as well: stay, and go after all.
+  await go(LOG);
+  await field.waitFor({ state: "attached" });
+  await write("Not saved yet");
+  await go("#/push");
+  await question.locator("[data-stay]").click();
+  assert.equal(hash(), LOG);
+  assert.equal(await field.inputValue(), "Not saved yet");
+
+  // Several quick steps back: one question, and the page with its text stays.
+  await page.evaluate(async () => {
+    for (let step = 0; step < 3; step += 1) {
+      history.back();
+      await new Promise((done) => { setTimeout(done, 8); });
+    }
+  });
+  await question.waitFor();
+  await page.waitForTimeout(400);
+  assert.equal(await question.count(), 1);
+  assert.equal(hash(), LOG);
+  await question.locator("[data-stay]").click();
+  assert.equal(await field.inputValue(), "Not saved yet");
+  await page.evaluate(() => { history.back(); history.back(); });
+  await question.waitFor();
+  await page.waitForTimeout(400);
+  await question.locator("[data-stay]").click();
+  assert.equal(hash(), LOG);
+  assert.equal(await field.inputValue(), "Not saved yet");
+
+  // What waits for an approval is not saved yet, and another step after it changes nothing.
+  const waits = { status: 202, json: { detail: { status: "approval_required", approval: "made-up" } } };
+  await page.route("**/api/docs/log", (route) => (route.request().method() === "POST" ? route.fulfill(waits) : route.fallback()), { times: 1 });
+  await page.locator("form[data-log-add] button[type=submit]").click();
+  await page.waitForTimeout(300);
+  await go("#/push");
+  await question.locator("[data-leave]").click();
+  await heading("Notifications");
+
+  // An answer that stays when the page draws itself again is still not saved.
+  await go("#/conversations");
+  await page.locator("main a").filter({ hasText: "A made-up subject" }).first().click();
+  const reply = page.locator(".mvd-conv-reply textarea");
+  await reply.fill("Half an answer");
+  await page.locator("[aria-controls=conv-member]").click();
+  await page.locator(".mvd-conv-member [name=member]").fill("nobody-here");
+  await page.route("**/api/communication/conversations/*/members", (route) => route.fulfill({ status: 200, json: {} }), { times: 1 });
+  await page.locator(".mvd-conv-member button[type=submit]").click();
+  await page.locator("#conv-status").filter({ hasText: /./ }).waitFor();
+  assert.equal(await reply.inputValue(), "Half an answer");
+  await page.locator('.ds-domains a[data-page="reception"]').first().click();
+  await question.locator("[data-stay]").click();
+  assert.equal(await reply.inputValue(), "Half an answer");
+
+  // Sent: a page that goes on by itself, or a link after it, asks nothing.
+  await page.locator(".mvd-conv-reply button[type=submit]").click();
+  await page.locator("main li").filter({ hasText: "Half an answer" }).first().waitFor();
+  await page.locator('.ds-domains a[data-page="reception"]').first().click();
+  await heading("Reception");
+  assert.equal(await question.count(), 0);
+
   assert.deepEqual(problems, []);
   console.log(`${name} leaving a page: 0 problems`);
 } finally {

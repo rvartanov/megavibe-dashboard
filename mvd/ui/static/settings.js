@@ -11,6 +11,7 @@ import { esc } from "/static/ds/js/nav.js";
 import { figure, partOf } from "/static/brand.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 import { iconSvg } from "/static/ds/js/icons.js";
+import { typeAgain } from "/static/leave.js";
 
 const API = "/api/core/settings";
 const MANAGE = "core.settings.manage";
@@ -247,7 +248,7 @@ function keepTyped(root, saved) {
       const field = fresh.querySelector(`[data-kind][data-key="${CSS.escape(key)}"]`);
       if (!field) continue;
       if (Array.isArray(value)) for (const box of field.querySelectorAll('input[name="person"]')) box.checked = value.includes(box.value);
-      else field.querySelector('[name="value"]').value = value;
+      else typeAgain(field.querySelector('[name="value"]'), value);
       // A password typed before still replaces the saved one.
       const replaces = field.querySelector("[data-replaces]");
       if (replaces) replaces.hidden = value === "";
