@@ -92,8 +92,13 @@ def models(key: str) -> list[Listed]:
         Listed(name, str(rows[name].get("name") or name)[:200], _levels(rows[name]))
         for name in wire.names(found)
         # One without a price of its own picks another model for each question.
-        if str((rows[name].get("pricing") or {}).get("prompt")) != "-1"
+        if _price(rows[name]) != "-1"
     ]
+
+
+def _price(row: Mapping[str, Any]) -> str:
+    prices = row.get("pricing")
+    return str(prices.get("prompt")) if isinstance(prices, Mapping) else ""
 
 
 def _levels(row: Mapping[str, Any]) -> tuple[str, ...]:

@@ -241,6 +241,9 @@ class Layer:
             try:
                 return its(level)
             except ModelError as exc:
+                if exc.code == "model_missing" and choice.provider == OPENROUTER:
+                    # It says the same when nobody fits what MVD asks of a provider.
+                    raise ModelError("no_provider", free=exc.free) from None
                 if exc.code != "refused":
                     raise
                 # Somebody before the model did not want the question: the same as when it says so.

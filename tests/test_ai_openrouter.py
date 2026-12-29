@@ -11,15 +11,17 @@ from typing import Any
 import httpx
 import pytest
 from test_ai_providers import ASKED, SYSTEM, TOOLS, stream
-from test_concierge_ai import core
+from test_concierge_ai import _agent, _ask, _on, _person, _said, client, core, maintainer
 
 from mvd.ai import openai_models, openrouter, wire
-from mvd.ai.layer import Layer
-from mvd.concierge.ai import OPENROUTER, PROVIDERS
-from mvd.core.aiport import Answer, Choice, ModelError
+from mvd.ai.layer import ADDRESS, CENTS_IN, CENTS_OUT, Layer
+from mvd.concierge import runner
+from mvd.concierge.ai import FALLBACK, FALLBACK_MODEL, MODEL, OPENROUTER, PROVIDER, PROVIDERS
+from mvd.core.aiport import Answer, Choice, ModelError, as_given, size
 from mvd.core.context import Core
+from mvd.core.identity import Principal
 
-__all__ = ["core"]
+__all__ = ["client", "core", "maintainer"]
 
 KEY = "made-up-openrouter-key"
 BIG = "maker/big"
@@ -29,12 +31,15 @@ END = {"choices": [{"delta": {"content": ""}, "finish_reason": "stop"}]}
 class Router:
     def __init__(self) -> None:
         self.sent: list[httpx.Request] = []
-        self.pages: dict[str, tuple[int, Any]] = {}
+        self.pages: dict[str, tuple[int, Any]] = {"/chat/completions": (500, {})}
+        self.turns: list[tuple[int, Any]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         request.read()
         self.sent.append(request)
-        status, said = self.pages[request.url.path.removeprefix("/api/v1")]
+        status, said = self.pages[request.url.path.removeprefix("/api").removeprefix("/v1")]
+        if self.turns and request.method == "POST":
+            status, said = self.turns.pop(0)
         raw = said if isinstance(said, bytes) else json.dumps(said).encode()
         return httpx.Response(status, stream=httpx.ByteStream(raw))
 
@@ -154,7 +159,7 @@ def test_the_thoughts_go_back_with_the_results(core: Core, router: Router) -> No
     [
         (401, {}, "key_refused"),
         (402, {}, "provider_limit"),
-        (404, {}, "model_missing"),
+        (404, {}, "no_provider"),
         (429, {}, "provider_busy"),
         (503, {}, "provider_busy"),
         (500, {}, "provider_down"),
@@ -190,6 +195,7 @@ def test_its_list(core: Core, router: Router) -> None:
         {"id": "maker/old", "name": "Old", "created": 1, "pricing": {"prompt": "0.1"}},
         {"id": BIG, "name": "Maker: Big", "created": 2, "reasoning": thinks},
         {"id": "openrouter/auto", "created": 3, "pricing": {"prompt": "-1"}},
+        {"id": "maker/odd", "pricing": "free"},
         {"id": 5},
         "x",
     ]
@@ -198,6 +204,7 @@ def test_its_list(core: Core, router: Router) -> None:
     assert [(m.id, m.name, m.levels) for m in found] == [
         (BIG, "Maker: Big", ("low", "high", "max")),
         ("maker/old", "Old", ()),
+        ("maker/odd", "maker/odd", ()),
     ]
     assert router.sent[0].url.params["supported_parameters"] == "tools"
 
@@ -224,3 +231,40 @@ def test_without_a_key_it_asks_nothing(core: Core, monkeypatch: pytest.MonkeyPat
     with pytest.raises(ModelError, match="no_key"):
         Layer(core.settings).models(OPENROUTER)
     assert asked == []
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_the_thoughts_stay_with_the_model_that_had_them(
+    core: Core, maintainer: Principal, router: Router, fails: bool
+) -> None:
+    """Through a whole conversation: back to itself after a tool, and never to the fallback."""
+    _agent(core, maintainer)
+    own = {ADDRESS: "https://ai.example.test/v1", CENTS_IN: 1, CENTS_OUT: 1}
+    chosen = {PROVIDER: OPENROUTER, MODEL: BIG, FALLBACK: "compatible", FALLBACK_MODEL: "llama"}
+    _on(core, **{**own, **chosen})
+    person = _person(core, maintainer, "person-a", "tasks.*")
+    thought = {"type": "reasoning.text", "index": 0, "text": "Hm.", "signature": "signed"}
+    call = {"id": "c1", "index": 0, "function": {"name": "concierge_cases", "arguments": "{}"}}
+    asks = stream(
+        {"choices": [{"delta": {"reasoning_details": [thought], "tool_calls": [call]}}]},
+        {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
+    )
+    says = stream({"choices": [{"delta": {"content": "Done."}, "finish_reason": "stop"}]})
+    router.turns = [(200, asks), *([(500, {})] if fails else []), (200, says)]
+    thread = _ask(core, person)
+    assert runner.run_once(core)
+    assert _said(core, thread) == ["Done."]
+    after = json.loads(router.sent[1].content)["messages"]
+    assert [m["reasoning_details"] for m in after if "reasoning_details" in m] == [[thought]]
+    if fails:
+        assert router.sent[-1].url.host == "ai.example.test"
+        assert b"reasoning_details" not in router.sent[-1].content
+
+
+def test_the_size_counts_all_that_goes_back(core: Core, router: Router) -> None:
+    part = {"type": "reasoning.text", "index": 0, "text": "Hm."}
+    router.says(
+        {"choices": [{"delta": {"content": "x" * 50_000, "reasoning_details": [part]}}]}, END
+    )
+    answer = ask(core)
+    assert size(as_given([answer.message()], answer.by)) > 50_000

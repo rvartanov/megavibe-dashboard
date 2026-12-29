@@ -51,8 +51,8 @@ def _items(messages: Sequence[Message], by: str) -> Iterable[dict[str, Any]]:
         if texts or calls:
             item: dict[str, Any] = {"role": message["role"], "content": "\n\n".join(texts)}
             own = message.get("own")
-            if own and own["by"] == by and own["content"]:
-                item.update(own["content"])
+            if by and own and own["by"] == by:
+                item["reasoning_details"] = own["content"]["reasoning_details"]
             yield {**item, "tool_calls": calls} if calls else item
 
 
@@ -101,7 +101,7 @@ def ask(
         request["reasoning_effort"] = level
     request.update(extra or {})
     return patiently(
-        lambda given_up: _request(address, key, price, request, given_up, more, cost), may_go_on
+        lambda given_up: _request(address, key, price, request, given_up, by, more, cost), may_go_on
     )
 
 
@@ -111,6 +111,7 @@ def _request(
     price: tuple[float, float] | None,
     request: Mapping[str, Any],
     given_up: threading.Event,
+    by: str,
     more: Mapping[str, str] | None,
     counted: Callable[[Any, Any], int | None] | None,
 ) -> Answer:
@@ -161,8 +162,12 @@ def _request(
         cost = None
     else:
         cost = int(tokens_in * price[0] + tokens_out * price[1]) + 1
-    own = {"reasoning_details": openrouter.join(thoughts)} if thoughts else None
-    return Answer(stop, own, text.strip(), asked, cost, tokens_in or 0, tokens_out or 0)
+    counts = (cost, tokens_in or 0, tokens_out or 0)
+    if not thoughts:  # then the blocks are all there is, for any model
+        return Answer(stop, None, text.strip(), asked, *counts)
+    # With the rest of the answer, so that its size is that of what goes back.
+    own = {"reasoning_details": openrouter.join(thoughts), "text": text, "calls": asked}
+    return Answer(stop, own, text.strip(), asked, *counts, by)
 
 
 def _add(
