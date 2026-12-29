@@ -35,7 +35,7 @@ import { showApprovals } from "/static/approvals.js";
 import { showReception } from "/static/reception.js";
 import { bindPageTools } from "/static/page_tools.js";
 import { inBackground, keepLive } from "/static/live.js";
-import { endSession, pageFor, personHeader, somebodyElse, startAgain } from "/static/page_person.js";
+import { CONCIERGE_DRAFT, endSession, keepDraft, pageFor, personHeader, somebodyElse, startAgain } from "/static/page_person.js";
 import { keepRelease, pageLeft, stepTaken } from "/static/new_release.js";
 import { loadWaiting, waitingCount } from "/static/waiting.js";
 
@@ -263,6 +263,9 @@ function closePage() {
 // The session ended while a page was open.
 function expired(keep = true) {
   if (!me) return;
+  // A message that is on its way is kept by the page itself, when it did not arrive.
+  const message = keep && pageNow() === "concierge" ? view.querySelector("form:not([data-busy]) textarea[name=text]")?.value.trim() : "";
+  if (message) keepDraft(CONCIERGE_DRAFT, message);
   kept = keep && tools.typed() && !NOT_KEPT.has(pageNow()) ? { view, who: me.id, hash: location.hash } : null;
   closePage();
 }
@@ -482,7 +485,7 @@ async function showPasskeys() {
       await showPasskeys();
       status("passkeys.added");
     } catch (error) {
-      if (error.signin) return expired();
+      if (error.signin) return; // the sign-in page is there already
       status({ 404: "passkeys.unavailable", 403: "passkeys.sign_in_again" }[error.status] || "passkeys.add_failed");
     }
   });
@@ -494,7 +497,7 @@ async function showPasskeys() {
         await showPasskeys();
         status("passkeys.removed");
       } catch (error) {
-        if (error.signin) return expired();
+        if (error.signin) return; // the sign-in page is there already
         status({ 403: "passkeys.sign_in_again", 409: "passkeys.last_method" }[error.status] || "error.load");
       }
     });
@@ -523,7 +526,7 @@ async function chooseLanguage(code) {
     await json("/api/core/account/language", { method: "PUT", body: JSON.stringify({ language: code }) });
     me.language = code;
   } catch (error) {
-    if (error.signin) return expired();
+    if (error.signin) return; // the sign-in page is there already
     said = "account.language.not_saved";
   }
   await route();
@@ -553,7 +556,7 @@ function showAccountMore() {
       if (yes) remembered.set(REMEMBER_KEY, "1");
       return yes;
     } : null;
-    showDevices(devices, { t, json, signin: expired, remember });
+    showDevices(devices, { t, json, signin: () => {}, remember });
   }
   for (const button of box.querySelectorAll("[data-pick]")) {
     button.addEventListener("click", async () => {
@@ -576,6 +579,7 @@ function sayMethods(key) {
 // state: GET /api/core/account/sign-in (password_last: there is no working passkey, so the
 // password stays until one is added).
 function showPasswordMethods(box, state) {
+  const mine = view;
   const say = (key) => { box.querySelector("[role=status]").textContent = key ? t(key) : ""; };
   const seconds = (state.totp ? 1 : 0) + (state.mail && state.email ? 1 : 0);
   // While a password is set, its last second step stays (the server refuses it too).
@@ -616,11 +620,12 @@ function showPasswordMethods(box, state) {
   const run = async (call, key) => {
     try {
       await call();
+      if (view !== mine) return; // another page is there already
       // The whole page again: a password change decides whether the last passkey may go.
       await showPasskeys();
       sayMethods(key);
     } catch (error) {
-      if (error.signin) return expired();
+      if (error.signin) return; // the sign-in page is there already
       say(error.status === 403 ? "passkeys.sign_in_again" : error.status === 409 ? "account.refused" : "error.load");
     }
   };
@@ -633,7 +638,7 @@ function showPasswordMethods(box, state) {
       const setup = await json("/api/core/account/totp", { method: "POST" });
       showTotpSetup(box, setup, state.totp);
     } catch (error) {
-      if (error.signin) return expired();
+      if (error.signin) return; // the sign-in page is there already
       say(error.status === 403 ? "passkeys.sign_in_again" : "error.load");
     }
   });
@@ -653,6 +658,7 @@ function showPasswordMethods(box, state) {
 
 // replacing: there is an authenticator now, which keeps working until this one is confirmed.
 function showTotpSetup(box, setup, replacing) {
+  const mine = view;
   const spaced = setup.secret.replace(/(.{4})/g, "$1 ").trim();
   box.querySelector(".mvd-totp").innerHTML = `${replacing ? `<p>${esc(t("account.totp.replace_pending"))}</p>` : ""}<ol>
       <li>${esc(t("account.totp.step_app"))}</li>
@@ -668,10 +674,11 @@ function showTotpSetup(box, setup, replacing) {
     const code = new FormData(event.target).get("code").trim();
     try {
       await json("/api/core/account/totp/confirm", { method: "POST", body: JSON.stringify({ code }) });
+      if (view !== mine) return;
       await showPasskeys();
       sayMethods(replacing ? "account.totp.replaced" : "account.totp.added");
     } catch (error) {
-      if (error.signin) return expired();
+      if (error.signin) return; // the sign-in page is there already
       // Next to the code: the status line at the top of the section can be out of view.
       box.querySelector(".mvd-totp-problem").textContent = t(error.status === 403 ? "passkeys.sign_in_again" : "account.totp.wrong_code");
     }
@@ -750,41 +757,44 @@ async function route() {
     return false;
   }
   const page = pageNow();
+  // An answer of before the last sign-in says nothing about the session of now.
+  const session = signIns;
+  const signin = () => { if (session === signIns) expired(); };
   tools.leave();
   live.wake();
   let read = true;
   markCurrent(document.querySelector(".ds-domains"), page);
   try {
     if (page === "reception") {
-      const list = await showReception({ main: view, t, i18n, json, icons, loadIcon, signin: expired }, showCount);
+      const list = await showReception({ main: view, t, i18n, json, icons, loadIcon, signin }, showCount);
       if (view === mine) waiting = list;
     }
     else if (page === "account" || page === "passkeys") await showPasskeys();
-    else if (page === "approvals") await showApprovals({ main: view, t, i18n, json, signin: expired });
+    else if (page === "approvals") await showApprovals({ main: view, t, i18n, json, signin });
     else if (page === "push") await showPush({ main: view, t, json });
     else if (page === "monitoring") await showMonitoring({ main: view, t, i18n, json, icons, loadIcon, confirmYou, saved, fresh: () => tools.fresh() });
-    else if (page === "who") await showWho({ main: view, t, i18n, json, icons, loadIcon, signin: expired });
-    else if (page === "roles") await showRoles({ main: view, t, i18n, json, icons, loadIcon, signin: expired });
-    else if (page === "machines") await showMachines({ main: view, t, i18n, json, icons, loadIcon, signin: expired });
-    else if (page === "domains") await showDomains({ main: view, t, i18n, json, icons, loadIcon, signin: expired });
-    else if (page === "services") await showServices({ main: view, t, i18n, json, icons, loadIcon, signin: expired });
-    else if (page === "home-devices") await showHomeDevices({ main: view, t, json, signin: expired });
+    else if (page === "who") await showWho({ main: view, t, i18n, json, icons, loadIcon, signin });
+    else if (page === "roles") await showRoles({ main: view, t, i18n, json, icons, loadIcon, signin });
+    else if (page === "machines") await showMachines({ main: view, t, i18n, json, icons, loadIcon, signin });
+    else if (page === "domains") await showDomains({ main: view, t, i18n, json, icons, loadIcon, signin });
+    else if (page === "services") await showServices({ main: view, t, i18n, json, icons, loadIcon, signin });
+    else if (page === "home-devices") await showHomeDevices({ main: view, t, json, signin });
     else if (page === "visitors") await showVisitors({ main: view, t, i18n, json });
     else if (page === "oauth") await showOAuth({ main: view, t, i18n, json, icons, loadIcon });
     else if (page === "oidc") await showOidc({ main: view, t, json, passkey: passkeysSupported() ? signInWithPasskey : null });
-    else if (page === "docs") await showWiki({ main: view, t, i18n, json, saved, signin: expired });
+    else if (page === "docs") await showWiki({ main: view, t, i18n, json, saved, signin });
     else if (page === "search") await showSearch({ main: view, t, json });
-    else if (page === "conversations") await showConversations({ main: view, t, i18n, json, icons, loadIcon, signin: expired });
-    else if (page === "tasks") await showTasks({ main: view, t, i18n, json, icons, loadIcon, signin: expired });
-    else if (page === "dropboxes") await showDropboxes({ main: view, t, json, signin: expired });
-    else if (page === "concierge") await showConcierge({ main: view, t, i18n, json, icons, loadIcon, signin: expired, stays: () => Boolean(me?.session?.remembered) });
+    else if (page === "conversations") await showConversations({ main: view, t, i18n, json, icons, loadIcon, signin });
+    else if (page === "tasks") await showTasks({ main: view, t, i18n, json, icons, loadIcon, signin });
+    else if (page === "dropboxes") await showDropboxes({ main: view, t, json, signin });
+    else if (page === "concierge") await showConcierge({ main: view, t, i18n, json, icons, loadIcon, signin, stays: () => Boolean(me?.session?.remembered) });
     else if (page === "log") await showLog({ main: view, t, i18n, json, icons, loadIcon });
-    else if (page === "settings") await showSettings({ main: view, t, json, signin: expired });
+    else if (page === "settings") await showSettings({ main: view, t, json, signin });
     else if (page === "vault") await showSecurity({ main: view, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? confirmWithPasskey : null });
     else showUnknown();
   } catch (error) {
     if (error.signin) {
-      expired();
+      signin();
       return false;
     }
     if (view !== mine) return false; // the next page is there already
@@ -975,7 +985,7 @@ const account = bindAccountMenu({
 });
 document.documentElement.dataset.started = "1"; // boot.js: from here the app reports by itself
 const begin = () => start().catch((error) => {
-  if (error.signin) return showSignin();
+  if (error.signin) return drawn === null ? showSignin() : closePage();
   // Never an empty page: say that it failed, and leave the reason in the console.
   console.error(error);
   view.innerHTML = figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`);

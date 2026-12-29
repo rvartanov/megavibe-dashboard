@@ -519,7 +519,8 @@ function bind(ctx, page) {
   });
 }
 
-async function draw(ctx, page, first) {
+// ``person``: the context for the buttons, when the page itself only reads in the background.
+async function draw(ctx, page, first, person = ctx) {
   const t = ctx.t;
   const { view } = page.route;
   // A problem page reads its own incident, which stays readable after its system left the
@@ -574,8 +575,8 @@ async function draw(ctx, page, first) {
   reopenDetails(ctx.main, opened);
   const head = ctx.main.querySelector(".mvd-mon-head");
   if (head && !first && head.textContent === before) head.removeAttribute("role");
-  bind(ctx, page);
-  if (view === "checks") bindChecksTab(ctx, () => draw(ctx, page, false));
+  bind(person, page);
+  if (view === "checks") bindChecksTab(person, () => draw(person, page, false));
   restoreFocus(ctx.main, focus);
 }
 
@@ -653,9 +654,6 @@ export async function showMonitoring(ctx) {
     if (ctx.main.querySelector("#monitoring-close:not([hidden]), #monitoring-assign:not([hidden])")) return;
     // Nor over what an import just said.
     if (ctx.main.querySelector("#monitoring-import-said:not([hidden])")) return;
-    // Only the reads: a button on the page is still pressed by a person.
-    const read = inBackground(ctx.json);
-    const json = (url, options) => (options ? ctx.json(url, options) : read(url));
-    draw({ ...ctx, json }, page, false).then(() => { if (location.hash === page.shown) ctx.fresh(); }).catch(() => {});
+    draw({ ...ctx, json: inBackground(ctx.json) }, page, false, ctx).then(() => { if (location.hash === page.shown) ctx.fresh(); }).catch(() => {});
   }, REFRESH_MS);
 }

@@ -72,10 +72,18 @@ try {
   // something in it stays in the title.
   const leaving = await open("#/settings");
   let answer;
+  let read = 0;
   const late = new Promise((resolve) => { answer = resolve; });
   await leaving.route("**/api/core/session", (route) => route.fulfill({ json: {} }));
-  await leaving.route(/\/api\/core\/(passkeys|account\/sign-in)/, async (route) => { await late; await route.continue(); });
+  await leaving.route(/\/api\/core\/(passkeys|account\/sign-in)/, async (route) => {
+    const response = await route.fetch();
+    read += 1;
+    await late;
+    await route.fulfill({ response });
+  });
   await Promise.all([leaving.waitForRequest(/\/api\/core\/passkeys/), go(leaving, "#/account")]);
+  while (read < 2) await leaving.waitForTimeout(50);
+  await context.clearCookies();
   await leaving.locator(".mvd-account__button").click();
   await leaving.locator("[data-signout]").click();
   await leaving.locator(".mvd-signin").waitFor();
@@ -85,6 +93,8 @@ try {
   assert.equal(await leaving.locator("main .mvd-password-methods").count(), 0);
   assert.equal(await leaving.title(), `${await leaving.locator("main h1").innerText()} · MegaVibe Dashboard`);
   assert.equal(await leaving.locator("#route-status").innerText(), "");
+  assert.equal(await leaving.evaluate(() => document.activeElement.tagName), "H1");
+  await context.addCookies(cookies);
   await leaving.close();
 
   // Two tabs with the same check: the second one only changes what was changed in it.
