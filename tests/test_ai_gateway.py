@@ -141,6 +141,7 @@ def test_what_is_set_aside_is_of_the_model_behind_the_name(core: Core) -> None:
         ("api-openai-main/o1-pro", "openai", "o1-pro"),
         ("api-openai-main/gpt-6.2-sol/high", "openai", "gpt-6.2-sol"),
         ("api-anthropic-main/claude-opus-5-6/max", "anthropic", "claude-opus-5-6"),
+        ("api-anthropic-main/claude-opus-5-6/off", "anthropic", "claude-opus-5-6"),
         ("api-compatible-shop/gpt-6.2-sol", "openai", "of nobody"),
         (PAID, "openai", "of nobody"),
     ):
@@ -187,6 +188,8 @@ def test_a_key_withdrawn_while_it_answers(core: Core, gateway: Gateway) -> None:
         (400, "unknown_model", "model_missing"),
         (400, "context_too_long", "too_long"),
         (429, "queue_full", "provider_busy"),
+        (429, "queue_timeout", "provider_busy"),
+        (400, "effort_needed", "level_needed"),
     ],
 )
 def test_its_refusals(core: Core, gateway: Gateway, status: int, code: str, word: str) -> None:
@@ -202,7 +205,6 @@ def test_each_model_stands_in_the_list_once(core: Core, gateway: Gateway) -> Non
     found = {m.id: list(m.levels) for m in Layer(core.settings).models("gateway")}
     assert found == {
         PLAN: ["low", "high"],
-        f"{PLAN}/off": [],
         PAID: [],
         "local-box/odd/high": [],
     }

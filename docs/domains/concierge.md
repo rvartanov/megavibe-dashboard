@@ -141,7 +141,10 @@ your own costs no dollars; of the others the gateway says what an answer cost, a
 most it can cost is set aside. A model whose price MVD does not know counts as a dear one, so with a
 limit per month below about four dollars it gives no answers. A level above
 the highest that the application allows there shows here as a refused key. Let the gateway count in dollars: an
-answer with a cost in another currency keeps the most it can have cost.
+answer with a cost in another currency keeps the most it can have cost. It lets one question at a time
+through for each key, and MVD gives up after a minute of silence and counts that question as perhaps paid. So
+allow as many at once there as there are conversations at the same time, and let a question wait less than a
+minute.
 
 ### A fallback
 
