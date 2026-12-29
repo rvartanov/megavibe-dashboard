@@ -137,7 +137,10 @@ class Layer:
         if choice.provider not in KEYS or self.missing(choice.provider) or not choice.model:
             return None
         found = self._where(choice.provider)
-        return None if found is None else Source(choice, found[1], found[0])
+        # A key file on the server can be gone or empty.
+        if found is None or (KEYS[choice.provider] in NEEDS[choice.provider] and not found[1]):
+            return None
+        return Source(choice, found[1], found[0])
 
     def _where(self, provider: str) -> tuple[str, str] | None:
         """The address and its key, or None while somebody is just changing them: a key goes only
@@ -213,6 +216,8 @@ class Layer:
         if (found := self._where(provider)) is None:
             raise ModelError("no_address", free=True)
         address, key = found
+        if KEYS[provider] in NEEDS[provider] and not key:
+            raise ModelError("no_key", free=True)
         if provider == OPENAI:
             return openai_models.models(key)
         if provider == COMPATIBLE:

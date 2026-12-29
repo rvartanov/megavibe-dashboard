@@ -38,7 +38,7 @@ from test_concierge_ai import (
 
 from mvd.ai import claude as model
 from mvd.ai import wire
-from mvd.ai.layer import ADDRESS, CENTS_IN, CENTS_OUT
+from mvd.ai.layer import ADDRESS, CENTS_IN, CENTS_OUT, Layer
 from mvd.concierge import ai as ai_module
 from mvd.concierge import runner
 from mvd.concierge.ai import (
@@ -52,7 +52,7 @@ from mvd.concierge.ai import (
     Ai,
 )
 from mvd.concierge.threads import Threads
-from mvd.core.aiport import ModelError, Stopped
+from mvd.core.aiport import Choice, ModelError, Stopped
 from mvd.core.context import Core
 from mvd.core.i18n import translate
 from mvd.core.identity import Principal
@@ -444,3 +444,20 @@ def test_what_costs_nothing_takes_no_share_of_the_day(
     _spent(core, _case(core), 50, ai.now())
     with core.store.unit() as conn:
         assert ai._free(conn, ai.now())
+
+
+@pytest.mark.parametrize("content", [None, ""])
+def test_a_key_file_that_is_gone_is_no_key(
+    core: Core, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str | None
+) -> None:
+    file = tmp_path / "gone.key"
+    if content is not None:
+        file.write_text(content)
+        file.chmod(0o600)
+    for name in ("MVD_AI_OPENAI_KEY_FILE", "MVD_CONCIERGE_AI_ANTHROPIC_KEY_FILE"):
+        monkeypatch.setenv(name, str(file))
+    layer = Layer(core.settings)
+    for provider in ("openai", "anthropic"):
+        assert layer.source(Choice(provider, "any")) is None
+        with pytest.raises(ModelError, match="no_key"):
+            layer.models(provider)
