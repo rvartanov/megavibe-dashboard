@@ -138,9 +138,10 @@ def test_what_it_cost_is_what_the_gateway_says(
 def test_what_is_set_aside_is_of_the_model_behind_the_name(core: Core) -> None:
     layer = Layer(core.settings)
     for name, provider, model in (
-        ("api-a-main/o1-pro", "openai", "o1-pro"),
-        ("api-a-main/gpt-6.2-sol/high", "openai", "gpt-6.2-sol"),
-        ("api-b-main/claude-opus-5-6/max", "anthropic", "claude-opus-5-6"),
+        ("api-openai-main/o1-pro", "openai", "o1-pro"),
+        ("api-openai-main/gpt-6.2-sol/high", "openai", "gpt-6.2-sol"),
+        ("api-anthropic-main/claude-opus-5-6/max", "anthropic", "claude-opus-5-6"),
+        ("api-compatible-shop/gpt-6.2-sol", "openai", "of nobody"),
         (PAID, "openai", "of nobody"),
     ):
         for size in (0, 100_000, 2_000_000):

@@ -13,6 +13,8 @@ from mvd.core.aiport import Listed
 LEVELS = ("low", "medium", "high", "xhigh", "max")
 # A model that runs on a plan or on a machine of one's own costs no dollars; its name says so.
 FREE = ("sub-", "local-")
+# These connections go to the provider itself, so its prices hold.
+OFFICIAL = ("api-openai-", "api-anthropic-")
 UNPAID = {"plan", "local"}
 
 
@@ -27,8 +29,11 @@ def free(model: str) -> bool:
 
 
 def behind(name: str) -> str:
-    """The provider's own name of the model: without the connection and the level."""
-    model = name.partition("/")[2]
+    """The provider's own name of the model, without the connection and the level; empty when the
+    connection is with somebody who can ask another price for it."""
+    connection, _, model = name.partition("/")
+    if not connection.startswith(OFFICIAL):
+        return ""
     rest, _, level = model.rpartition("/")
     return rest if rest and level in LEVELS else model
 
