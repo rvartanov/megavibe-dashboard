@@ -19,10 +19,11 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
+from mvd.ai import claude as model
 from mvd.app import build_core, create_app
 from mvd.cli import main
 from mvd.concierge import ai as ai_module
-from mvd.concierge import model, own, runner
+from mvd.concierge import own, runner
 from mvd.concierge.ai import (
     ALONE,
     KEY,
@@ -38,6 +39,7 @@ from mvd.concierge.ai import (
 from mvd.concierge.cases import Cases
 from mvd.concierge.threads import ASK, MAX_TEXT, THREAD_READ, THREAD_REPLY, Threads
 from mvd.core.actions import Risk
+from mvd.core.aiport import Answer, ModelError, Stopped
 from mvd.core.approvals import RequestContext, request_digest
 from mvd.core.context import Core
 from mvd.core.i18n import translate
@@ -137,11 +139,9 @@ def _audit(core: Core) -> list[tuple[str, str, str, str]]:
         return [(str(r[0]), str(r[1]), str(r[2]), str(r[3])) for r in rows]
 
 
-def _answer(
-    text: str = "", *calls: tuple[str, Any], cost: int = 1000, stop: str = ""
-) -> model.Answer:
+def _answer(text: str = "", *calls: tuple[str, Any], cost: int = 1000, stop: str = "") -> Answer:
     used = tuple((f"call_{i}", name, args) for i, (name, args) in enumerate(calls))
-    return model.Answer(
+    return Answer(
         stop or ("tool_use" if calls else "end_turn"),
         [{"type": "text", "text": text or "-"}],
         text,
@@ -155,17 +155,17 @@ def _answer(
 class Fake:
     """Stands in for the provider: gives the answers in order and keeps what it was sent."""
 
-    def __init__(self, *answers: model.Answer | Exception | Callable[[], model.Answer]) -> None:
+    def __init__(self, *answers: Answer | Exception | Callable[[], Answer]) -> None:
         self.answers = list(answers)
         self.sent: list[dict[str, Any]] = []
 
-    def __call__(self, key: str, name: str, **request: Any) -> model.Answer:
+    def __call__(self, key: str, name: str, **request: Any) -> Answer:
         assert key == "made-up-key"
         self.sent.append({**request, "messages": list(request["messages"]), "model": name})
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
-        return answer if isinstance(answer, model.Answer) else answer()
+        return answer if isinstance(answer, Answer) else answer()
 
     def results(self) -> list[dict[str, Any]]:
         found: list[dict[str, Any]] = self.sent[-1]["messages"][-1]["content"]
@@ -396,7 +396,7 @@ def test_too_many_tools_in_one_answer_are_not_run(
 def test_the_server_stops_and_starts(core: Core, maintainer: Principal, fake: Any) -> None:
     ending: list[bool] = []
 
-    def stops() -> model.Answer:
+    def stops() -> Answer:
         ending.append(True)
         return _answer("too late")
 
@@ -419,7 +419,7 @@ def test_a_right_taken_back_while_it_works_counts_at_once(
 ) -> None:
     person = _person(core, maintainer, "person-a", CASES)
 
-    def take_back() -> model.Answer:
+    def take_back() -> Answer:
         for grant in core.permissions.grants(person):
             if grant.pattern == CASES:
                 core.permissions.revoke(grant.id, by=maintainer)
@@ -543,7 +543,7 @@ def test_a_change_needs_a_strong_sign_in_and_the_right_of_both(
 
 
 def _waits(
-    core: Core, maintainer: Principal, fake: Any, *more: model.Answer
+    core: Core, maintainer: Principal, fake: Any, *more: Answer
 ) -> tuple[Principal, str, str]:
     """A person asked for a task, and the role may only make one after an approval."""
     fake(_answer("", ADD), _answer("It waits for you."), *more)
@@ -850,7 +850,7 @@ def test_it_writes_pages_values_and_the_log(core: Core, maintainer: Principal, f
 def test_what_was_changed_is_told_also_when_the_rest_goes_wrong(
     core: Core, maintainer: Principal, fake: Any
 ) -> None:
-    fake(_answer("", ADD), model.ModelError("provider_failed"))
+    fake(_answer("", ADD), ModelError("provider_failed"))
     _agent(core, maintainer, "tasks.*")
     _on(core)
     thread = _ask(core, _person(core, maintainer, "person-a", "tasks.*"), strong=True)
@@ -867,7 +867,7 @@ def test_a_newer_message_ends_the_work_and_its_answer_tells_what_was_done(
     threads = Threads(core.store, core.audit)
     asked: list[str] = []
 
-    def meanwhile() -> model.Answer:
+    def meanwhile() -> Answer:
         threads.write(person, asked[0], "no, wait", own=True, instruction=True)
         return _answer("", ("task_create", {"title": "too late"}))
 
@@ -1055,11 +1055,11 @@ def test_a_newer_message_or_a_closed_thread_ends_the_old_work(
     person = _person(core, maintainer, "person-a")
     threads = Threads(core.store, core.audit)
 
-    def interrupt() -> model.Answer:
+    def interrupt() -> Answer:
         threads.write(person, thread, "no, this", own=True)
         return _answer("too late")
 
-    def close() -> model.Answer:
+    def close() -> Answer:
         threads.close(person, thread)
         return _answer("too late as well")
 
@@ -1091,7 +1091,7 @@ def test_the_stop_ends_what_runs_and_holds_what_waits(
 ) -> None:
     ai = Ai(core)
 
-    def stopped() -> model.Answer:
+    def stopped() -> Answer:
         core.perform(maintainer, STOP, ai.stop)
         return _answer("", ("concierge_cases", {}))
 
@@ -1118,11 +1118,11 @@ def test_the_stop_breaks_off_an_answer_that_is_coming_in(
 ) -> None:
     seen: list[bool] = []
 
-    def ask(*_: Any, may_go_on: Callable[[], bool], **__: Any) -> model.Answer:
+    def ask(*_: Any, may_go_on: Callable[[], bool], **__: Any) -> Answer:
         seen.append(may_go_on())
         core.perform(maintainer, STOP, Ai(core).stop)
         seen.append(may_go_on())
-        raise model.Stopped
+        raise Stopped
 
     monkeypatch.setattr(model, "ask", ask)
     _agent(core, maintainer)
@@ -1209,8 +1209,8 @@ def test_a_refused_request_costs_nothing_and_a_broken_one_the_most(
     core: Core, maintainer: Principal, fake: Any
 ) -> None:
     fake(
-        model.ModelError("key_refused", free=True),
-        model.ModelError("provider_unreachable"),
+        ModelError("key_refused", free=True),
+        ModelError("provider_unreachable"),
     )
     _agent(core, maintainer)
     _on(core)
@@ -1280,7 +1280,7 @@ def test_work_left_behind_ends_and_is_not_done_again(
     ],
 )
 def test_an_answer_that_did_not_end_well(
-    core: Core, maintainer: Principal, fake: Any, answer: model.Answer, said: str
+    core: Core, maintainer: Principal, fake: Any, answer: Answer, said: str
 ) -> None:
     fake(answer)
     _agent(core, maintainer)
@@ -1326,7 +1326,7 @@ def _events(*, stop: str = "end_turn", iterations: Any = None) -> bytes:
     return b"".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events)
 
 
-def _send(monkeypatch: pytest.MonkeyPatch, handler: Any, **more: Any) -> model.Answer:
+def _send(monkeypatch: pytest.MonkeyPatch, handler: Any, **more: Any) -> Answer:
     monkeypatch.setattr(model, "TRANSPORT", httpx2.MockTransport(handler))
     return model.ask(
         "made-up-key",
@@ -1402,7 +1402,7 @@ def test_a_refusal_says_why_without_the_providers_words(
             status, json={"error": {"message": "made-up-key"}}, headers={"retry-after-ms": "1"}
         )
 
-    with pytest.raises(model.ModelError) as caught:
+    with pytest.raises(ModelError) as caught:
         _send(monkeypatch, refuse)
     assert (caught.value.code, caught.value.free) == (code, True)
     assert "made-up-key" not in str(caught.value)
@@ -1423,7 +1423,7 @@ def test_only_a_request_that_was_never_sent_costs_nothing(
     def gone(_: httpx2.Request) -> httpx2.Response:
         raise error("no route")
 
-    with pytest.raises(model.ModelError) as caught:
+    with pytest.raises(ModelError) as caught:
         _send(monkeypatch, gone)
     assert (caught.value.code, caught.value.free) == ("provider_unreachable", free)
 
@@ -1438,10 +1438,10 @@ def test_nobody_waits_for_a_silent_provider_that_may_not_go_on(
         let_go.wait(20)
         raise httpx2.ReadTimeout("silent")
 
-    with pytest.raises(model.Stopped):
+    with pytest.raises(Stopped):
         _send(monkeypatch, silent, may_go_on=lambda: False)
     monkeypatch.setattr(model, "SECONDS", 0.05)
-    with pytest.raises(model.ModelError, match="provider_unreachable"):
+    with pytest.raises(ModelError, match="provider_unreachable"):
         _send(monkeypatch, silent)
     let_go.set()
 
@@ -1455,7 +1455,7 @@ def test_one_request_is_tried_once_and_never_logged(
         seen.append(1)
         return httpx2.Response(529, json={})
 
-    with caplog.at_level(logging.DEBUG), pytest.raises(model.ModelError):
+    with caplog.at_level(logging.DEBUG), pytest.raises(ModelError):
         _send(monkeypatch, busy, system=[{"type": "text", "text": "a private matter"}])
     assert seen == [1]
     assert "a private matter" not in caplog.text
@@ -1667,7 +1667,7 @@ def test_a_look_that_did_not_end_well(
     now = datetime.now(UTC) + timedelta(minutes=5)
     ai = Ai(core, _still(now))
 
-    def breaks() -> model.Answer:
+    def breaks() -> Answer:
         if how == "stopped":
             Ai(core).stop()
         elif how == "closed":
@@ -1972,7 +1972,7 @@ def test_a_change_of_the_task_ends_the_work_and_it_reads_it_anew(
     person = _person(core, maintainer, "person-a", "tasks.*")
     task = _own_task(core, person)
 
-    def meanwhile() -> model.Answer:
+    def meanwhile() -> Answer:
         tools_of(core)["task_comment"].handler(person, {"id": task, "text": "never mind"})
         return _answer("", ADD)
 

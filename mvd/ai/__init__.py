@@ -1,9 +1,10 @@
-"""AI: for now only voice at the Concierge (ADR 0022): speech to text and back. Agents, models and
-providers, budget and MCP servers are not moved into MVD yet."""
+"""AI: the layer through which every function asks a model (ADR 0029), and voice at the Concierge
+(ADR 0022): speech to text and back."""
 
 from __future__ import annotations
 
 from mvd.ai import web
+from mvd.ai.layer import Layer
 from mvd.ai.voice import ACTION as VOICE
 from mvd.ai.voice import SCHEMA, SETTINGS, Voice
 from mvd.core.actions import Action, Risk
@@ -43,6 +44,7 @@ DOMAIN = Domain(
     settings=SETTINGS,
     setup=setup,
     microphone=microphone,
+    ai_port=lambda core: Layer(core.settings),
     # No menu entry until the domain is built (ADR 0011).
     order=70,
 )

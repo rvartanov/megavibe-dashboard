@@ -1,0 +1,128 @@
+"""The port between a function that asks a model and the providers that have one (ADR 0029).
+
+The ``ai`` domain implements :class:`AiPort`; ``mvd.app`` wires it. The loop with the tools stays
+with the function: the port only turns a conversation into an answer. It checks no permission and
+keeps no conversation.
+
+A conversation is a list of messages: ``{"role": "user" | "assistant", "content": ...}`` with a
+text, or a list of blocks: ``{"type": "text", "text"}``, ``{"type": "tool_use", "id", "name",
+"input"}`` and ``{"type": "tool_result", "tool_use_id", "content", "is_error"}``. An answer goes
+back as :meth:`Answer.message`, which also carries it as its own model gave it: only that provider
+and model get that back, every other one gets the blocks.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+Message = Mapping[str, Any]
+
+
+class ModelError(Exception):
+    """The provider gave no answer; ``code`` says why, never with its words or the key.
+    ``free``: the provider refused it, or it never got there, so nothing is charged."""
+
+    def __init__(self, code: str, *, free: bool = False) -> None:
+        super().__init__(code)
+        self.code = code
+        self.free = free
+
+
+class Stopped(Exception):
+    """The request was broken off because it may not go on. What it cost is not known."""
+
+
+@dataclass(frozen=True)
+class Answer:
+    stop_reason: str  # end_turn, tool_use, max_tokens, refusal, or another word of the provider
+    # What the model said and asked as the provider gave it, for that model only.
+    content: Any
+    text: str
+    calls: tuple[tuple[str, str, Any], ...]  # (id, tool, arguments)
+    cost: int  # in millionths of a dollar
+    input_tokens: int
+    output_tokens: int
+    by: str = ""  # provider and model, as in Source.name
+
+    def message(self) -> dict[str, Any]:
+        """This answer as the next message of the conversation."""
+        blocks: list[dict[str, Any]] = [{"type": "text", "text": self.text}] if self.text else []
+        blocks += [
+            {"type": "tool_use", "id": id_, "name": name, "input": given}
+            for id_, name, given in self.calls
+        ]
+        own = {"by": self.by, "content": self.content}
+        return {"role": "assistant", "content": blocks, "own": own}
+
+
+def as_given(messages: Sequence[Message], by: str) -> list[dict[str, Any]]:
+    """The messages for the model ``by``: its own answers as it gave them, others as blocks."""
+    ready = []
+    for message in messages:
+        own = message.get("own")
+        content = own["content"] if own and own["by"] == by else message["content"]
+        ready.append({"role": message["role"], "content": content})
+    return ready
+
+
+def size(*parts: Any) -> int:
+    """How large the parts of a request are, in bytes: text in any script counts for enough."""
+    return sum(len(json.dumps(p, ensure_ascii=False, default=str).encode()) for p in parts)
+
+
+@dataclass(frozen=True)
+class Choice:
+    """What a function asks: a provider, one of its models and how much that thinks."""
+
+    provider: str
+    model: str
+    level: str = ""  # empty: the provider's own
+
+
+@dataclass(frozen=True)
+class Source:
+    """A provider that can be asked now, with the key as it is."""
+
+    choice: Choice
+    key: str = field(repr=False)
+
+    @property
+    def name(self) -> str:
+        return f"{self.choice.provider}/{self.choice.model}"
+
+
+class AiPort(Protocol):
+    def key_setting(self, provider: str) -> str:
+        """The setting that holds the key of this provider."""
+
+    def source(self, choice: Choice) -> Source | None:
+        """The provider with its key, or None while something is missing."""
+
+    def most(self, choice: Choice, size: int) -> int:
+        """The most a request of this size (:func:`size`) can cost, in millionths of a dollar."""
+
+    def ask(
+        self,
+        source: Source,
+        *,
+        system: Sequence[Mapping[str, Any]],
+        tools: Sequence[Mapping[str, Any]],
+        messages: Sequence[Message],
+        last: bool,
+        may_go_on: Callable[[], bool],
+    ) -> Answer:
+        """One answer. ``last``: no tool may be asked for. ``may_go_on`` is asked every second;
+        at a no nobody waits any more (:class:`Stopped`). Else :class:`ModelError`."""
+
+    def check(self, source: Source) -> str:
+        """Whether the provider takes this key for this model: empty, or the code why not. Free."""
+
+
+class AiBridge:
+    """Holds the port; None without an ``ai`` domain."""
+
+    def __init__(self) -> None:
+        self.port: AiPort | None = None

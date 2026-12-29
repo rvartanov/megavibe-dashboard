@@ -11,8 +11,10 @@ import pytest
 from fastapi.testclient import TestClient
 from test_concierge_ai import _agent, _answer, _ask, _on, _person, client, core, fake, maintainer
 
-from mvd.concierge import model, runner
+from mvd.ai import claude as model
+from mvd.concierge import runner
 from mvd.concierge.ai import MODEL, SETTINGS, Ai
+from mvd.core.aiport import ModelError
 from mvd.core.context import Core
 from mvd.core.identity import Principal
 
@@ -123,7 +125,7 @@ def test_a_key_that_ends_later_shows_too(
     _agent(core, maintainer)
     _on(core)
     person = _person(core, maintainer, "person-a")
-    fake(model.ModelError("key_refused", free=True), _answer("All is well."))
+    fake(ModelError("key_refused", free=True), _answer("All is well."))
     _ask(core, person)
     runner.run_once(core)
     assert Ai(core).state() == "key_refused"

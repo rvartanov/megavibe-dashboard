@@ -381,6 +381,8 @@ def build_core(
     for domain in domains:
         if domain.task_port is not None:
             core.tasks.port = domain.task_port(core)
+        if domain.ai_port is not None:
+            core.ai.port = domain.ai_port(core)
         if domain.task_mirrors is not None:
             core.tasks.register(domain.task_mirrors(core))
     for domain in domains:

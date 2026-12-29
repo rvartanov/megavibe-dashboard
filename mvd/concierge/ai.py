@@ -24,11 +24,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from mvd.concierge import model
 from mvd.concierge.cases import CASE_ID, CASE_NOTE, CASE_READ
 from mvd.concierge.own import acting, agent_id
 from mvd.concierge.threads import THREAD_READ, THREAD_REPLY
 from mvd.core.actions import Action, Risk
+from mvd.core.aiport import AiPort, Choice, Source
 from mvd.core.context import Core
 from mvd.core.i18n import DEFAULT_LANGUAGE, LANGUAGES
 from mvd.core.identity import Principal
@@ -53,9 +53,12 @@ MONTH = "concierge.ai.dollars_per_month"
 PER_HOUR = "concierge.ai.answers_per_hour"
 ALONE = "concierge.ai.alone"
 LANGUAGE = "concierge.ai.note_language"
+LEVEL = "medium"  # how much it thinks
 OFF = "off"
 ASKS, UNDOABLE = "asks", "undoable"  # what it does by itself (ADR 0023 decision 5)
 ANTHROPIC = "anthropic"
+# The two that this setting offers; the list of the provider itself comes with ADR 0029 step 2.
+MODELS = ("claude-opus-5-6", "claude-sonnet-5-6")
 
 SETTINGS = (
     Setting(
@@ -80,8 +83,8 @@ SETTINGS = (
         Kind.CHOICE,
         "settings.concierge.model",
         TOPIC,
-        default=model.OPUS,
-        choices=model.MODELS,
+        default=MODELS[0],
+        choices=MODELS,
         hint="settings.concierge.model.hint",
     ),
     Setting(
@@ -204,8 +207,7 @@ class Ready:
     """Everything a run needs, read fresh."""
 
     who: Principal  # the agent, acting as the role
-    model: str
-    key: str = field(repr=False)
+    source: Source  # the provider and the model, with its key
     about: str  # which key and model these are, for what the provider says about them
 
 
@@ -233,7 +235,20 @@ class Ai:
         return who
 
     def on(self) -> bool:
-        return self._core.settings.text(PROVIDER) == ANTHROPIC
+        return self._core.ai.port is not None and self._core.settings.text(PROVIDER) != OFF
+
+    @property
+    def port(self) -> AiPort:
+        if self._core.ai.port is None:
+            raise RuntimeError("no domain gives a model")
+        return self._core.ai.port
+
+    def choice(self) -> Choice:
+        return Choice(self._core.settings.text(PROVIDER), self._core.settings.text(MODEL), LEVEL)
+
+    def _key(self) -> str:
+        """The setting with the key of the chosen provider."""
+        return self.port.key_setting(self.choice().provider)
 
     def alone(self) -> str:
         """What it does with cases and tasks by itself: ``off``, ``asks`` or ``undoable``."""
@@ -252,16 +267,17 @@ class Ai:
 
     def missing(self) -> tuple[str, ...]:
         """The settings that still need something before it can work."""
-        return () if self._core.settings.resolved(KEY).present else (KEY,)
+        key = self._key()
+        return () if self._core.settings.resolved(key).present else (key,)
 
     def ready(self) -> Ready | None:
         if not self.on() or self.stopped() is not None:
             return None
         about = self._about_key()  # first: a key that comes now is not blamed for this one
-        who, key = self.agent(), self._core.settings.secret(KEY)
-        if who is None or not key:
+        who, source = self.agent(), self.port.source(self.choice())
+        if who is None or source is None:
             return None
-        return Ready(who, self._core.settings.text(MODEL), key, about)
+        return Ready(who, source, about)
 
     def state(self) -> str:
         """``off``, ``stopped``, ``not_set_up`` (no key), ``key_refused`` or ``model_missing``
@@ -280,7 +296,7 @@ class Ai:
             return "starting" if agent_id(self._core) is None else "no_role"
         # Not even the smallest request fits any more.
         room = self.limit() - self.spent()
-        return "limit" if room < model.most(self._core.settings.text(MODEL), 0) else "ready"
+        return "limit" if room < self.port.most(self.choice(), 0) else "ready"
 
     def status(self) -> TopicStatus:
         state = self.state()
@@ -305,7 +321,7 @@ class Ai:
     # -- the key -----------------------------------------------------------------------
 
     def _about_key(self) -> str:
-        saved = self._core.settings.resolved(KEY).set_at or "server"
+        saved = self._core.settings.resolved(self._key()).set_at or "server"
         return f"{saved} {self._core.settings.text(MODEL)}"
 
     def key_code(self) -> str:
@@ -339,8 +355,10 @@ class Ai:
     def check_key(self) -> None:
         """Ask the provider whether it takes the key, once for each key and model; again after a
         while when there was no clear answer. Several servers of one MVD ask it once."""
-        key = self._core.settings.secret(KEY)
-        if not self.on() or not key or self.stopped() is not None:
+        if not self.on() or self.stopped() is not None:
+            return
+        source = self.port.source(self.choice())
+        if source is None:
             return
         about = self._about_key()
         with self._core.store.unit() as conn:
@@ -350,7 +368,7 @@ class Ai:
                 if clear or str(row[2]) > _iso(self.now() - KEY_AGAIN):
                     return
             self._keep_key(about, "asking")
-        code = model.check(key, self._core.settings.text(MODEL))
+        code = self.port.check(source)
         if about == self._about_key():  # else another key came meanwhile, which is asked next
             self._keep_key(about, code)
 
