@@ -785,6 +785,8 @@ def test_every_offered_setting_of_an_agent_type_is_one_its_rules_know() -> None:
         "jails": ["sshd"],
         "containers": ["app"],
         "ports": ["tcp:445"],
+        "accept_off": ["SIP"],
+        "away_days": 7,
     }
     for name, kind in AGENT_EDITABLE.items():
         settings = {f.name: some.get(f.name, f.default) for f in kind.fields}
