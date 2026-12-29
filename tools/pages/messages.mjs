@@ -125,6 +125,24 @@ try {
   await away.locator("[data-earlier] a").waitFor({ timeout: 15_000 });
   assert.match(await away.locator("[data-earlier] a").getAttribute("href"), /before=1000$/);
 
+  // A row that goes takes no focus and no half-written note with it.
+  const kept = await there.evaluate(async () => {
+    const { keepRows, updateRows } = await import("/static/thread_rows.js");
+    const list = document.createElement("ul");
+    const one = { key: "one", html: '<li><a href="#/made-up">A file</a></li>' };
+    const note = { key: "note", html: "<li><input></li>" };
+    list.innerHTML = one.html + note.html;
+    document.body.append(list);
+    keepRows(list, [one, note]);
+    list.querySelector("input").value = "Half a note";
+    list.querySelector("a").focus();
+    updateRows(list, [{ key: "run one", html: `<li><details><summary>Two</summary><ol>${one.html}<li>More</li></ol></details></li>` }], () => {});
+    const now = { focus: document.activeElement.textContent, open: list.querySelector("details").open, note: list.querySelector("input")?.value, links: list.querySelectorAll("a").length };
+    list.remove();
+    return now;
+  });
+  assert.deepEqual(kept, { focus: "A file", open: true, note: "Half a note", links: 1 });
+
   assert.deepEqual(problems, []);
   console.log(`${name} new messages: 0 problems`);
 } finally {

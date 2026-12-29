@@ -9,10 +9,10 @@ export function keepRows(list, rows) {
 }
 
 // A row somebody is working in is left alone; a folded run that only has the focus is not.
-const inUse = (node) => Boolean(node.querySelector("[data-busy]")) || node.matches("[data-busy]")
-  || (node.contains(document.activeElement) && !document.activeElement.matches("summary"))
-  || [...node.querySelectorAll("input, textarea")].some((field) =>
+const written = (node) => [...node.querySelectorAll("input, textarea")].some((field) =>
     (["checkbox", "radio"].includes(field.type) ? field.checked !== field.defaultChecked : field.value !== field.defaultValue));
+const inUse = (node) => Boolean(node.querySelector("[data-busy]")) || node.matches("[data-busy]")
+  || (node.contains(document.activeElement) && !document.activeElement.matches("summary")) || written(node);
 
 // More messages in a run that somebody is reading: only the new ones are added, and its line.
 function grow(run, now, bind) {
@@ -23,6 +23,18 @@ function grow(run, now, bind) {
     bind(row);
   }
   run.querySelector("summary").innerHTML = now.querySelector("summary").innerHTML;
+}
+
+// A message that is now part of a run: who was in it is in it there.
+function gone(list, node) {
+  const focused = node.contains(document.activeElement) ? document.activeElement : null;
+  node.remove();
+  const address = focused?.getAttribute("href");
+  const same = address && [...list.querySelectorAll("a[href]")].find((link) => link.getAttribute("href") === address);
+  if (!same) return;
+  const run = same.closest("details");
+  if (run) run.open = true;
+  same.focus({ preventScroll: true });
 }
 
 function make(html) {
@@ -56,7 +68,11 @@ export function updateRows(list, rows, bind) {
     now.set(key, row);
     last = row.node;
   }
-  for (const [key, { node }] of before) if (!now.has(key)) node.remove();
+  for (const [key, row] of before) {
+    if (now.has(key)) continue;
+    // Too old to be drawn now, but somebody is writing in it.
+    if (written(row.node)) now.set(key, row); else gone(list, row.node);
+  }
   drawn.set(list, now);
 }
 
