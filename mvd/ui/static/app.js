@@ -330,8 +330,9 @@ function showSecondStep(answer, problem = "", method = "") {
 
 async function signOut() {
   if (!await endSession()) {
-    // Still signed in: never show the sign-in page as if it worked.
-    main.innerHTML = figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t("signin.sign_out_failed"))}</p>`);
+    // Still signed in: never show the sign-in page as if it worked. It is there already when
+    // another request found the session ended.
+    if (me) main.innerHTML = figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t("signin.sign_out_failed"))}</p>`);
     return;
   }
   me = null;
@@ -437,6 +438,7 @@ async function chooseLanguage(code) {
 
 // The last part of the account page: the language and how you are signed in now.
 function showAccountMore() {
+  if (!me) return; // the session ended while the page was read
   const picks = [["nl", "Nederlands"], ["en", "English"], ["", t("account.language.browser")]];
   const session = me.session;
   const box = main.querySelector(".mvd-account-more");
