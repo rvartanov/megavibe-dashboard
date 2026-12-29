@@ -52,6 +52,7 @@ try {
   assert.match(await ask.innerText(), /OpenAI/);
   await ask.locator("[data-no]").click();
   assert.equal(await ask.isVisible(), false);
+  const leave = page.locator("dialog [data-leave]");
   await speak.click();
   await ask.locator("[data-yes]").click();
 
@@ -81,6 +82,7 @@ try {
   await speak.click();
   await said.filter({ hasText: "I am listening" }).waitFor();
   await page.goto(`${base}/#/account`);
+  await leave.click(); // the words are not sent yet, so it asks first
   await page.waitForTimeout(1000);
   assert.equal(heard.length, 1);
 
@@ -108,6 +110,7 @@ try {
     await route.fulfill({ contentType: "audio/mpeg", body: tone(4) });
   });
   await page.goto(`${base}/#/concierge?view=conversations`);
+  await leave.click(); // the words are not sent yet, so it asks first
   await page.locator('main a[href*="thread="]').first().click();
   const answer = page.locator(".mvd-thread .mvd-aloud").first();
   const button = answer.locator(".mvd-aloud__read");
