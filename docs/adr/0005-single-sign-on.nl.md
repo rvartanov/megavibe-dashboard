@@ -2,8 +2,7 @@
 
 - Status: voorgesteld, 18-12-2026. Gebouwd: stap 1 (OpenID Connect, dienstenregister,
   `core.service.use`, afmelden via het achterkanaal) en stap 2 (doorgestuurde aanmelding met
-  het proxyrecept), beschreven in [docs/sso.md](../sso.md) (Engels). Niet gebouwd: dienstrollen
-  per dienst (besluit 3), de nooddeur en het draaiboek per dienst (besluit 9), een
+  het proxyrecept), beschreven in [docs/sso.md](../sso.md) (Engels). Niet gebouwd: de nooddeur en het draaiboek per dienst (besluit 9), een
   post-quantumhandtekening (besluit 10), en stap 3 en 4 (de proef en de overige diensten)
 - Bouwt op: [ADR 0001](0001-mvd-monorepo.nl.md) besluit 4 (één aanmelding, van `core`),
   [ADR 0002](0002-connections.nl.md) (koppelingen), [ADR 0003](0003-roles-and-entities.nl.md)
@@ -35,8 +34,10 @@ login, eigen passkeys en een eigen afmelding.
    `core.service.use` met scope `service:<naam>`, toe te kennen zoals elk recht: aan een
    persoon, een groep of een rol (ADR 0003). Zonder dat recht weigert MVD bij de aanmelding en
    ziet de dienst de persoon nooit. Een dienst krijgt alleen wat hij nodig heeft: een vaste
-   subject-id per dienst (niet de principal-id van MVD), de weergavenaam en de dienstrollen die
-   de beheerder ervoor heeft ingesteld. Geen e-mailadres, tenzij de dienst niet zonder kan.
+   subject-id per dienst (niet de principal-id van MVD) en de weergavenaam. Geen e-mailadres,
+   tenzij de dienst niet zonder kan. **Wat iemand binnen een dienst mag, bepaalt de dienst zelf**
+   (gewijzigd 29-12-2026; daarvoor zou MVD rollen per dienst meegeven). MVD zegt alleen wie het
+   is en dat die binnen mag.
 4. **Doorgestuurde aanmelding voor diensten zonder aanmeldcode.** Voor een webinterface zonder
    OpenID Connect vraagt de estate-proxy MVD vóór elk verzoek (`/api/core/forward-auth`, de
    forward-auth-functie van de proxy). MVD antwoordt ja met een ondoorzichtige gebruikers-id en

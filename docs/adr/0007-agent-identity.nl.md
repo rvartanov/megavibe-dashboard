@@ -82,8 +82,8 @@ alleen vaste RFC's en houdt de formaten vervangbaar.
    andere agent. MVD controleert live: de toewijzing is actief, de rol (of entiteit) heeft
    `core.service.use` op die ontvanger (ADR 0005 besluit 3), en de entiteit is niet
    uitgeschakeld. Het antwoord is een ondertekend toegangstoken (RFC 9068 `at+jwt`) voor alleen
-   die ontvanger, 5 minuten geldig, met alleen de dienstrollen die de beheerder ervoor heeft
-   ingesteld. Het uitgeven wordt gelogd (rol, entiteit, ontvanger); elk gebruik is aan de
+   die ontvanger, 5 minuten geldig. Het zegt wie er komt, niet wat die daar mag: dat bepaalt
+   de dienst. Het uitgeven wordt gelogd (rol, entiteit, ontvanger); elk gebruik is aan de
    dienst zelf.
 4. **Diensten controleren zelf; risicovolle stappen live.** Een dienst controleert het token
    met de gepubliceerde sleutels van MVD (de sleutelset van ADR 0005 besluit 10, hooguit 5
