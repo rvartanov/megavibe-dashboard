@@ -4,12 +4,14 @@ proxy or key from the environment, limits on what comes back, and its refusals a
 from __future__ import annotations
 
 import json
+import re
 import threading
 from collections.abc import Iterator, Mapping
 from typing import Any
 
 import httpx
 
+from mvd.ai.patience import patiently
 from mvd.core.aiport import ModelError
 
 PATIENCE = 60.0  # without a word from the provider
@@ -29,7 +31,10 @@ NO_CREDIT = {
     "organization_usage_limit_exceeded",
 }
 BUSY = {"rate_limit_exceeded", "slow_down", "server_is_overloaded", "overloaded_error"}
+# A gateway that gave up waiting: the model may have done the work, and charged for it.
+GAVE_UP = {502, 504, *range(520, 528)}
 TOO_LONG = {"context_length_exceeded", "string_above_max_length"}
+NAME = re.compile(r"[\w.:/@+-]{1,200}")  # as the setting takes it
 
 
 def code_of(status: int, error: Any) -> str:
@@ -41,6 +46,10 @@ def code_of(status: int, error: Any) -> str:
     if words & {"unsupported_value", "unsupported_parameter"} and any(
         name in str(said.get("param")) for name in ("reasoning", "effort")
     ):
+        return "level_refused"
+    # Other programs say it in words only. A request without a level is never refused for this.
+    about = str(said.get("message") or "").lower()
+    if status == 400 and any(name in about for name in ("effort", "thinking", "reasoning")):
         return "level_refused"
     if words & TOO_LONG or status == 413:
         return "too_long"
@@ -76,9 +85,11 @@ def _refusal(answer: httpx.Response) -> str:
             break
     try:
         said = json.loads(bytes(raw[:MAX_REFUSAL]))
-    except ValueError:
+    except (ValueError, RecursionError):
         said = {}
-    return code_of(answer.status_code, said.get("error") if isinstance(said, dict) else None)
+    error = said.get("error") if isinstance(said, dict) else None
+    # Some programs give only the words.
+    return code_of(answer.status_code, {"message": error} if isinstance(error, str) else error)
 
 
 def _unreachable(exc: Exception) -> ModelError:
@@ -97,7 +108,7 @@ def events(
             http.stream("POST", url, headers=_headers(key), json=dict(body)) as answer,
         ):
             if answer.status_code != 200:
-                raise ModelError(_refusal(answer), free=True)
+                raise ModelError(_refusal(answer), free=answer.status_code not in GAVE_UP)
             if answer.headers.get("content-encoding", "identity") != "identity":
                 raise ModelError("provider_failed")
             yield from _events(answer, given_up)
@@ -133,7 +144,16 @@ def _events(answer: httpx.Response, given_up: threading.Event) -> Iterator[dict[
 
 
 def get(url: str, key: str, patience: float) -> dict[str, Any]:
-    """What the provider answers to a question that costs nothing."""
+    """What the provider answers to a question that costs nothing, within ``patience`` seconds,
+    also when it sends a little at a time."""
+    return patiently(lambda given_up: _get(url, key, patience, given_up), _always, seconds=patience)
+
+
+def _always() -> bool:
+    return True
+
+
+def _get(url: str, key: str, patience: float, given_up: threading.Event) -> dict[str, Any]:
     try:
         with _client(patience) as http, http.stream("GET", url, headers=_headers(key)) as answer:
             if answer.status_code != 200:
@@ -141,14 +161,14 @@ def get(url: str, key: str, patience: float) -> dict[str, Any]:
             raw = bytearray()
             for chunk in answer.iter_raw():
                 raw += chunk
-                if len(raw) > MAX_LIST:
+                if len(raw) > MAX_LIST or given_up.is_set():
                     raise ModelError("provider_failed", free=True)
             found = json.loads(bytes(raw))
     except httpx.HTTPError:
         raise ModelError("provider_unreachable", free=True) from None
     except (httpx.InvalidURL, UnicodeError):
         raise ModelError("provider_unreachable", free=True) from None
-    except ValueError:
+    except (ValueError, RecursionError):
         raise ModelError("provider_failed", free=True) from None
     if not isinstance(found, dict):
         raise ModelError("provider_failed", free=True)
@@ -160,12 +180,12 @@ def names(found: Mapping[str, Any]) -> list[str]:
     listed = found.get("data")
     rows = [m for m in listed if isinstance(m, dict)] if isinstance(listed, list) else []
 
-    def made(row: Mapping[str, Any]) -> float:
+    def made(row: Mapping[str, Any]) -> int:
         at = row.get("created")
-        return float(at) if isinstance(at, (int, float)) else 0.0
+        return at if isinstance(at, int) else 0
 
     rows.sort(key=made, reverse=True)
-    return [m["id"] for m in rows if isinstance(m.get("id"), str) and 0 < len(m["id"]) <= 200]
+    return [m["id"] for m in rows if isinstance(m.get("id"), str) and NAME.fullmatch(m["id"])]
 
 
 def arguments(text: Any) -> Any:
@@ -175,7 +195,7 @@ def arguments(text: Any) -> Any:
         return {}
     try:
         given = json.loads(text) if isinstance(text, str) else text
-    except ValueError:
+    except (ValueError, RecursionError):
         return text
     return given if isinstance(given, dict) else text
 

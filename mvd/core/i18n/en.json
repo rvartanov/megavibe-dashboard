@@ -971,6 +971,7 @@
   "concierge.ai.declined": "The AI service declined this question, so I have no answer. Ask it in another way, or look it up in MVD.",
   "concierge.ai.error.key_refused": "The AI service does not accept the key. The maintainer can check it in Settings, Concierge.",
   "concierge.ai.error.level_refused": "The model refuses how much it should think. The maintainer can change that in Settings, Concierge.",
+  "concierge.ai.error.model_missing": "The AI provider does not have the chosen model, or not for this key. The maintainer can choose another in Settings, Concierge.",
   "concierge.ai.error.provider_busy": "The AI provider is too busy right now. Send your question again in a moment.",
   "concierge.ai.error.provider_failed": "The AI service gave no usable answer. Send your question again.",
   "concierge.ai.error.provider_limit": "The AI service has no room or credit left for now. Try again later, or have the maintainer check the account there.",

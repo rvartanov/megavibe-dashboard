@@ -11,7 +11,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
-from mvd.ai.layer import PROVIDERS
+from mvd.ai import claude
+from mvd.ai.layer import ANTHROPIC, PROVIDERS
 from mvd.ai.voice import (
     ALOUD_NAMES,
     MAX_BYTES,
@@ -116,13 +117,16 @@ def router(core: Core) -> APIRouter:
         if core.permissions.mode(who, MANAGE) is None:
             core.audit.append(who.actor, MANAGE, f"ai models of {provider}", "denied")
             raise HTTPException(status.HTTP_403_FORBIDDEN, "this needs core.settings.manage")
+        # The model that counts while nobody chose one, if this provider has it.
+        first = claude.OPUS if provider == ANTHROPIC else ""
         try:
             found = core.ai.port.models(provider)
         except ModelError as exc:
-            return {"models": [], "why": exc.code}
+            return {"models": [], "why": exc.code, "first": first}
         return {
             "models": [{"id": m.id, "name": m.name, "levels": m.levels} for m in found[:500]],
             "why": "" if found else "no_list",
+            "first": first,
         }
 
     def may(who: Principal) -> bool:

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,7 @@ from mvd.core.aiport import Answer, Choice, ModelError, Source, Stopped
 from mvd.core.context import Core
 from mvd.core.identity import Kind
 from mvd.core.sessions import COOKIE
-from mvd.core.settings import MANAGE, SettingError
+from mvd.core.settings import MANAGE, Locked, SettingError, Settings
 
 KEY = "made-up-key"
 WHERE = "https://ai.example.test/v1"
@@ -316,8 +317,6 @@ def test_stopped_halfway(core: Core, fake: Fake) -> None:
     late = fake.answer
 
     def slow() -> httpx.Response:
-        import time
-
         time.sleep(1.5)
         return late()
 
@@ -359,6 +358,9 @@ def test_the_list_comes_from_the_provider(core: Core, fake: Fake) -> None:
         ("https://user:word@ai.example.test/v1", ""),
         ("https://ai.example.test/v1?key=x", ""),
         ("ftp://box/v1", ""),
+        ("http://134744072/v1", ""),
+        ("http://0x08080808/v1", ""),
+        ("http://8.8.2056/v1", ""),
         ("https://", ""),
         ("https://ai.example.test:port/v1", ""),
     ],
@@ -390,8 +392,11 @@ def test_an_address_needs_a_price_and_not_a_key(
 
 
 def test_an_unknown_model_counts_as_the_dearest(core: Core) -> None:
-    dearest = max(openai_models.most(name, 5000) for name in openai_models.PRICES)
+    gone = {"o1-pro", "gpt-4.5-preview"}  # no longer in the provider's list, with their last price
+    dearest = max(openai_models.most(name, 5000) for name in set(openai_models.PRICES) - gone)
     assert openai_models.most("never-heard-of", 5000) == dearest
+    dated = openai_models.most("gpt-5.4-pro-2026-03-05", 5000)
+    assert dated == openai_models.most("gpt-5.4-pro", 5000) > openai_models.most("gpt-5.4", 5000)
     usage = {"input_tokens": 300_000, "output_tokens": 0}
     assert openai_models._cost(usage, "gpt-6.2-sol")[0] == 1_200_001  # a long one costs double
     assert compatible.most((0, 0), 10**6) == 0
@@ -424,11 +429,12 @@ def test_the_page_reads_the_models(core: Core, fake: Fake) -> None:
     browser = _browser(core, MANAGE)
     where = f"/api/ai/models?provider={fake.provider}"
     answer = browser.get(where)
-    assert answer.json() == {"models": [{"id": "one", "name": "one", "levels": []}], "why": ""}
+    one = {"id": "one", "name": "one", "levels": []}
+    assert answer.json() == {"models": [one], "why": "", "first": ""}
     fake.answer = lambda: httpx.Response(200, json={"data": []})
-    assert browser.get(where).json() == {"models": [], "why": "no_list"}
+    assert browser.get(where).json() == {"models": [], "why": "no_list", "first": ""}
     fake.refuses(401)
-    assert browser.get(where).json() == {"models": [], "why": "key_refused"}
+    assert browser.get(where).json() == {"models": [], "why": "key_refused", "first": ""}
     assert browser.get("/api/ai/models?provider=other").status_code == 404
 
 
@@ -473,3 +479,149 @@ def test_claude_lists_its_levels_and_can_go_without(monkeypatch: pytest.MonkeyPa
                 may_go_on=lambda: True,
             )
     assert [body.get("output_config") for body in sent] == [{"effort": "high"}, None]
+
+
+def _parts(core: Core, fake: Fake, finish: str, *calls: dict[str, Any]) -> Answer:
+    parts = [{"choices": [{"delta": {"tool_calls": [c]}}]} for c in calls]
+    end = {"choices": [{"delta": {}, "finish_reason": finish}]}
+    fake.answer = lambda: httpx.Response(200, content=stream(*parts, end))
+    return ask(core, fake)
+
+
+def _call(id: str, name: str, arguments: str, **more: Any) -> dict[str, Any]:
+    return {"id": id, "function": {"name": name, "arguments": arguments}, **more}
+
+
+@pytest.mark.parametrize("fake", ["compatible"], indirect=True)
+@pytest.mark.parametrize("finish", ["error", "abort", "something_new"])
+def test_only_a_known_good_end_runs_a_tool(core: Core, fake: Fake, finish: str) -> None:
+    with pytest.raises(ModelError, match="provider_failed") as caught:
+        _parts(core, fake, finish, _call("a", "tasks", "{}"))
+    assert not caught.value.free
+
+
+@pytest.mark.parametrize("fake", ["compatible"], indirect=True)
+@pytest.mark.parametrize("more", [{}, {"index": 0}])
+def test_calls_without_a_number_stay_apart(core: Core, fake: Fake, more: dict[str, Any]) -> None:
+    got = _parts(
+        core,
+        fake,
+        "stop",
+        _call("a", "task_get", '{"task": "7"}', **more),
+        _call("b", "task_close", "", **more),
+    )
+    assert got.calls == (("a", "task_get", {"task": "7"}), ("b", "task_close", {}))
+    # The same call in pieces, with its id and name each time, is still one.
+    got = _parts(
+        core,
+        fake,
+        "tool_calls",
+        _call("a", "task_get", '{"task"', **more),
+        _call("a", "task_get", ': "7"}', **more),
+    )
+    assert got.calls == (("a", "task_get", {"task": "7"}),)
+
+
+@pytest.mark.parametrize(("status", "free"), [(500, True), (502, False), (504, False)])
+def test_a_gateway_that_gave_up_may_have_cost_something(
+    core: Core, fake: Fake, status: int, free: bool
+) -> None:
+    fake.refuses(status)
+    with pytest.raises(ModelError) as caught:
+        ask(core, fake)
+    assert caught.value.free is free
+
+
+def test_a_level_refused_in_words_only(core: Core, fake: Fake) -> None:
+    fake.says("Hello.")
+    good = fake.answer
+    words = {"error": '"made-up:8b" does not support thinking'}
+    fake.answer = lambda: httpx.Response(400, json=words) if len(fake.sent) == 1 else good()
+    assert ask(core, fake, level="medium").text == "Hello."
+    fake.sent.clear()
+    fake.answer = lambda: httpx.Response(400, json=words)
+    with pytest.raises(ModelError, match="provider_failed"):  # not the level: there was none
+        ask(core, fake)
+    assert len(fake.sent) == 1
+
+
+def test_a_level_refused_halfway_is_not_asked_twice(core: Core, fake: Fake) -> None:
+    error = {"code": "unsupported_value", "param": "reasoning.effort"}
+    fake.answer = lambda: httpx.Response(200, content=stream({"type": "error", "error": error}))
+    with pytest.raises(ModelError, match="provider_failed") as caught:
+        ask(core, fake, level="high")
+    assert not caught.value.free
+    assert len(fake.sent) == 1
+
+
+@pytest.mark.parametrize(
+    ("raw", "kept"),
+    [
+        (b'{"data": [{"id": "a", "created": 1' + b"0" * 400 + b"}]}", ["a"]),
+        (b'{"data": [{"id": "\\ud800"}, {"id": "a b"}, {"id": "a"}]}', ["a"]),
+        (b'{"data": ' + b"[" * 100_000 + b"}", None),
+    ],
+)
+def test_a_strange_list_is_no_fault(
+    core: Core, fake: Fake, raw: bytes, kept: list[str] | None
+) -> None:
+    fake.answer = lambda: httpx.Response(200, content=raw)
+    layer = Layer(core.settings)
+    if kept is None:
+        with pytest.raises(ModelError, match="provider_failed"):
+            layer.models(fake.provider)
+    else:
+        assert [m.id for m in layer.models(fake.provider)] == kept
+
+
+def test_a_list_in_drips_ends_in_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    def drips() -> Iterator[bytes]:
+        for _ in range(100):
+            time.sleep(0.05)
+            yield b" "
+
+    answer = httpx.Response(200, stream=_Drips(drips))
+    monkeypatch.setattr(wire, "TRANSPORT", httpx.MockTransport(lambda _: answer))
+    begin = time.monotonic()
+    with pytest.raises(ModelError, match="provider_unreachable"):
+        wire.get("https://ai.example.test/v1/models", "", 0.2)
+    assert time.monotonic() - begin < 2
+
+
+class _Drips(httpx.SyncByteStream):
+    def __init__(self, source: Callable[[], Iterator[bytes]]) -> None:
+        self.source = source
+
+    def __iter__(self) -> Iterator[bytes]:
+        return self.source()
+
+
+def test_the_key_and_the_address_from_the_server(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(Locked):  # its key is there, so it goes nowhere else
+        core.settings.save(ADDRESS, WHERE, "person:maintainer")
+    monkeypatch.setenv("MVD_AI_COMPATIBLE_ADDRESS", WHERE)
+    core.settings.save(CENTS_IN, 0, "person:maintainer")
+    core.settings.save(CENTS_OUT, 0, "person:maintainer")
+    choice = Choice("compatible", "llama")
+    assert Layer(core.settings).source(choice) == Source(choice, KEY, WHERE)
+
+
+def test_a_new_key_does_not_go_to_the_old_address(
+    core: Core, fake: Fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if fake.provider == "openai":
+        pytest.skip("its address is fixed")
+
+    def secret(settings: Settings, key: str) -> str:
+        settings.save(ADDRESS, "https://other.example.test/v1", "person:maintainer")
+        return "the-key-for-the-other"
+
+    monkeypatch.setattr(Settings, "secret", secret)
+    assert Layer(core.settings).source(Choice("compatible", "llama")) is None
+
+
+def test_what_is_known_of_a_key_is_of_one_provider(core: Core, fake: Fake) -> None:
+    layer = Layer(core.settings)
+    assert layer.about(Choice("openai", "x")) != layer.about(Choice("anthropic", "x"))

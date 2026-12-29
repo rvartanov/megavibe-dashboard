@@ -14,6 +14,8 @@ from mvd.core.aiport import Answer, Listed, Message, ModelError
 
 MAX_TOKENS = 16_000
 MAX_CALLS = 64
+# The ways an answer ends well. Any other word means that something went wrong halfway.
+WHOLE = {"stop", "tool_calls", "function_call"}
 
 
 def most(price: tuple[float, float], size: int) -> int:
@@ -103,7 +105,8 @@ def _request(
     given_up: threading.Event,
 ) -> Answer:
     text, refused, finish = "", False, ""
-    calls: dict[int, dict[str, str]] = {}
+    calls: list[dict[str, str]] = []
+    places: dict[int, dict[str, str]] = {}  # the call each place in the answer is about now
     usage: Mapping[str, Any] | None = None
     for event in wire.events(f"{address}/chat/completions", key, request, given_up):
         if event.get("error"):
@@ -119,12 +122,12 @@ def _request(
         refused = refused or bool(delta.get("refusal"))
         for at, part in enumerate(delta.get("tool_calls") or []):
             place = part.get("index")
-            _add(calls, place if isinstance(place, int) else at, part)
-    if not finish:
+            _add(calls, places, place if isinstance(place, int) else at, part)
+    if finish not in {*WHOLE, "length", "content_filter"}:
         raise ModelError("provider_failed")  # it broke off
     asked = tuple(
         (call["id"] or f"call_{place}", call["name"], wire.arguments(call["arguments"]))
-        for place, call in sorted(calls.items())
+        for place, call in enumerate(calls)
     )
     if refused or finish == "content_filter":
         stop = "refusal"
@@ -145,14 +148,22 @@ def _request(
     return Answer(stop, None, text.strip(), asked, cost, tokens_in or 0, tokens_out or 0)
 
 
-def _add(calls: dict[int, dict[str, str]], place: int, part: Mapping[str, Any]) -> None:
-    """A piece of a call: the name comes first, the arguments in parts."""
-    if place not in calls and len(calls) >= MAX_CALLS:
-        raise ModelError("provider_failed")
-    call = calls.setdefault(place, {"id": "", "name": "", "arguments": ""})
-    call["id"] = str(part.get("id") or call["id"])
+def _add(
+    calls: list[dict[str, str]],
+    places: dict[int, dict[str, str]],
+    place: int,
+    part: Mapping[str, Any],
+) -> None:
+    """A piece of a call: the name comes first, the arguments in parts. Not every program numbers
+    its calls, so another id or name at the same place begins another call."""
     function = part.get("function") or {}
-    call["name"] = str(function.get("name") or call["name"])
+    this, name = str(part.get("id") or ""), str(function.get("name") or "")
+    call = places.get(place)
+    if call is None or (name and ((this and this != call["id"]) or name != call["name"])):
+        if len(calls) >= MAX_CALLS:
+            raise ModelError("provider_failed")
+        call = places[place] = {"id": this, "name": name, "arguments": ""}
+        calls.append(call)
     given = function.get("arguments")
     call["arguments"] += given if isinstance(given, str) else json.dumps(given) if given else ""
 

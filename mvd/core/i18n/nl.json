@@ -971,6 +971,7 @@
   "concierge.ai.declined": "De AI-dienst weigerde deze vraag, dus ik heb geen antwoord. Stel hem anders, of zoek het op in MVD.",
   "concierge.ai.error.key_refused": "De AI-dienst accepteert de sleutel niet. De beheerder kan hem nakijken bij Instellingen, Concierge.",
   "concierge.ai.error.level_refused": "Het model weigert het gekozen denkniveau. De beheerder kan dat aanpassen bij Instellingen, Concierge.",
+  "concierge.ai.error.model_missing": "De AI-dienst heeft het gekozen model niet, of niet voor deze sleutel. De beheerder kan een ander kiezen bij Instellingen, Concierge.",
   "concierge.ai.error.provider_busy": "De AI-dienst heeft het nu te druk. Stuur je vraag straks opnieuw.",
   "concierge.ai.error.provider_failed": "De AI-dienst gaf geen bruikbaar antwoord. Stuur je vraag opnieuw.",
   "concierge.ai.error.provider_limit": "De AI-dienst heeft nu geen ruimte of tegoed meer. Probeer het later, of laat de beheerder het account daar nakijken.",

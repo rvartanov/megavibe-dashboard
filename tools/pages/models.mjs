@@ -13,9 +13,9 @@ try {
   const problems = [];
   page.on("pageerror", (error) => problems.push(error.message));
   const lists = {
-    anthropic: { models: [], why: "no_key" },
-    openai: { models: [{ id: "big", name: "Big", levels: [] }, { id: "small", name: "Small", levels: ["low", "high"] }], why: "" },
-    compatible: { models: [], why: "no_list" },
+    anthropic: { models: [], why: "no_key", first: "claude-opus-5-6" },
+    openai: { models: [{ id: "big", name: "Big", levels: [] }, { id: "small", name: "Small", levels: ["low", "high"] }], why: "", first: "" },
+    compatible: { models: [], why: "no_list", first: "" },
   };
   await page.route("**/api/ai/models?*", (route) => route.fulfill({ json: lists[new URL(route.request().url()).searchParams.get("provider")] }));
   let sent = null;
@@ -50,6 +50,14 @@ try {
   assert.equal(await model.inputValue(), "");
   assert.equal(await field("concierge.ai.anthropic_key").isVisible(), false);
   assert.equal(await field("ai.openai.key").isVisible(), true);
+  assert.match(await model.innerText(), /^Choose a model/);
+  await model.selectOption("big");
+  // Back at the first provider its own model counts again, not the one of the other.
+  await provider.selectOption("anthropic");
+  await said.filter({ hasText: "Save first" }).waitFor();
+  assert.equal(await model.inputValue(), "claude-opus-5-6");
+  await provider.selectOption("openai");
+  await card.locator('option[value="small"]').waitFor({ state: "attached" });
   await model.selectOption("small");
   const level = field("concierge.ai.level");
   assert.equal(await level.locator('option[value="medium"]').isDisabled(), true);
@@ -66,6 +74,18 @@ try {
   assert.equal(await field("ai.compatible.address").isVisible(), true);
   await model.fill("made-up:8b");
   assert.equal(await model.inputValue(), "made-up:8b");
+
+  // Saving something else on the card draws it again: what was chosen here still counts.
+  const more = card.locator("details[data-more]").first();
+  await more.locator("summary").click();
+  await more.locator('[data-key="concierge.ai.dollars_per_month"] input').fill("50");
+  await more.locator("button[type=submit]").click();
+  await more.locator(".mvd-settings__said").filter({ hasText: /\S/ }).waitFor();
+  await said.filter({ hasText: "type the name" }).waitFor();
+  assert.equal(await provider.inputValue(), "compatible");
+  assert.equal(await model.inputValue(), "made-up:8b");
+  assert.equal(await field("ai.compatible.address").isVisible(), true);
+  assert.equal(await field("concierge.ai.anthropic_key").isVisible(), false);
 
   await provider.selectOption("off");
   assert.equal(await field("ai.compatible.address").isVisible(), false);

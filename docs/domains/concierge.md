@@ -184,7 +184,7 @@ Turning it off is choosing Off for the provider.
   OpenAI is asked not to keep it, and can keep it for up to 30 days to look for abuse. At an address
   of your own, whoever runs it decides. What the Concierge may do is the same with every provider.
 - The cost of a model of Anthropic or OpenAI comes from a price list in MVD; a model that is not in
-  it counts as the dearest one. When a provider does not say what a request used, the most it can
+  it counts as the dearest of today's models, so rather too much than too little. When a provider does not say what a request used, the most it can
   have cost stays counted.
 - An answer is plain text; only the address of a page of MVD in it is a link, without a query. The page and the panel show that it is working and then the answer.
 - For one question it gets at most 12 rounds, 8 tools per round and 200,000 characters.

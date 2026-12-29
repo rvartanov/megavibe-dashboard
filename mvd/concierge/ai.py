@@ -343,16 +343,19 @@ class Ai:
     def key_code(self) -> str:
         """What the provider said about this key and this model; empty when it takes them, or
         when it was not asked."""
+        return self._kept(self._about_key())
+
+    def _kept(self, about: str) -> str:
         with self._core.store.reading() as conn:
             row = conn.execute("SELECT about, code FROM concierge_ai_key").fetchone()
-        return str(row[1]) if row is not None and row[0] == self._about_key() else ""
+        return str(row[1]) if row is not None and row[0] == about else ""
 
     def key_said(self, about: str, code: str) -> None:
         """What a request says about the key it was made with (``Ready.about``), unless there is
         another one by now. Only what changes is written."""
         if not self._still(about):
             return
-        if code in KEY_CODES or self.key_code() in KEY_CODES:
+        if code in KEY_CODES or self._kept(about) in KEY_CODES:
             self._keep_key(about, code)
 
     def _still(self, about: str) -> bool:

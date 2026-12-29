@@ -134,7 +134,7 @@ function inputHtml(ctx, s, id, describedBy = "") {
   } else if (s.kind === "time") {
     limits = ` maxlength="5" pattern="${TIME_PATTERN}" title="${esc(t("settings.time.format"))}"`;
   }
-  return `<input class="ds-input" id="${id}" name="value" type="${type}"${limits} autocomplete="off" spellcheck="false"${described} value="${esc(value ?? "")}" data-was="${esc(value ?? "")}" placeholder="${esc(placeholder)}">`;
+  return `<input class="ds-input" id="${id}" name="value" type="${type}"${limits} autocomplete="off" spellcheck="false"${described} value="${esc(value ?? "")}" data-was="${esc(value ?? "")}" placeholder="${esc(placeholder)}"${s.kind === "model" && s.source === "default" ? " data-first" : ""}>`;
 }
 
 // A list of people: a checkbox per active person; one without a confirmed mail address is
@@ -198,19 +198,26 @@ async function fillModels(ctx, field) {
   }
   if (!field.isConnected || field.dataset.asked !== provider) return;
   const input = field.querySelector('[name="value"]');
-  const was = input.dataset.was || "";
-  const now = input.value || was;
+  // What MVD has now: a model somebody saved counts at the provider that was saved with it, and the
+  // one MVD begins with at its own provider only.
+  const has = (field.dataset.has ??= input.dataset.was || "");
+  const begins = input.dataset.first !== undefined;
+  const saved = form.querySelector('[data-key$=".provider"] select').dataset.was === provider;
+  const base = (begins ? (answer.first ?? has) === has : saved) ? has : "";
+  // What was picked or typed at this same provider stays; at another one it is no choice.
+  const picked = (field.dataset.of ?? provider) === provider && input.value !== input.dataset.was;
+  const now = picked ? input.value : base;
+  field.dataset.of = provider;
   const fresh = document.createElement(answer.models.length ? "select" : "input");
   fresh.className = answer.models.length ? "ds-select" : "ds-input";
   Object.assign(fresh, { id: input.id, name: "value" });
-  fresh.dataset.was = was;
+  fresh.dataset.was = begins ? base : has;
+  if (begins) fresh.dataset.first = "";
   if (answer.models.length) {
     const known = answer.models.some((m) => m.id === now);
-    const saved = form.querySelector('[data-key$=".provider"] select').dataset.was === provider;
-    // The model of another provider is no choice here.
-    const first = known ? "" : now && saved ? `<option value="${esc(now)}">${esc(t("settings.model.not_listed", { name: now }))}</option>` : `<option value="">${esc(t("settings.model.pick"))}</option>`;
+    const first = known ? "" : now ? `<option value="${esc(now)}">${esc(t("settings.model.not_listed", { name: now }))}</option>` : `<option value="">${esc(t("settings.model.pick"))}</option>`;
     fresh.innerHTML = first + answer.models.map((m) => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join("");
-    fresh.value = known || saved ? now : "";
+    fresh.value = now;
   } else {
     Object.assign(fresh, { type: "text", maxLength: 200, autocomplete: "off", spellcheck: false, value: now });
   }
@@ -316,6 +323,13 @@ function keepTyped(root, saved) {
       // A password typed before still replaces the saved one.
       const replaces = field.querySelector("[data-replaces]");
       if (replaces) replaces.hidden = value === "";
+    }
+    // Which fields count follows from the provider that is chosen, also from one put back.
+    for (const [key] of kept.filter(([k]) => k.endsWith("provider"))) {
+      const select = fresh.querySelector(`[data-key="${CSS.escape(key)}"] select`);
+      const model = select?.closest("form")?.querySelector('[data-kind="model"]');
+      if (model) model.dataset.of = select.value;
+      select?.dispatchEvent(new Event("change", { bubbles: true }));
     }
   };
 }

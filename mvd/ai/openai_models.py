@@ -4,6 +4,7 @@ functions are those of MVD, and what it cost is worked out from the provider's o
 from __future__ import annotations
 
 import json
+import re
 import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -32,19 +33,40 @@ ASTRA, SOL = Price(8, 0.4, 40), Price(2, 0.1, 10)
 PRICES: Mapping[str, Price] = {
     "gpt-6.3-astra": ASTRA,
     "gpt-6.2-astra": ASTRA,
+    "gpt-6-astra": Price(10, 1, 50),
     "gpt-6.2-sol": SOL,
     "gpt-6.1-sol": SOL,
+    "gpt-6-sol": Price(2, 0.2, 10),
     "gpt-6.1-terra": Price(1, 0.05, 5),
     "gpt-6-luna": Price(0.1, 0.01, 0.5),
     "gpt-5.6-sol": Price(5, 0.5, 30),
     "gpt-5.6-terra": Price(2, 0.2, 12),
     "gpt-5.6-luna": Price(0.2, 0.02, 1.2),
+    "gpt-5.5": Price(5, 0.5, 30),
+    "gpt-5.5-pro": Price(30, 30, 180),
+    "gpt-5.4": Price(2.5, 0.25, 15),
+    "gpt-5.4-pro": Price(30, 30, 180),
+    "gpt-5.4-mini": Price(0.75, 0.075, 4.5),
+    "gpt-5.4-nano": Price(0.2, 0.02, 1.25),
+    "gpt-5.2": Price(1.75, 0.175, 14),
+    "gpt-5.2-pro": Price(21, 21, 168),
+    "gpt-5.1": Price(1.25, 0.125, 10),
+    "gpt-4.1": Price(2, 0.5, 8),
+    "gpt-4.1-mini": Price(0.4, 0.1, 1.6),
+    "gpt-4o": Price(2.5, 1.25, 10),
+    "gpt-4o-mini": Price(0.15, 0.075, 0.6),
+    "gpt-6.2-cyber": Price(40, 2, 200),
+    # No longer in the list: what they cost last.
+    "gpt-4.5-preview": Price(75, 37.5, 150),
+    "o1-pro": Price(150, 150, 600),
 }
-OTHER = ASTRA  # a model without a price here: the highest known one
+# A model without a price here counts as the dearest of today's list, so rather too much.
+OTHER = Price(40, 40, 200)
+_DATED = re.compile(r"-20\d\d-\d\d-\d\d$")  # one version of a model costs what the model does
 
 
 def _price(model: str) -> Price:
-    return PRICES.get(model, OTHER)
+    return PRICES.get(_DATED.sub("", model), OTHER)
 
 
 def most(model: str, size: int) -> int:

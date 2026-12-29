@@ -28,6 +28,7 @@ NEEDS: Mapping[str, tuple[str, ...]] = {
     COMPATIBLE: (ADDRESS, CENTS_IN, CENTS_OUT),  # a program of one's own often asks for no key
 }
 _HOME = re.compile(r"[a-z0-9-]+|([a-z0-9-]+\.)+(local|lan|internal|home\.arpa)")
+_NUMBER = re.compile(r"(.*\.)?(0x[0-9a-f]*|[0-9]+)")
 
 
 def _address(text: str) -> str:
@@ -52,7 +53,8 @@ def _own(host: str) -> bool:
     try:
         at = ipaddress.ip_address(host)
     except ValueError:
-        return _HOME.fullmatch(host) is not None
+        # A number is an address too (134744072 is 8.8.8.8), and not one that shows what it is.
+        return _HOME.fullmatch(host) is not None and not _NUMBER.fullmatch(host)
     return at.is_loopback or (at.is_private and not at.is_link_local and not at.is_unspecified)
 
 
@@ -72,6 +74,7 @@ SETTINGS = (
         Kind.TEXT,
         "settings.ai.address",
         "concierge",
+        env=("MVD_AI_COMPATIBLE_ADDRESS",),
         check=_address,
         hint="settings.ai.address.hint",
         only=COMPATIBLE,
@@ -125,14 +128,23 @@ class Layer:
         used = dict.fromkeys((KEYS[choice.provider], *NEEDS[choice.provider]))
         saved = " ".join(self._settings.resolved(key).set_at or "server" for key in used)
         # As it was before there was more than one provider, so what is known stays known.
-        return f"{saved} {choice.model}"
+        about = f"{saved} {choice.model}"
+        return about if choice.provider == ANTHROPIC else f"{choice.provider} {about}"
 
     def source(self, choice: Choice) -> Source | None:
         if choice.provider not in KEYS or self.missing(choice.provider) or not choice.model:
             return None
-        # The address first: changing it removes the key.
-        address = self._settings.text(ADDRESS) if choice.provider == COMPATIBLE else ""
-        return Source(choice, self._settings.secret(KEYS[choice.provider]) or "", address)
+        found = self._where(choice.provider)
+        return None if found is None else Source(choice, found[1], found[0])
+
+    def _where(self, provider: str) -> tuple[str, str] | None:
+        """The address and its key, or None while somebody is just changing them: a key goes only
+        to the address it was saved for."""
+        address = self._settings.text(ADDRESS) if provider == COMPATIBLE else ""
+        key = self._settings.secret(KEYS[provider]) or ""
+        if provider == COMPATIBLE and self._settings.text(ADDRESS) != address:
+            return None
+        return address, key
 
     def _price(self) -> tuple[float, float]:
         cents = [int(self._settings.value(key) or 0) for key in (CENTS_IN, CENTS_OUT)]
@@ -183,15 +195,22 @@ class Layer:
             return one(choice.level)
         except ModelError as exc:
             # The model cannot be told how much to think: then as much as it does by itself.
-            if exc.code != "level_refused" or not choice.level:
+            if exc.code != "level_refused":
                 raise
+            if not choice.level or not exc.free:
+                raise ModelError("provider_failed", free=exc.free) from None
+        try:
             return one("")
+        except ModelError as exc:
+            code = "provider_failed" if exc.code == "level_refused" else exc.code
+            raise ModelError(code, free=exc.free) from None
 
     def models(self, provider: str) -> list[Listed]:
         if missing := set(self.missing(provider)) - {CENTS_IN, CENTS_OUT}:
             raise ModelError("no_address" if ADDRESS in missing else "no_key", free=True)
-        address = self._settings.text(ADDRESS)  # before the key, as above
-        key = self._settings.secret(KEYS[provider]) or ""
+        if (found := self._where(provider)) is None:
+            raise ModelError("no_address", free=True)
+        address, key = found
         if provider == OPENAI:
             return openai_models.models(key)
         if provider == COMPATIBLE:
