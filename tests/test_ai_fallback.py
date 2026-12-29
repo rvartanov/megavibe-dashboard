@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import httpx2
 import pytest
 from test_ai_providers import Fake as OtherApi
 from test_concierge_ai import (
@@ -22,6 +23,7 @@ from test_concierge_ai import (
     _on_role,
     _person,
     _said,
+    _send,
     _tasks,
     client,
     core,
@@ -34,7 +36,7 @@ from mvd.ai import wire
 from mvd.concierge import runner
 from mvd.concierge.ai import FALLBACK, FALLBACK_MODEL, MONTH, Ai
 from mvd.concierge.threads import Threads
-from mvd.core.aiport import ModelError, Stopped
+from mvd.core.aiport import ModelError, Stopped, renumber
 from mvd.core.context import Core
 from mvd.core.i18n import translate
 from mvd.core.identity import Principal
@@ -213,3 +215,129 @@ def test_the_card_says_that_the_fallback_misses_something(
     assert runner.run_once(core)
     assert len(provider.sent) == 1
     assert _said(core, thread) == [translate("concierge.ai.error.provider_down", "en")]
+
+
+WRONG = "invalid_request_error"
+
+
+def _refusal(status: int, kind: str, words: str = "", code: str = "") -> httpx2.Response:
+    error: dict[str, Any] = {"type": kind, "message": words}
+    if code:
+        error["details"] = {"error_code": code}
+    body = {"type": "error", "error": error}
+    if status != 200:
+        return httpx2.Response(status, json=body)
+    # Once the answer streams, the status stays what it was.
+    return httpx2.Response(
+        200,
+        content=f"event: error\ndata: {json.dumps(body)}\n\n".encode(),
+        headers={"content-type": "text/event-stream"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "kind", "words", "own", "code", "free"),
+    [
+        (400, WRONG, "You have reached your API usage limits.", "", "provider_limit", True),
+        (400, WRONG, "Your credit balance is too low.", "", "provider_limit", True),
+        (402, "billing_error", "", "", "provider_limit", True),
+        (429, "rate_limit_error", "", model.SPENT, "provider_limit", True),
+        (429, "rate_limit_error", "", "", "provider_busy", True),
+        (503, "overloaded_error", "", "", "provider_busy", True),
+        (529, "overloaded_error", "", "", "provider_busy", True),
+        (504, "timeout_error", "", "", "provider_down", False),
+        (500, "timeout_error", "", "", "provider_down", False),
+        (500, "api_error", "", "", "provider_down", True),
+        (200, "overloaded_error", "", "", "provider_busy", True),
+        (200, "api_error", "", "", "provider_down", True),
+        (200, "authentication_error", "", "", "key_refused", True),
+        (400, WRONG, "messages: wrong", "", "provider_failed", True),
+    ],
+)  # fmt: skip
+def test_why_anthropic_cannot(
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+    kind: str,
+    words: str,
+    own: str,
+    code: str,
+    free: bool,
+) -> None:
+    with pytest.raises(ModelError) as caught:
+        _send(monkeypatch, lambda _: _refusal(status, kind, words, own))
+    assert (caught.value.code, caught.value.free) == (code, free)
+
+
+def test_busy_again_at_a_later_step_waits_again(
+    core: Core, maintainer: Principal, fake: Callable[..., Fake]
+) -> None:
+    person = _with_fallback(core, maintainer)
+    busy = ModelError("provider_busy", free=True)
+    provider = fake(busy, _answer("", ("concierge_cases", {})), busy, _answer("Done."))
+    thread = _ask(core, person)
+    assert runner.run_once(core)
+    assert len(provider.sent) == 4
+    assert _under(core, thread) == [(FIRST, "")]
+
+
+def test_turning_it_off_ends_what_it_took_over(
+    core: Core, maintainer: Principal, fake: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    person = _with_fallback(core, maintainer)
+    provider = fake(
+        ModelError("provider_down", free=True),
+        _answer("", ("concierge_cases", {})),
+        _answer("Never."),
+    )
+    use = runner._Work._use
+
+    def then_off(self: Any, *args: Any) -> dict[str, Any]:
+        core.settings.save(FALLBACK, "off", "person:maintainer")
+        return use(self, *args)
+
+    monkeypatch.setattr(runner._Work, "_use", then_off)
+    thread = _ask(core, person)
+    assert runner.run_once(core)
+    assert len(provider.sent) == 2
+    assert _said(core, thread) == [translate("concierge.ai.was_stopped", "en")]
+
+
+def test_what_was_broken_off_does_not_round_off_the_work(
+    core: Core, maintainer: Principal, fake: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    person = _with_fallback(core, maintainer)
+    monkeypatch.setattr(runner._Work, "max_cost", runner.ALONE_COST)
+    look = _answer("", ("concierge_cases", {}))
+    provider = fake(ModelError("provider_unreachable"), look, look, look, _answer("Done."))
+    thread = _ask(core, person)
+    assert runner.run_once(core)
+    assert _said(core, thread) == ["Done."]
+    assert [s["last"] for s in provider.sent] == [False] * 5
+    assert Ai(core).spent() > runner.ALONE_COST  # the month still counts it
+
+
+def test_the_calls_get_numbers_of_their_own_for_another_model() -> None:
+    def round_(*names: str) -> list[dict[str, Any]]:
+        calls = [{"type": "tool_use", "id": "x:0", "name": n, "input": {}} for n in names]
+        results = [{"type": "tool_result", "tool_use_id": "x:0", "content": n} for n in names]
+        return [{"role": "assistant", "content": calls}, {"role": "user", "content": results}]
+
+    messages = [{"role": "user", "content": "hi"}, *round_("a", "b"), *round_("c")]
+    renumber(messages)
+    given = [b for m in messages[1:] for b in m["content"]]
+    calls = {b["id"]: b["name"] for b in given if b["type"] == "tool_use"}
+    assert list(calls.values()) == ["a", "b", "c"]
+    assert {b["tool_use_id"]: b["content"] for b in given if b["type"] == "tool_result"} == calls
+
+
+def test_the_card_says_who_answers(core: Core, maintainer: Principal) -> None:
+    _with_fallback(core, maintainer)
+    ai = Ai(core)
+    ai.key_said(ai._about_key(), "key_refused")
+    line = ai.status()
+    assert (line.state, line.reason) == ("problem", "settings.status.concierge.on_fallback")
+    core.settings.save(FALLBACK_MODEL, model.OPUS, "person:maintainer")
+    assert ai.fallback() is None
+    assert ai.status().reason == "settings.status.concierge.key_refused"
+    ai.key_said(ai._about_key(), "")
+    assert ai.status().reason == "settings.status.concierge.fallback_same"

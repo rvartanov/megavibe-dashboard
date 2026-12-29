@@ -248,6 +248,7 @@ def test_it_answers_and_everything_is_in_the_log(
         "ok",
     ) in entries
     done = f"ai {ref} model={model.OPUS} requests=2 tools=1 changes=0 cost=$0.00"
+    done += f" by=anthropic/{model.OPUS}"
     assert (who, THREAD_REPLY, done, "ok") in entries
     assert not any("what is wrong" in str(e) or "Nothing is wrong" in str(e) for e in entries)
     assert runner.run_once(core) is False  # once
@@ -1392,7 +1393,7 @@ def test_every_attempt_of_a_request_counts() -> None:
 
 @pytest.mark.parametrize(
     ("status", "code"),
-    [(401, "key_refused"), (400, "provider_failed"), (429, "provider_limit")],
+    [(401, "key_refused"), (400, "provider_failed"), (429, "provider_busy")],
 )
 def test_a_refusal_says_why_without_the_providers_words(
     monkeypatch: pytest.MonkeyPatch, status: int, code: str

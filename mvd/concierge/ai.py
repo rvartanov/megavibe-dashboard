@@ -297,10 +297,15 @@ class Ai:
         """Who goes on when the first choice cannot, if somebody chose one that can be asked."""
         settings = self._core.settings
         provider, level = settings.text(FALLBACK), settings.text(FALLBACK_LEVEL)
-        if provider == OFF:
+        if provider == OFF or self._same():
             return None
         chosen = Choice(provider, settings.text(FALLBACK_MODEL), "" if level == OWN else level)
         return self.port.source(chosen)
+
+    def _same(self) -> bool:
+        """Whether the fallback is the first choice itself, which cannot help."""
+        text, first = self._core.settings.text, self.choice()
+        return (text(FALLBACK), text(FALLBACK_MODEL)) == (first.provider, first.model)
 
     def alone(self) -> str:
         """What it does with cases and tasks by itself: ``off``, ``asks`` or ``undoable``."""
@@ -362,10 +367,13 @@ class Ai:
             )
         if state in ("starting", "no_role", *KEY_CODES):
             how = "works" if state == "starting" else "problem"
+            if state == "key_refused" and self.fallback():
+                state = "on_fallback"
             return TopicStatus(TOPIC, how, f"settings.status.concierge.{state}")
         values = {"spent": dollars(self.spent()), "limit": dollars(self.limit())}
         if state == "ready" and self._core.settings.text(FALLBACK) != OFF and not self.fallback():
-            return TopicStatus(TOPIC, "works", "settings.status.concierge.fallback", values=values)
+            why = "fallback_same" if self._same() else "fallback"
+            return TopicStatus(TOPIC, "works", f"settings.status.concierge.{why}", values=values)
         if state == "ready" and self.spent() >= WARN * self.limit():
             return TopicStatus(TOPIC, "works", "settings.status.concierge.nearly", values=values)
         if state == "ready":

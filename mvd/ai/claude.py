@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import re
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -15,6 +16,7 @@ import anthropic
 import httpx2
 
 from mvd.ai.patience import patiently
+from mvd.ai.wire import GAVE_UP
 from mvd.core.aiport import Answer, Listed, ModelError, as_given
 
 # At DEBUG these write the whole request, so the conversation, to the log.
@@ -97,17 +99,26 @@ def _cost(usage: Any, model: str) -> tuple[int, int, int]:
     return int(total) + 1, tokens_in, tokens_out
 
 
+SPENT = "enforced_spend_limit_reached"  # the most the provider lets this account use a month
+# Without a code of their own these are a 400 with only words: no credit, or a limit set there.
+_NO_ROOM = re.compile(r"credit balance|usage limits?\b|spend(ing)? limit", re.IGNORECASE)
+
+
 def _code(exc: anthropic.APIStatusError) -> str:
-    if exc.status_code == 400 and "effort" in str(exc.message):
+    """By the kind of error too: once an answer streams, the status stays 200."""
+    status, kind, words = exc.status_code, exc.type, str(exc.message)
+    if status == 400 and "effort" in words:
         return "level_refused"
-    if exc.status_code in (401, 403):
+    if status in (401, 403) or kind in ("authentication_error", "permission_error"):
         return "key_refused"
-    if exc.status_code in (402, 429) or "credit balance" in str(exc.message):
+    if status == 402 or kind == "billing_error" or exc.error_code == SPENT:
         return "provider_limit"
-    if exc.status_code == 529:
+    if status in (429, 529) or kind in ("rate_limit_error", "overloaded_error"):
         return "provider_busy"
-    if exc.status_code >= 500:
+    if status >= 500 or kind in ("api_error", "timeout_error"):
         return "provider_down"
+    if _NO_ROOM.search(words):
+        return "provider_limit"
     return "provider_failed"
 
 
@@ -227,7 +238,9 @@ def _request(key: str, request: Mapping[str, Any], by: str, given_up: threading.
                     raise ModelError("provider_unreachable")
             said = stream.get_final_message()
     except anthropic.APIStatusError as exc:
-        raise ModelError(_code(exc), free=not begun) from None
+        # After a time-out the model can have worked, and that can be charged.
+        late = exc.status_code in GAVE_UP or exc.type == "timeout_error"
+        raise ModelError(_code(exc), free=not begun and not late) from None
     except (anthropic.AnthropicError, httpx2.HTTPError) as exc:
         # Without a connection nothing was sent. Once there was one, it may have been charged.
         never = (httpx2.ConnectError, httpx2.ConnectTimeout)

@@ -128,12 +128,14 @@ Turning it off is choosing Off for the provider.
 Under "More choices" you can choose a second provider with a model and level of its own; off until
 you do. Its key and address stand with the first choice's, and what goes to it is the same.
 
-- It takes over when the first one cannot be reached, is overloaded (after asking once more), has a
-  fault, refuses the key or has no room or credit left.
+- It takes over when the first one cannot be reached, is overloaded (after asking once more, unless it
+  broke off halfway), has a fault, refuses the key or has no room or credit left.
 - It does not for a request that is wrong or too long, a model that is not there or declines, the
   stop, or the limit of the month. That limit counts for both together.
 - It goes on where the first one was: what a tool did is in the conversation it gets, so nothing is
   done twice. It keeps that piece of work to the end; the next one begins with the first choice.
+  Turning the fallback off ends what it is working on, after the request that runs.
+- The same model as the first choice does not count as a fallback, whatever its level.
 - Under an answer in a thread stands which provider and model gave it, and when it moved, why. The
   audit log says it for cases and tasks too.
 

@@ -70,7 +70,7 @@ from mvd.concierge.threads import (
     Threads,
 )
 from mvd.core import letter
-from mvd.core.aiport import Answer, ModelError, Stopped, as_given, size
+from mvd.core.aiport import Answer, ModelError, Stopped, as_given, renumber, size
 from mvd.core.context import Core
 from mvd.core.i18n import DEFAULT_LANGUAGE, LANGUAGES, catalogue, translate
 from mvd.core.identity import Principal, Restriction
@@ -1004,7 +1004,8 @@ class _Work:
         self.ending = ending
         self.source = ready.source  # who is asked now
         self.moved = ""  # who could not, and why, once the fallback took over
-        self.waited = False
+        self.waited = False  # for a provider that was busy, on this request
+        self.lost = 0  # set aside for the request that the first choice broke off
         # Every action the model's tools are for, and no other.
         self.reads = _actions(core, self.given)
         self.changes = _actions(core, (*PREVIEWS, *self.offered))
@@ -1143,14 +1144,13 @@ class _Work:
         last: bool,
     ) -> Answer:
         self._go_on()
+        if self.moved and not self._still_wanted():
+            raise Ended("stopped", "concierge.ai.was_stopped")
+        most = self.ai.port.most(
+            self.source.choice, fixed + size(as_given(messages, self.source.name))
+        )
         try:
-            cost = self.ai.set_aside(
-                self.job,
-                self.ai.port.most(
-                    self.source.choice,
-                    fixed + size(as_given(messages, self.source.name)),
-                ),
-            )
+            cost = self.ai.set_aside(self.job, most)
         except OverLimit:
             raise Ended("limit", "concierge.ai.limit") from None
         try:
@@ -1170,7 +1170,11 @@ class _Work:
                 self.ai.settle(cost, 0)
             if not self.moved:
                 self.ai.key_said(self.ready.about, exc.code)
+            moved = self.moved
             if self._another_way(exc):
+                if self.moved != moved:
+                    self.lost = 0 if exc.free else most
+                    renumber(messages)
                 return self._ask(system, offered, messages, fixed, last=last)
             raise Ended("failed", f"concierge.ai.error.{exc.code}") from None
         # Without a count of the provider the most it can have cost stays counted.
@@ -1178,7 +1182,13 @@ class _Work:
             self.ai.settle(cost, answer.cost, answer.input_tokens, answer.output_tokens)
         if not self.moved:
             self.ai.key_said(self.ready.about, "")
+        self.waited = False
         return answer
+
+    def _still_wanted(self) -> bool:
+        """Whether the fallback it moved to is still the one that is chosen."""
+        fallback = self.ai.fallback()
+        return fallback is not None and fallback.name == self.source.name
 
     def _another_way(self, exc: ModelError) -> bool:
         """Whether to ask again: once the same model when it was only busy, and then the fallback,
@@ -1201,7 +1211,9 @@ class _Work:
         return True
 
     def _spent_enough(self) -> bool:
-        return self.max_cost is not None and self.ai.cost_of(self.job) >= self.max_cost
+        # What a broken request can have cost counts for the month, but no work was done for it.
+        cost = self.ai.cost_of(self.job) - self.lost
+        return self.max_cost is not None and cost >= self.max_cost
 
     def _use(
         self, tools: Mapping[str, Tool], call: tuple[str, str, Any], place: int

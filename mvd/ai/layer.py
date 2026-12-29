@@ -55,6 +55,8 @@ def _own(host: str) -> bool:
     except ValueError:
         # A number is an address too (134744072 is 8.8.8.8), and not one that shows what it is.
         return _HOME.fullmatch(host) is not None and not _NUMBER.fullmatch(host)
+    if isinstance(at, ipaddress.IPv6Address) and (at.sixtofour or at.teredo or at.ipv4_mapped):
+        return False  # it goes to the address inside
     return at.is_loopback or (at.is_private and not at.is_link_local and not at.is_unspecified)
 
 

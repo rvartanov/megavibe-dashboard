@@ -40,7 +40,7 @@ __all__ = ["client", "core", "fake", "maintainer"]
         (401, "key_refused"),
         (403, "key_refused"),
         (404, "model_missing"),
-        (429, "provider_limit"),
+        (429, "provider_busy"),
         (500, "provider_down"),
     ],
 )
