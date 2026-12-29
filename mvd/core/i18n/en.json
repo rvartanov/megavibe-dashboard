@@ -3149,6 +3149,8 @@
   "system.order.status.timeout": "Took too long",
   "system.order.status.waiting": "Waiting for the machine",
   "system.order.title": "Orders",
+  "system.ports.own_only": "Only of the programs of the user that the agent runs as; this machine does not tell the agent about the others.",
+  "system.ports.title": "Open ports",
   "system.preview.apply": "Apply",
   "system.preview.details": "Details of the change",
   "system.preview.discard": "Discard",

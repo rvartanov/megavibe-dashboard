@@ -426,6 +426,8 @@ the sites, ports and certificates.
   count together under their image, as `(no name)`.
 - **Own apps**: `--version-file NAME=/path/to/VERSION` (repeat per app) reads the first line of
   that file. Anything that does not look like a version is reported as unknown.
+- **Open ports** show on the page of the machine. A Mac may tell the agent only about the programs of
+  its own user; the page says so then (`listeners_own_only` in the report).
 - A part the agent could not read shows as "could not be read" and changes nothing.
 
 **Something new.** MVD remembers which services, timers, containers and open ports it saw on a

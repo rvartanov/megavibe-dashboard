@@ -167,7 +167,9 @@ class Expected(Strict):
 class Report(Strict):
     version: str = Field(max_length=40)
     caddy: Caddy | None = None
-    listeners: list[Listener] = Field(default_factory=list, max_length=MAX_ITEMS)
+    # None: could not be read. An older agent sends an empty list then.
+    listeners: list[Listener] | None = Field(default=None, max_length=MAX_ITEMS)
+    listeners_own_only: StrictBool = False
     certificates: list[Certificate] = Field(default_factory=list, max_length=MAX_ITEMS)
     tailscale: list[Serve] = Field(default_factory=list, max_length=MAX_ITEMS)
     inventory: Inventory | None = None  # an older agent does not send it

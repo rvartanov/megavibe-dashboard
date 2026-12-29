@@ -144,9 +144,9 @@ def parse_ss(text: str) -> list[dict[str, Any]]:
     ][:MAX_ITEMS]
 
 
-def listeners() -> list[dict[str, Any]]:
-    out = _run(["ss", "-Hltnp"])
-    return parse_ss(out) if out else []
+def listeners() -> list[dict[str, Any]] | None:
+    """None when they could not be read; a machine without a single one is one like that."""
+    return parse_ss(_run(["ss", "-Hltnp"]) or "") or None
 
 
 # -- certificates -----------------------------------------------------------------------
