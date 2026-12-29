@@ -221,12 +221,16 @@ function drawMessages(ctx, now, read = ctx.json) {
   updateRows(ctx.main.querySelector(".mvd-thread"), rowsOf(ctx, now.thread, now.messages), (node) => bindReading(ctx, node, read));
 }
 
-// Closed (or opened again) elsewhere: the page is drawn again, but not over what somebody is
-// writing. That stays to be copied, and cannot be sent.
+// Closed (or opened again) elsewhere. What somebody is writing stays to be copied, and cannot be
+// sent. An empty form goes at once: nothing can be typed in it while the page is read again.
 async function turned(ctx, now, read = ctx.json) {
   const form = ctx.main.querySelector(".mvd-concierge-reply");
-  if (!form?.elements.text.value.trim()) return showThread(ctx, now.thread.id, read);
+  if (!form) return showThread(ctx, now.thread.id, read);
   drawMessages(ctx, now, read);
+  if (!form.elements.text.value.trim()) {
+    form.remove();
+    return showThread(ctx, now.thread.id, read);
+  }
   for (const button of form.querySelectorAll(".mvd-form-actions button")) button.disabled = true;
   ctx.main.querySelector("#concierge-status").textContent = ctx.t("concierge.page.closed_typed");
   return null;

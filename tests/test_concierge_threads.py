@@ -269,7 +269,10 @@ def test_the_read_mark_stops_at_what_the_concierge_was_given(core: Core) -> None
     threads.write(asker, thread.id, "two arrives meanwhile")
     threads.mark_read(concierge, thread.id, given[-1].seq)
     assert threads.get(thread.id).unread == 1
+    mark = core.store.change_mark()
+    threads.mark_read(concierge, thread.id, given[-1].seq)  # nothing new: no page is told
     threads.mark_read(concierge, thread.id, 0)  # never moves back
+    assert core.store.change_mark() == mark
     assert threads.get(thread.id).unread == 1
 
 

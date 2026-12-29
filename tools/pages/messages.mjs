@@ -131,6 +131,27 @@ try {
   assert.equal(await asked.locator(".mvd-concierge-reply button[type=submit]").isDisabled(), true);
   assert.deepEqual(byHand, []);
 
+  // Nothing written yet: the form goes at once, so nothing typed after it can get lost.
+  await there.goto(`${base}/#/concierge?view=conversations`);
+  await there.locator(".mvd-concierge-new-wrap > summary").click();
+  await there.locator(".mvd-concierge-new textarea").fill("Something else");
+  await there.locator(".mvd-concierge-new button[type=submit]").click();
+  await there.locator(".mvd-concierge-reply").waitFor();
+  const blank = await open(new URL(there.url()).hash);
+  await blank.locator(".mvd-concierge-reply").waitFor();
+  const forms = [];
+  await blank.route(/\/api\/concierge\/threads\/[^/]+$/, async (route) => {
+    forms.push(await blank.locator(".mvd-concierge-reply").count());
+    await route.continue();
+  });
+  await there.locator(".mvd-concierge-close-thread").click();
+  await there.locator(".mvd-concierge-reply").waitFor({ state: "detached" });
+  await blank.bringToFront();
+  await blank.locator(".mvd-concierge-reply").waitFor({ state: "detached", timeout: 15_000 });
+  await blank.locator("main").filter({ hasText: "is closed" }).waitFor();
+  assert.deepEqual(forms.slice(0, 2), [1, 0], "no form while the page is read again");
+  await blank.close();
+
   // Away for more messages than one page holds: the earlier ones are a link away.
   await there.goto(`${base}/#/conversations`);
   await there.locator("main a").filter({ hasText: "Nothing said yet" }).click();

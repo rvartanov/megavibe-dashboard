@@ -494,8 +494,9 @@ class Threads:
             return
         with self._store.transaction() as conn:
             conn.execute(
-                "UPDATE concierge_thread SET read_upto = MAX(read_upto, ?) WHERE id = ?",
-                (upto, thread_id),
+                # Nothing is written when there is nothing new: a write tells every open page.
+                "UPDATE concierge_thread SET read_upto = ? WHERE id = ? AND read_upto < ?",
+                (upto, thread_id, upto),
             )
 
     def mark_seen(self, who: Principal, thread_id: str, upto: int) -> None:
