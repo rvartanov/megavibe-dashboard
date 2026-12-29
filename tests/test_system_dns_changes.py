@@ -15,10 +15,12 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from fastapi.testclient import TestClient
 
+from mvd.ai import claude as model
 from mvd.app import build_core, create_app
-from mvd.concierge import model, runner
+from mvd.concierge import runner
 from mvd.concierge.ai import PROVIDER
 from mvd.concierge.threads import ASK, THREAD_READ, THREAD_REPLY, Threads
+from mvd.core import aiport
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.mcp import run_tool, tools_of
@@ -440,7 +442,7 @@ def test_the_ai_changes_dns_for_a_person(
     def answer(body: dict[str, Any], *, public: bool) -> Any:
         """The model previews, applies with the plan it got, and says something."""
 
-        def ask(_key: str, _name: str, **request: Any) -> model.Answer:
+        def ask(_key: str, _name: str, **request: Any) -> aiport.Answer:
             last = request["messages"][-1]["content"]
             if isinstance(last, str):
                 call = ("dns_change_preview", body)
@@ -451,8 +453,8 @@ def test_the_ai_changes_dns_for_a_person(
                 results.append({})
             else:
                 results.append(last[0])
-                return model.Answer("end_turn", [], "that is it", (), 1, 1, 1)
-            return model.Answer("tool_use", [], "", (("c", *call),), 1, 1, 1)
+                return aiport.Answer("end_turn", [], "that is it", (), 1, 1, 1)
+            return aiport.Answer("tool_use", [], "", (("c", *call),), 1, 1, 1)
 
         return ask
 

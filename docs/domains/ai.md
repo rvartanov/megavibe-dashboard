@@ -1,10 +1,13 @@
-# AI: voice at the Concierge and in Conversations
+# AI: voice, and the layer to the models
 
-The `ai` domain does speech only ([ADR 0022](../adr/0022-voice.md)). Built so far: the button
+The `ai` domain is the one way to a model ([ADR 0029](../adr/0029-ai-layer.md)): it knows the
+providers, asks them and works out what an answer cost. What the AI may do and which tools it gets
+is not decided here but in the function that asks; so far that is the [Concierge](concierge.md).
+
+It also does speech ([ADR 0022](../adr/0022-voice.md)). Built so far: the button
 "Speak" at the Concierge and in Conversations with speech to text by OpenAI, and reading an answer
 of the Concierge aloud with a voice on the device or with ElevenLabs. A local speech model comes
-later. Agents, models, providers and budgets are not in this domain yet; the AI that answers as the
-Concierge is in the [concierge](concierge.md) domain.
+later. What follows here is about speech.
 
 ## Turning it on
 

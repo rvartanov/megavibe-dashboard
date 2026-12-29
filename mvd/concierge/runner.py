@@ -42,7 +42,7 @@ from typing import Any
 
 import mcp_types as types
 
-from mvd.concierge import model, own
+from mvd.concierge import own
 from mvd.concierge.ai import (
     AGAIN,
     LANGUAGE,
@@ -69,6 +69,7 @@ from mvd.concierge.threads import (
     Threads,
 )
 from mvd.core import letter
+from mvd.core.aiport import Answer, ModelError, Stopped, as_given, size
 from mvd.core.context import Core
 from mvd.core.i18n import DEFAULT_LANGUAGE, LANGUAGES, catalogue, translate
 from mvd.core.identity import Principal, Restriction
@@ -563,7 +564,7 @@ def run_once(
     if decided or told:
         return True  # look again before the next thing: the stop, the role
     for thread, message in unanswered:
-        job = ai.take(thread, message.seq, ready.model)
+        job = ai.take(thread, message.seq, ready.source.choice.model)
         if job is None:
             continue
         if message.own:
@@ -573,10 +574,10 @@ def run_once(
             _say(core, threads, ready.who, thread, "concierge.ai.browser_only", upto=message.seq)
         return True
     turns = _turns(core, ai, ready.who)
-    if turns and (job := ai.take_task(turns, ready.model)) is not None:
+    if turns and (job := ai.take_task(turns, ready.source.choice.model)) is not None:
         _Task(core, ai, threads, ready, job, ending).go()
         return True
-    if ai.may_look(ready.who) and (job := ai.take_case(ready.model)) is not None:
+    if ai.may_look(ready.who) and (job := ai.take_case(ready.source.choice.model)) is not None:
         _Look(core, ai, threads, ready, job, ending).go()
         return True
     return False
@@ -993,7 +994,7 @@ class _Work:
 
     def go(self) -> None:
         outcome, said = "failed", "concierge.ai.failed"
-        note = f"ai {self.ref} model={self.ready.model}"
+        note = f"ai {self.ref} model={self.ready.source.choice.model}"
         try:
             self.core.audit.append(self.ready.who.actor, self.action, note, "started")
             text = self._answer()
@@ -1079,13 +1080,13 @@ class _Work:
             for t in sorted(tools.values(), key=lambda t: t.name)
         ]
         system, messages = self._system(acting), self._history()
-        fixed = model.size(offered, system)
+        fixed = size(offered, system)
         while True:
             self.requests += 1
             last = self.enough or self.requests >= MAX_REQUESTS
             answer = self._ask(system, offered, messages, fixed, last=last)
             if answer.stop_reason == "tool_use" and not last:
-                messages.append({"role": "assistant", "content": answer.content})
+                messages.append(answer.message())
                 messages.append(
                     {
                         "role": "user",
@@ -1113,28 +1114,31 @@ class _Work:
         fixed: int,
         *,
         last: bool,
-    ) -> model.Answer:
+    ) -> Answer:
         self._go_on()
         try:
             cost = self.ai.set_aside(
-                self.job, model.most(self.ready.model, fixed + model.size(messages))
+                self.job,
+                self.ai.port.most(
+                    self.ready.source.choice,
+                    fixed + size(as_given(messages, self.ready.source.name)),
+                ),
             )
         except OverLimit:
             raise Ended("limit", "concierge.ai.limit") from None
         try:
-            answer = model.ask(
-                self.ready.key,
-                self.ready.model,
+            answer = self.ai.port.ask(
+                self.ready.source,
                 system=system,
                 tools=offered,
                 messages=messages,
                 last=last,
                 may_go_on=self._may_go_on,
             )
-        except model.Stopped:
+        except Stopped:
             self._go_on()  # says why
             raise Ended("stopped", "concierge.ai.was_stopped") from None
-        except model.ModelError as exc:
+        except ModelError as exc:
             if exc.free:
                 self.ai.settle(cost, 0)
             self.ai.key_said(self.ready.about, exc.code)

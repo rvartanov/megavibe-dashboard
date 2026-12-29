@@ -22,6 +22,7 @@ from dataclasses import dataclass, field, replace
 from typing import TypeVar
 
 from mvd.core.actions import ActionRegistry, Risk
+from mvd.core.aiport import AiBridge
 from mvd.core.approvals import ApprovalRequired, Approvals, RequestContext, current
 from mvd.core.audit import AuditChain
 from mvd.core.credentials import Credentials
@@ -121,6 +122,7 @@ class Core:
     visits: Visits | None = None
     home_devices: HomeDevices | None = None
     tasks: TaskBridge = field(default_factory=TaskBridge)
+    ai: AiBridge = field(default_factory=AiBridge)
     # The tools of these domains, made once (``mcp.tools_of``).
     tools: tuple[Sequence[Domain], dict[str, Tool]] | None = field(default=None, repr=False)
 

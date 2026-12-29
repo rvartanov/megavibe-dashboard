@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 from fastapi import APIRouter
 
 from mvd.core.actions import Action
+from mvd.core.aiport import AiPort
 from mvd.core.files import FileHost
 from mvd.core.heartbeat import Job
 from mvd.core.home_devices import HomeDevices
@@ -135,6 +136,8 @@ class Domain:
     scope_checks: Mapping[str, Callable[[str], bool]] = field(default_factory=dict)
     # The one task list (ADR 0015 decision 12): only the tasks domain gives the port, and a
     # domain whose own things have a task there gives how to write that task's status back.
+    # The providers of a model, for every function that asks one (ADR 0029).
+    ai_port: Callable[[Core], AiPort] | None = None
     task_port: Callable[[Core], TaskPort] | None = None
     task_mirrors: Callable[[Core], Mapping[str, TaskMirror]] | None = None
     # The kinds of reference this domain owns (ADR 0015 decision 4), each with how to find

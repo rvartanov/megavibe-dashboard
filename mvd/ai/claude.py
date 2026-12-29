@@ -1,11 +1,10 @@
-"""One request to the model that answers as the Concierge (ADR 0023), through the provider's own
+"""One request to a model of Anthropic (ADR 0023 and 0029), through the provider's own
 SDK: to an address fixed in the code, with no proxy or key taken from the environment, never with
 the conversation in the server's log, and with what it cost worked out from the provider's count."""
 
 from __future__ import annotations
 
 import contextlib
-import json
 import logging
 import queue
 import threading
@@ -16,6 +15,8 @@ from typing import Any
 
 import anthropic
 import httpx2
+
+from mvd.core.aiport import Answer, ModelError, Stopped, as_given
 
 # At DEBUG these write the whole request, so the conversation, to the log.
 for _name in ("anthropic", "httpx2"):
@@ -55,37 +56,6 @@ PRICES: Mapping[str, Price] = {
 }
 # A model without a price here (a fallback): the highest price the provider asks for one.
 OTHER = Price(10, 50, 12.5, 1)
-
-
-class ModelError(Exception):
-    """The provider gave no answer; ``code`` says why, never with its words or the key.
-    ``free``: the provider refused it, or it never got there, so nothing is charged."""
-
-    def __init__(self, code: str, *, free: bool = False) -> None:
-        super().__init__(code)
-        self.code = code
-        self.free = free
-
-
-class Stopped(Exception):
-    """The request was broken off because it may not go on. What it cost is not known."""
-
-
-@dataclass(frozen=True)
-class Answer:
-    stop_reason: str
-    # What the model said and asked, to send back unchanged with the next request.
-    content: Any
-    text: str
-    calls: tuple[tuple[str, str, Any], ...]  # (id, tool, arguments)
-    cost: int  # in millionths of a dollar
-    input_tokens: int
-    output_tokens: int
-
-
-def size(*parts: Any) -> int:
-    """How large the parts of a request are, in bytes: text in any script counts for enough."""
-    return sum(len(json.dumps(p, ensure_ascii=False, default=str).encode()) for p in parts)
 
 
 def most(model: str, size: int) -> int:
@@ -131,6 +101,8 @@ def ask(
     key: str,
     model: str,
     *,
+    by: str = "",
+    level: str = "medium",
     system: Sequence[Mapping[str, Any]],
     tools: Sequence[Mapping[str, Any]],
     messages: Sequence[Mapping[str, Any]],
@@ -145,26 +117,26 @@ def ask(
         "max_tokens": MAX_TOKENS,
         "betas": list(BETAS),
         "fallbacks": "default",
-        "output_config": {"effort": "medium"},
+        "output_config": {"effort": level},
         "cache_control": {"type": "ephemeral"},
         "system": list(system),
         "tools": list(tools),
         "tool_choice": {"type": "none"} if last else {"type": "auto"},
-        "messages": list(messages),
+        "messages": as_given(messages, by),
     }
     done: queue.Queue[Answer | ModelError] = queue.Queue(1)
     given_up = threading.Event()
 
     def run() -> None:
         try:
-            done.put(_request(key, request, given_up))
+            done.put(_request(key, request, by, given_up))
         except ModelError as exc:
             done.put(exc)
         except Exception:  # noqa: BLE001 (its text could hold the conversation)
             done.put(ModelError("provider_failed"))
 
     end = time.monotonic() + SECONDS
-    threading.Thread(target=run, name="concierge-model", daemon=True).start()
+    threading.Thread(target=run, name="ai-anthropic", daemon=True).start()
     try:
         while True:
             try:
@@ -226,7 +198,7 @@ def _client(key: str, timeout: httpx2.Timeout) -> Iterator[anthropic.Anthropic]:
         yield client
 
 
-def _request(key: str, request: Mapping[str, Any], given_up: threading.Event) -> Answer:
+def _request(key: str, request: Mapping[str, Any], by: str, given_up: threading.Event) -> Answer:
     begun = False
     try:
         with (
@@ -257,4 +229,5 @@ def _request(key: str, request: Mapping[str, Any], given_up: threading.Event) ->
         cost,
         tokens_in,
         tokens_out,
+        by,
     )
