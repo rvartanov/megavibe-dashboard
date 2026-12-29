@@ -144,6 +144,15 @@ voorlezen kan met ElevenLabs (`ai.voice.aloud`, standaard uit), met een eigen sl
 (`ai.voice.elevenlabs_voice`) en een langste tekst (`ai.voice.aloud_characters`, 2000). Zie
 [ai](domains/ai.md).
 
+Op de kaart Concierge kies je wie het model draait (`concierge.ai.provider`, standaard uit):
+Anthropic (`concierge.ai.anthropic_key`, `MVD_CONCIERGE_AI_ANTHROPIC_KEY_FILE`), OpenAI
+(`ai.openai.key`, `MVD_AI_OPENAI_KEY_FILE`) of een eigen adres met de OpenAI-API
+(`ai.compatible.address`; op de server `MVD_AI_COMPATIBLE_ADDRESS`, nodig als de sleutel daar staat), met zijn prijs per miljoen tokens in dollarcenten
+(`ai.compatible.cents_in` en `ai.compatible.cents_out`) en zo nodig een sleutel (`ai.compatible.key`,
+`MVD_AI_COMPATIBLE_KEY_FILE`; een ander adres wist die). Het model (`concierge.ai.model`) komt uit de
+lijst van de dienst zelf, en `concierge.ai.level` zegt hoeveel het nadenkt. Zie
+[concierge](domains/concierge.md).
+
 ## Achtergrondwerk
 
 Elke taak schrijft een hartslag (taak, wanneer) als hij klaar is; een domein declareert zijn

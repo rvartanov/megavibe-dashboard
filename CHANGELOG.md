@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Besides Anthropic, the Concierge can use OpenAI or an address of your own that speaks its API, such as Ollama. You choose the model from the provider's own list and how much it thinks. Everything stays off until you choose it, and what the Concierge may do is the same with every provider ([ADR 0029](docs/adr/0029-ai-layer.md)).
+- Naast Anthropic kan de Concierge OpenAI gebruiken, of een eigen adres dat die API spreekt, zoals Ollama. Je kiest het model uit de lijst van de dienst zelf en hoeveel het nadenkt. Alles blijft uit tot je het kiest, en wat de Concierge mag is bij elke dienst hetzelfde ([ADR 0029](docs/adr/0029-ai-layer.nl.md)).
 - The Concierge asks its model through one AI layer that other providers can join ([ADR 0029](docs/adr/0029-ai-layer.md)); nothing changes in use.
 - De Concierge vraagt zijn model via één AI-laag waar andere diensten bij kunnen ([ADR 0029](docs/adr/0029-ai-layer.nl.md)); in het gebruik verandert er niets.
 - A page that could not load has a button to try again.

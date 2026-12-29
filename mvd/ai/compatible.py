@@ -1,0 +1,182 @@
+"""A model at an address of the maintainer's own that speaks the older API of OpenAI, chat
+completions, as Ollama and many other programs do (ADR 0029)."""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import Any
+
+from mvd.ai import wire
+from mvd.ai.patience import patiently
+from mvd.core.aiport import Answer, Listed, Message, ModelError
+
+MAX_TOKENS = 16_000
+MAX_CALLS = 64
+# The ways an answer ends well. Any other word means that something went wrong halfway.
+WHOLE = {"stop", "tool_calls", "function_call"}
+
+
+def most(price: tuple[float, float], size: int) -> int:
+    """The most a request of this size can cost, in millionths of a dollar. ``price``: dollars per
+    million tokens in and out, as the maintainer filled in."""
+    return int((size / 2 + 1000) * price[0] + MAX_TOKENS * price[1])
+
+
+def _items(messages: Sequence[Message]) -> Iterable[dict[str, Any]]:
+    for message in messages:
+        said = message["content"]
+        blocks = [{"type": "text", "text": said}] if isinstance(said, str) else said
+        texts = [block["text"] for block in blocks if block["type"] == "text"]
+        calls = [
+            {
+                "id": block["id"],
+                "type": "function",
+                "function": {
+                    "name": block["name"],
+                    "arguments": json.dumps(block["input"], ensure_ascii=False),
+                },
+            }
+            for block in blocks
+            if block["type"] == "tool_use"
+        ]
+        for block in blocks:
+            if block["type"] == "tool_result":
+                yield {
+                    "role": "tool",
+                    "tool_call_id": block["tool_use_id"],
+                    "content": block["content"],
+                }
+        if texts or calls:
+            item: dict[str, Any] = {"role": message["role"], "content": "\n\n".join(texts)}
+            yield {**item, "tool_calls": calls} if calls else item
+
+
+def ask(
+    address: str,
+    key: str,
+    model: str,
+    *,
+    by: str,
+    level: str,
+    price: tuple[float, float],
+    system: Sequence[Mapping[str, Any]],
+    tools: Sequence[Mapping[str, Any]],
+    messages: Sequence[Message],
+    last: bool,
+    may_go_on: Callable[[], bool],
+) -> Answer:
+    """One answer of the model; see :meth:`mvd.core.aiport.AiPort.ask`."""
+    first = {"role": "system", "content": "\n\n".join(part["text"] for part in system)}
+    request: dict[str, Any] = {
+        "model": model,
+        "stream": True,
+        "stream_options": {"include_usage": True},
+        "max_tokens": MAX_TOKENS,
+        "messages": [first, *_items(messages)],
+    }
+    # Not every program knows ``tool_choice``, so without tools is the way to say: no tool now.
+    if tools and not last:
+        request["tools"] = [
+            {
+                "type": "function",
+                "function": {
+                    "name": tool["name"],
+                    "description": tool["description"],
+                    "parameters": tool["input_schema"],
+                },
+            }
+            for tool in tools
+        ]
+    if level:
+        request["reasoning_effort"] = level
+    return patiently(
+        lambda given_up: _request(address, key, by, price, request, given_up), may_go_on
+    )
+
+
+def _request(
+    address: str,
+    key: str,
+    by: str,
+    price: tuple[float, float],
+    request: Mapping[str, Any],
+    given_up: threading.Event,
+) -> Answer:
+    text, refused, finish = "", False, ""
+    calls: list[dict[str, str]] = []
+    places: dict[int, dict[str, str]] = {}  # the call each place in the answer is about now
+    usage: Mapping[str, Any] | None = None
+    for event in wire.events(f"{address}/chat/completions", key, request, given_up):
+        if event.get("error"):
+            raise ModelError(wire.code_of(0, event["error"]))
+        if isinstance(event.get("usage"), dict):
+            usage = event["usage"]
+        choices = event.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            continue
+        finish = str(choices[0].get("finish_reason") or finish)
+        delta = choices[0].get("delta") or {}
+        text += str(delta.get("content") or "")
+        refused = refused or bool(delta.get("refusal"))
+        for at, part in enumerate(delta.get("tool_calls") or []):
+            place = part.get("index")
+            _add(calls, places, place if isinstance(place, int) else at, part)
+    if finish not in {*WHOLE, "length", "content_filter"}:
+        raise ModelError("provider_failed")  # it broke off
+    asked = tuple(
+        (call["id"] or f"call_{place}", call["name"], wire.arguments(call["arguments"]))
+        for place, call in enumerate(calls)
+    )
+    if refused or finish == "content_filter":
+        stop = "refusal"
+    elif finish == "length":
+        stop, asked = "max_tokens", ()  # one of them can be cut off
+    else:
+        # Some programs say "stop" with a call as well.
+        stop = "tool_use" if asked else "end_turn"
+    tokens_in = wire.count(usage, "prompt_tokens")
+    tokens_out = wire.count(usage, "completion_tokens")
+    cost: int | None
+    if price == (0, 0):
+        cost = 0
+    elif tokens_in is None or tokens_out is None:
+        cost = None
+    else:
+        cost = int(tokens_in * price[0] + tokens_out * price[1]) + 1
+    return Answer(stop, None, text.strip(), asked, cost, tokens_in or 0, tokens_out or 0)
+
+
+def _add(
+    calls: list[dict[str, str]],
+    places: dict[int, dict[str, str]],
+    place: int,
+    part: Mapping[str, Any],
+) -> None:
+    """A piece of a call: the name comes first, the arguments in parts. Not every program numbers
+    its calls, so another id or name at the same place begins another call."""
+    function = part.get("function") or {}
+    this, name = str(part.get("id") or ""), str(function.get("name") or "")
+    call = places.get(place)
+    if call is None or (name and ((this and this != call["id"]) or name != call["name"])):
+        if len(calls) >= MAX_CALLS:
+            raise ModelError("provider_failed")
+        call = places[place] = {"id": this, "name": name, "arguments": ""}
+        calls.append(call)
+    given = function.get("arguments")
+    call["arguments"] += given if isinstance(given, str) else json.dumps(given) if given else ""
+
+
+def models(address: str, key: str) -> list[Listed]:
+    return [Listed(name, name) for name in wire.names(wire.get(f"{address}/models", key, 15.0))]
+
+
+def check(address: str, key: str, model: str) -> str:
+    """Whether there is an answer at the address, and the model with it. Free."""
+    try:
+        found = wire.names(wire.get(f"{address}/models", key, 5.0))
+    except ModelError as exc:
+        # Not every program has a list: then only a question can tell.
+        return "" if exc.code == "model_missing" else exc.code
+    return "" if not found or model in found else "model_missing"

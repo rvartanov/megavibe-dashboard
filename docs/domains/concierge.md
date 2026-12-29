@@ -102,10 +102,15 @@ machines and what the other pages do. It is off by default.
 
 ### Turning it on
 
-1. Make a separate key at Anthropic, in a workspace of its own with a spending limit there too.
-2. Settings > Concierge: choose Anthropic, look at the model and the limit per month, save, and
-   enter the key, or choose it from the vault. MVD asks Anthropic at once whether it takes the key for this model (that costs
-   nothing), and the card says so when it does not. Within seconds the AI answers. The other
+1. Choose who runs the model ([ADR 0029](../adr/0029-ai-layer.md)): Anthropic, OpenAI, or an address
+   of your own that speaks the API of OpenAI (chat completions), such as Ollama. At Anthropic or
+   OpenAI, make a separate key for MVD, in a workspace or project of its own with a spending limit
+   there too.
+2. Settings > Concierge: choose the provider, enter the key, or choose it from the vault, and save.
+   An address of your own needs its price per million tokens too (0 when it costs nothing), because
+   the limit per month counts with it; a key only when it asks for one. Then choose a model: the
+   list comes from the provider itself, with that key. Look at the limit per month and save. MVD
+   asks the provider at once whether it takes the key for this model (that costs nothing), and the card says so when it does not. Within seconds the AI answers. The other
    settings are under "More choices"; none is needed to begin.
 
 That is all: the role `concierge` and the agent that fills it come with MVD, with their rights
@@ -175,7 +180,12 @@ Turning it off is choosing Off for the provider.
   list under the answer shows how the text begins.
 - Under an answer MVD itself lists what was changed, also when the rest went wrong or the server
   restarted. At most 10 changes for one question, with those that wait for an approval.
-- What it finds goes to Anthropic with the question, which keeps it for 30 days.
+- What it finds goes with the question to the provider you chose. Anthropic keeps it for 30 days.
+  OpenAI is asked not to keep it, and can keep it for up to 30 days to look for abuse. At an address
+  of your own, whoever runs it decides. What the Concierge may do is the same with every provider.
+- The cost of a model of Anthropic or OpenAI comes from a price list in MVD; a model that is not in
+  it counts as the dearest of today's models, so rather too much than too little. When a provider does not say what a request used, the most it can
+  have cost stays counted.
 - An answer is plain text; only the address of a page of MVD in it is a link, without a query. The page and the panel show that it is working and then the answer.
 - For one question it gets at most 12 rounds, 8 tools per round and 200,000 characters.
 - When something goes wrong, the person gets a fixed text and can ask again. MVD does not try again

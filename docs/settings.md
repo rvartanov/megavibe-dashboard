@@ -133,6 +133,11 @@ the mail test:
 | `ai.voice.aloud`, `.elevenlabs_voice`, `.aloud_characters` | Voice | none | `off`, none, 2000; who reads answers aloud, with which voice, and the longest text |
 | `ai.voice.elevenlabs_key` (secret) | Voice | `MVD_AI_VOICE_ELEVENLABS_KEY_FILE` | none |
 | `ai.voice.openai_key` (secret) | Voice | `MVD_AI_VOICE_OPENAI_KEY_FILE` | none |
+| `concierge.ai.provider`, `.model`, `.level` | Concierge | none | `off`, none, `medium`; who runs the model, which one from its own list, and how much it thinks ([concierge](domains/concierge.md)) |
+| `concierge.ai.anthropic_key` (secret) | Concierge | `MVD_CONCIERGE_AI_ANTHROPIC_KEY_FILE` | none |
+| `ai.openai.key` (secret) | Concierge | `MVD_AI_OPENAI_KEY_FILE` | none |
+| `ai.compatible.address`, `.cents_in`, `.cents_out` | Concierge | `MVD_AI_COMPATIBLE_ADDRESS` (the address; needed when its key comes from the server) | none; an address with the OpenAI API and its price per million tokens, in dollar cents |
+| `ai.compatible.key` (secret) | Concierge | `MVD_AI_COMPATIBLE_KEY_FILE` | none; another address removes it |
 | `security.vault.bin_days` | Vault | none | 30; days that a removed secret can be restored ([security](domains/security.md#removing-an-item)) |
 | `security.vault.directory`, `security.vault.key` | Vault | `MVD_VAULT_DIR`, `MVD_VAULT_KEY_FILE` | status only |
 | `system.server.*`, `monitoring.server.registry` | This server | `MVD_SYSTEM_*`, `MVD_MONITORING_REGISTRY` | status only |

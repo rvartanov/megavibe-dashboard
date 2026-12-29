@@ -100,7 +100,7 @@ nobody answers. Whoever has a plan elsewhere or a model of their own cannot use 
     its requests count. An address without a price counts as unknown, is shown as unknown and never as zero, and needs a limit on the
     number of answers instead.
 19. **Keys and sign-ins are in the vault,** never in a log, an error or an answer. An error is a fixed word of MVD, never text of a provider.
-20. **No new right.** Choosing is `core.settings.manage`, looking at a list of models `core.settings.read`. Both exist.
+20. **No new right.** Choosing is `core.settings.manage`, and so is looking at a provider's list of models. It exists.
 
 ## What stays as it is
 

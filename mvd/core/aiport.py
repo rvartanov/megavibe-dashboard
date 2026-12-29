@@ -42,7 +42,7 @@ class Answer:
     content: Any
     text: str
     calls: tuple[tuple[str, str, Any], ...]  # (id, tool, arguments)
-    cost: int  # in millionths of a dollar
+    cost: int | None  # in millionths of a dollar; None when the provider does not say
     input_tokens: int
     output_tokens: int
     by: str = ""  # provider and model, as in Source.name
@@ -134,8 +134,15 @@ class Source:
 
 
 class AiPort(Protocol):
-    def key_setting(self, provider: str) -> str:
-        """The setting that holds the key of this provider."""
+    def missing(self, provider: str) -> tuple[str, ...]:
+        """The settings this provider still needs a value for."""
+
+    def about(self, choice: Choice) -> str:
+        """Changes with the choice and with every setting it uses: what was found out about it
+        before says nothing any more."""
+
+    def models(self, provider: str) -> list[Listed]:
+        """The models of the provider, asked now; :class:`ModelError` when it gives no list."""
 
     def source(self, choice: Choice) -> Source | None:
         """The provider with its key, or None while something is missing."""

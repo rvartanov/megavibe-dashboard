@@ -100,7 +100,7 @@ Wie elders een abonnement heeft of een eigen model draait, kan dat niet gebruike
     in één antwoord tellen beide mee. Een abonnement kost geen dollars en staat er zo; de vragen tellen wel. Een adres zonder prijs telt als
     onbekend, staat er als onbekend en nooit als nul, en heeft in plaats daarvan een grens op het aantal antwoorden nodig.
 19. **Sleutels en logins staan in de kluis,** nooit in een log, fout of antwoord. Een fout is een vast woord van MVD, nooit tekst van een dienst.
-20. **Geen nieuw recht.** Kiezen is `core.settings.manage`, een lijst met modellen bekijken `core.settings.read`. Beide bestaan al.
+20. **Geen nieuw recht.** Kiezen is `core.settings.manage`, en de lijst met modellen van een dienst bekijken ook. Het bestaat al.
 
 ## Wat blijft zoals het is
 

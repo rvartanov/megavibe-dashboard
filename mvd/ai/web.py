@@ -11,6 +11,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
+from mvd.ai import claude
+from mvd.ai.layer import ANTHROPIC, PROVIDERS
 from mvd.ai.voice import (
     ALOUD_NAMES,
     MAX_BYTES,
@@ -22,9 +24,11 @@ from mvd.ai.voice import (
     Voice,
     VoiceError,
 )
+from mvd.core.aiport import ModelError
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.permissions import Mode
+from mvd.core.settings import MANAGE
 from mvd.core.web import caller, perform
 
 SOUND = "application/octet-stream"
@@ -101,6 +105,29 @@ def _text(raw: bytes) -> str:
 def router(core: Core) -> APIRouter:
     api = APIRouter()
     voice = Voice(core)
+
+    @api.get("/models")
+    def models(
+        who: PersonDep, provider: Annotated[str, Query(pattern="^[a-z]{1,40}$")]
+    ) -> dict[str, Any]:
+        """The models of a provider, from its own list with the key that is saved. For the page
+        with the settings: whoever may change those."""
+        if provider not in PROVIDERS or core.ai.port is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such provider")
+        if core.permissions.mode(who, MANAGE) is None:
+            core.audit.append(who.actor, MANAGE, f"ai models of {provider}", "denied")
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "this needs core.settings.manage")
+        # The model that counts while nobody chose one, if this provider has it.
+        first = claude.OPUS if provider == ANTHROPIC else ""
+        try:
+            found = core.ai.port.models(provider)
+        except ModelError as exc:
+            return {"models": [], "why": exc.code, "first": first}
+        return {
+            "models": [{"id": m.id, "name": m.name, "levels": m.levels} for m in found[:500]],
+            "why": "" if found else "no_list",
+            "first": first,
+        }
 
     def may(who: Principal) -> bool:
         """Voice waits for nobody: a grant that asks for an approval gives no voice, because

@@ -158,7 +158,7 @@ def test_an_old_request_says_nothing_about_a_new_key(core: Core, maintainer: Pri
 
 def test_little_is_needed_to_begin(client: TestClient) -> None:
     first = [s.key.rpartition(".")[2] for s in SETTINGS if not s.more]
-    assert first == ["provider", "anthropic_key", "model"]
+    assert first == ["provider", "anthropic_key", "model", "level"]
 
 
 @pytest.mark.parametrize("ends", ["answer", "refused"])
