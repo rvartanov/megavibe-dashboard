@@ -62,6 +62,8 @@ def code_of(status: int, error: Any) -> str:
         name in str(said.get("param")) for name in ("reasoning", "effort")
     ):
         return "level_refused"
+    if "effort_needed" in words:  # GatewaySynergy: this key has a highest level
+        return "level_needed"
     # Other programs say it in words only. A request without a level is never refused for this.
     message = str(said.get("message") or "").lower()
     if status == 400 and any(name in message for name in ("effort", "thinking", "reasoning")):

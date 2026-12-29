@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- With GatewaySynergy each model stands in the list once, also when thinking can be off there, and MVD says so when a level has to be chosen.
+- Met GatewaySynergy staat elk model één keer in de lijst, ook als denken daar uit kan, en MVD zegt het als er een denkniveau gekozen moet worden.
 - OpenRouter, one address in front of many AI providers, is a choice for the Concierge. The models and their levels come from its own list, what an answer cost is what it says, and MVD asks only for providers that collect no data ([ADR 0029](docs/adr/0029-ai-layer.md)).
 - OpenRouter, één adres vóór veel AI-diensten, is een keuze voor de Concierge. De modellen en hun denkniveaus komen uit de eigen lijst, wat een antwoord kostte is wat OpenRouter zegt, en MVD vraagt alleen om aanbieders die geen gegevens verzamelen ([ADR 0029](docs/adr/0029-ai-layer.nl.md)).
 - The Concierge can have a fallback: a second provider with its own model that goes on when the first cannot be reached, is overloaded, has a fault, refuses the key or has no credit left. What was done already is not done again, and the limit of the month counts for both. Under each answer stands which model gave it, and why when that was the fallback. A fallback that costs money while the first choice does not only works after your yes. Off until you choose it ([ADR 0029](docs/adr/0029-ai-layer.md)).

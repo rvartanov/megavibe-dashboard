@@ -11,6 +11,7 @@ from typing import Any
 from mvd.core.aiport import Listed
 
 LEVELS = ("low", "medium", "high", "xhigh", "max")
+OFF = "off"  # a level there too, but MVD has no choice for it
 # A model that runs on a plan or on a machine of one's own costs no dollars; its name says so.
 FREE = ("sub-", "local-")
 # These connections go to the provider itself, so its prices hold.
@@ -35,7 +36,7 @@ def behind(name: str) -> str:
     if not connection.startswith(OFFICIAL):
         return ""
     rest, _, level = model.rpartition("/")
-    return rest if rest and level in LEVELS else model
+    return rest if rest and level in (*LEVELS, OFF) else model
 
 
 def cost(bill: Any) -> int | None:
@@ -56,7 +57,7 @@ def models(names: Sequence[str]) -> list[Listed]:
     levels: dict[str, list[str]] = {}
     for name in names:
         model, _, level = name.rpartition("/")
-        if level in LEVELS and model in known:
+        if level in (*LEVELS, OFF) and model in known:
             levels.setdefault(model, []).append(level)
         else:
             levels.setdefault(name, [])
