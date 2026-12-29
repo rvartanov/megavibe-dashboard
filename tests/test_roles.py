@@ -466,3 +466,10 @@ def test_a_free_name_avoids_agents_and_roles(env: Env) -> None:
     env.ids.add("helper", Kind.AGENT)
     env.roles.create_role("helper-2", by=env.admin)
     assert env.roles.free_name("helper") == "helper-3"
+
+
+def test_a_used_role_name_is_said_with_a_code(env: Env) -> None:
+    env.roles.create_role("helper", by=env.admin)
+    with pytest.raises(RoleError) as refused:
+        env.roles.create_role("helper", by=env.admin)
+    assert (refused.value.code, refused.value.about) == ("name_used", {"name": "helper"})

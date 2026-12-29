@@ -286,7 +286,7 @@ def suggested_name(client: str) -> str:
     """A name for the connection from the client's own name: safe characters only, with room
     for a number."""
     slug = re.sub(r"[^a-z0-9._-]+", "-", client.lower())
-    return re.sub(r"^[^a-z0-9]+", "", slug)[:40] or "mcp-client"
+    return re.sub(r"^[^a-z0-9]+", "", slug)[:40].rstrip("._-") or "mcp-client"
 
 
 class SeparateGrant(BaseModel):

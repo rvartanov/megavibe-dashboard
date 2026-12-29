@@ -34,6 +34,7 @@ export const send = (ctx, url, method, body) =>
 export function refusalText(ctx, error) {
   const { code, kind, name, rights = [] } = error?.detail ?? {};
   if (code === "name_taken") return ctx.t("access.error.name_taken", { name });
+  if (code === "name_used") return ctx.t("access.error.name_used", { name });
   if (code !== "not_held") return "";
   const label = (right) => {
     const text = ctx.t(`action.${right}`);

@@ -149,7 +149,7 @@ class Roles:
                     (role.id, name, description, by.actor, utc_now()),
                 )
         except sqlite3.IntegrityError:
-            raise RoleError(f"role name already in use: {name!r}") from None
+            raise _name_used("role name already in use", name) from None
         return role
 
     def role(self, role_id: str) -> Role | None:
@@ -181,16 +181,20 @@ class Roles:
         if conn.execute(
             "SELECT 1 FROM role WHERE id <> ? AND (name = ? OR alias = ?)", (but, name, name)
         ).fetchone():
-            raise RoleError(f"role name already in use: {name!r}")
+            raise _name_used("role name already in use", name)
         shown = conn.execute(
             "SELECT display_name FROM role WHERE id <> ? AND display_name IS NOT NULL", (but,)
         ).fetchall()
         if any(same_name(name, str(row[0])) for row in shown):
-            raise RoleError(f"role name already in use: {name!r}")
+            raise _name_used("role name already in use", name)
         if conn.execute(
             "SELECT 1 FROM role_past_name WHERE role <> ? AND name = ?", (but, name)
         ).fetchone():
-            raise RoleError(f"another role was called {name!r}: a machine or service may mean it")
+            raise RoleError(
+                f"another role was called {name!r}: a machine or service may mean it",
+                "name_used",
+                {"name": name},
+            )
 
     def free_name(self, wanted: str) -> str:
         """``wanted``, or the first of ``wanted-2``, ``wanted-3``... that a new connection can
@@ -277,7 +281,7 @@ class Roles:
             taken = [n for r in others for n in (r.name, r.alias, r.display_name) if n]
             taken += [p.name for p in self._identities.all() if p.kind is Kind.PERSON]
             if shown and any(same_name(shown, n) for n in taken):
-                raise RoleError(f"role name already in use: {shown!r}")
+                raise _name_used("role name already in use", shown)
             conn.execute("UPDATE role SET display_name = ? WHERE id = ?", (shown, role.id))
         return replace(role, display_name=shown)
 
@@ -359,7 +363,7 @@ class Roles:
                     (group.id, name, "umbrella" if umbrella else "group", by.actor, utc_now()),
                 )
         except sqlite3.IntegrityError:
-            raise RoleError(f"group name already in use: {name!r}") from None
+            raise _name_used("group name already in use", name) from None
         return group
 
     def group(self, group_id: str) -> Group | None:
@@ -815,6 +819,10 @@ class Roles:
         if not group.umbrella:
             return self.members(group.id)
         return sorted({p for g in self.members(group.id) for p in self.members(g)})
+
+
+def _name_used(text: str, name: str) -> RoleError:
+    return RoleError(f"{text}: {name!r}", "name_used", {"name": name})
 
 
 def _check_role_name(name: str) -> None:

@@ -466,7 +466,7 @@ def test_a_taken_name_is_said_and_another_one_is_suggested(core: Core, client: T
 
 @pytest.mark.parametrize(
     ("client_name", "name"),
-    [("ChatGPT", "chatgpt"), ("My AI  App!", "my-ai-app-"), ("--x", "x"), ("\u4f60", "mcp-client")],
+    [("ChatGPT", "chatgpt"), ("My AI  App!", "my-ai-app"), ("--x", "x"), ("\u4f60", "mcp-client")],
 )
 def test_a_suggested_name_has_safe_characters_only(client_name: str, name: str) -> None:
     assert suggested_name(client_name) == name
