@@ -137,6 +137,7 @@ the mail test:
 | `concierge.ai.fallback_provider`, `.fallback_model`, `.fallback_level` | Concierge | none | `off`, none, `medium`; who goes on when the first choice cannot |
 | `concierge.ai.anthropic_key` (secret) | Concierge | `MVD_CONCIERGE_AI_ANTHROPIC_KEY_FILE` | none |
 | `concierge.ai.fallback_paid` | Concierge | none | `no`; whether the fallback may cost money when the first choice does not |
+| `ai.claude_code.socket` | Concierge | `MVD_AI_CLAUDE_CODE_SOCKET` | none; only on the server: the socket of Claude Code there |
 | `ai.gateway.address` | Concierge | `MVD_AI_GATEWAY_ADDRESS` | none; the address of GatewaySynergy |
 | `ai.gateway.key` (secret) | Concierge | `MVD_AI_GATEWAY_KEY_FILE` | none; another address removes it |
 | `ai.openai.key` (secret) | Concierge | `MVD_AI_OPENAI_KEY_FILE` | none |

@@ -1,0 +1,17 @@
+# The door to Claude Code: only the group of MVD (and root) may open it.
+# Read "Claude Code" in docs/domains/concierge.md first.
+[Unit]
+Description=Claude Code for MVD
+
+[Socket]
+ListenStream=/run/mvd-claude/socket
+DirectoryMode=0755
+SocketUser=root
+SocketGroup=mvd
+SocketMode=0660
+# One run per connection.
+Accept=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

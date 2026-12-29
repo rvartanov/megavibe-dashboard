@@ -231,7 +231,7 @@ async function fillModels(ctx, field) {
   };
   levels();
   fresh.addEventListener("change", levels);
-  said.textContent = answer.models.length ? "" : t(["no_key", "no_address"].includes(answer.why) ? "settings.model.save_first" : answer.why === "key_refused" ? "settings.status.concierge.key_refused" : "settings.model.no_list");
+  said.textContent = answer.models.length ? "" : t(["no_key", "no_address"].includes(answer.why) ? "settings.model.save_first" : ["key_refused", "no_program"].includes(answer.why) ? `settings.status.concierge.${answer.why}` : "settings.model.no_list");
 }
 
 function fieldHtml(ctx, s, may, secrets, clears) {

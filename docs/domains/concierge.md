@@ -132,6 +132,37 @@ dollars per million tokens in and 200 out; with nobody left it says so, and the 
 `:free` model has that soonest. That most is set aside until OpenRouter says what the answer cost, so with a limit per month below about
 four dollars it gives no answers. A model that ends in `:free` costs nothing.
 
+### Claude Code
+
+The program Claude Code on the machine of MVD can be the choice too: it uses a Claude plan instead of a
+key. **A plan is only for the person who has it,** so do not let others use the Concierge with it.
+Every request is one run that ends after one answer. The program has no tools, settings, hooks or
+memory of its own; it offers the model the tools of MVD, and a call comes back to MVD, which runs it with
+the same rights and approvals as always. It stands in a corner of its own:
+
+- A system user of its own, without rights and without a view on the files of MVD.
+- systemd starts it for each connection to its socket and closes it in. It reaches only the addresses of
+  Anthropic.
+- Its sign-in is a file that only root reads. MVD never has it.
+
+**Installing** takes root on that machine:
+
+1. Put the program at `/opt/mvd-claude/claude` and `mvd/ai/claude_code_door.py` beside it as `door.py`, both
+   writable for root only. Take the version that MVD was tried with, 2.1.354; it does not update itself.
+   After an update of either, ask the Concierge a question.
+2. Run `claude setup-token` as yourself, on a computer with a browser. Put the token in
+   `/etc/mvd-claude/token`, owned by root, mode 0600. It lasts a year.
+3. Install [`mvd-claude.socket`](../../examples/systemd/mvd-claude.socket) and
+   [`mvd-claude@.service`](../../examples/systemd/mvd-claude@.service), with the group of MVD in the socket, and start the
+   socket.
+4. Set `MVD_AI_CLAUDE_CODE_SOCKET=/run/mvd-claude/socket` for MVD and restart it. The unit of MVD must allow
+   `AF_UNIX`.
+
+Turn off extra paid use in the account at Anthropic. When Anthropic reports it, MVD throws the answer
+away, but by then it may have cost money. MVD counts no dollars for a plan, so the limit per month does
+not stop it; the number of answers per hour does. The list of models comes from the program and does not
+show whether the sign-in still works: only a question does.
+
 ### GatewaySynergy
 
 A gateway of your own in front of several providers can be the choice too; MVD works just as well

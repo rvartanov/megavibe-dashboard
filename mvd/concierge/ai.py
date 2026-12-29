@@ -63,8 +63,8 @@ OFF = "off"
 ASKS, UNDOABLE = "asks", "undoable"  # what it does by itself (ADR 0023 decision 5)
 ANTHROPIC = "anthropic"
 OPENAI, COMPATIBLE = "openai", "compatible"
-GATEWAY, OPENROUTER = "gateway", "openrouter"
-PROVIDERS = (ANTHROPIC, OPENAI, OPENROUTER, GATEWAY, COMPATIBLE)
+GATEWAY, OPENROUTER, CLAUDE_CODE = "gateway", "openrouter", "claude_code"
+PROVIDERS = (ANTHROPIC, CLAUDE_CODE, OPENAI, OPENROUTER, GATEWAY, COMPATIBLE)
 FIRST_MODEL = "claude-opus-5-6"  # until somebody picks one: of Anthropic, as from the start
 OWN = "own"  # as much as the model thinks by itself
 LEVELS = (OWN, "low", "medium", "high", "xhigh", "max")
@@ -196,7 +196,8 @@ LOOKS_PER_DAY = 3  # at one subject, so a check that comes and goes costs little
 # It did not get to look, through no fault of the case: it looks again.
 AGAIN = ("stopped", "server stops", "left behind")
 WARN = 0.8  # of the limit
-KEY_CODES = ("key_refused", "model_missing", "no_provider")  # a person has to change something
+# A person has to change something.
+KEY_CODES = ("key_refused", "model_missing", "no_provider", "sign_in_refused", "no_program")
 KEY_AGAIN = timedelta(minutes=5)
 
 
@@ -364,7 +365,8 @@ class Ai:
     def state(self) -> str:
         """``off``, ``stopped``, ``not_set_up`` (no key), ``key_refused`` or ``model_missing``
         (the provider does not take the key, or not for this model), ``no_provider`` (nobody gives
-        this model on the terms of MVD), ``starting`` (the server
+        this model on the terms of MVD), ``sign_in_refused`` or ``no_program`` (a program on this
+        machine, with its own sign-in), ``starting`` (the server
         makes its agent within seconds), ``no_role`` (somebody took the role away),
         ``limit`` or ``ready``."""
         if not self.on():
@@ -391,7 +393,7 @@ class Ai:
             )
         if state in ("starting", "no_role", *KEY_CODES):
             how = "works" if state == "starting" else "problem"
-            if state == "key_refused" and self.fallback():
+            if state in ("key_refused", "sign_in_refused", "no_program") and self.fallback():
                 state = "on_fallback"
             return TopicStatus(TOPIC, how, f"settings.status.concierge.{state}")
         values = {"spent": dollars(self.spent()), "limit": dollars(self.limit())}
