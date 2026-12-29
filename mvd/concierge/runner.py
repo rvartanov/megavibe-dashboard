@@ -69,7 +69,7 @@ from mvd.concierge.threads import (
     Threads,
 )
 from mvd.core import letter
-from mvd.core.aiport import Answer, ModelError, Stopped, size
+from mvd.core.aiport import Answer, ModelError, Stopped, as_given, size
 from mvd.core.context import Core
 from mvd.core.i18n import DEFAULT_LANGUAGE, LANGUAGES, catalogue, translate
 from mvd.core.identity import Principal, Restriction
@@ -1118,7 +1118,11 @@ class _Work:
         self._go_on()
         try:
             cost = self.ai.set_aside(
-                self.job, self.ai.port.most(self.ready.source.choice, fixed + size(messages))
+                self.job,
+                self.ai.port.most(
+                    self.ready.source.choice,
+                    fixed + size(as_given(messages, self.ready.source.name)),
+                ),
             )
         except OverLimit:
             raise Ended("limit", "concierge.ai.limit") from None

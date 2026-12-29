@@ -247,8 +247,9 @@ class Ai:
         return Choice(self._core.settings.text(PROVIDER), self._core.settings.text(MODEL), LEVEL)
 
     def _key(self) -> str:
-        """The setting with the key of the chosen provider."""
-        return self.port.key_setting(self.choice().provider)
+        """The setting with the key of the chosen provider; empty when it was just turned off."""
+        provider = self.choice().provider
+        return "" if provider == OFF else self.port.key_setting(provider)
 
     def alone(self) -> str:
         """What it does with cases and tasks by itself: ``off``, ``asks`` or ``undoable``."""
@@ -268,7 +269,7 @@ class Ai:
     def missing(self) -> tuple[str, ...]:
         """The settings that still need something before it can work."""
         key = self._key()
-        return () if self._core.settings.resolved(key).present else (key,)
+        return () if not key or self._core.settings.resolved(key).present else (key,)
 
     def ready(self) -> Ready | None:
         if not self.on() or self.stopped() is not None:
@@ -321,7 +322,10 @@ class Ai:
     # -- the key -----------------------------------------------------------------------
 
     def _about_key(self) -> str:
-        saved = self._core.settings.resolved(self._key()).set_at or "server"
+        key = self._key()
+        if not key:
+            return ""
+        saved = self._core.settings.resolved(key).set_at or "server"
         return f"{saved} {self._core.settings.text(MODEL)}"
 
     def key_code(self) -> str:
@@ -334,10 +338,15 @@ class Ai:
     def key_said(self, about: str, code: str) -> None:
         """What a request says about the key it was made with (``Ready.about``), unless there is
         another one by now. Only what changes is written."""
-        if about != self._about_key():
+        if not self._still(about):
             return
         if code in KEY_CODES or self.key_code() in KEY_CODES:
             self._keep_key(about, code)
+
+    def _still(self, about: str) -> bool:
+        """Whether this key and model are the ones in use. Turned off meanwhile, what was found
+        out is kept for when it is on again."""
+        return self._about_key() in (about, "")
 
     def _keep_key(self, about: str, code: str) -> None:
         with self._core.store.unit() as conn:
@@ -369,7 +378,7 @@ class Ai:
                     return
             self._keep_key(about, "asking")
         code = self.port.check(source)
-        if about == self._about_key():  # else another key came meanwhile, which is asked next
+        if self._still(about):  # else another key came meanwhile, which is asked next
             self._keep_key(about, code)
 
     # -- the emergency stop -----------------------------------------------------------

@@ -9,13 +9,25 @@ from typing import Any
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
-from test_concierge_ai import _agent, _answer, _ask, _on, _person, client, core, fake, maintainer
+from test_concierge_ai import (
+    _agent,
+    _answer,
+    _ask,
+    _on,
+    _person,
+    _said,
+    client,
+    core,
+    fake,
+    maintainer,
+)
 
 from mvd.ai import claude as model
 from mvd.concierge import runner
-from mvd.concierge.ai import MODEL, SETTINGS, Ai
+from mvd.concierge.ai import MODEL, PROVIDER, SETTINGS, Ai
 from mvd.core.aiport import ModelError
 from mvd.core.context import Core
+from mvd.core.i18n import translate
 from mvd.core.identity import Principal
 
 __all__ = ["client", "core", "fake", "maintainer"]
@@ -147,3 +159,64 @@ def test_an_old_request_says_nothing_about_a_new_key(core: Core, maintainer: Pri
 def test_little_is_needed_to_begin(client: TestClient) -> None:
     first = [s.key.rpartition(".")[2] for s in SETTINGS if not s.more]
     assert first == ["provider", "anthropic_key", "model"]
+
+
+@pytest.mark.parametrize("ends", ["answer", "refused"])
+def test_turned_off_while_it_works(
+    core: Core, maintainer: Principal, fake: Callable[..., Any], ends: str
+) -> None:
+    _agent(core, maintainer)
+    _on(core)
+
+    def off() -> Any:
+        core.settings.save(PROVIDER, "off", "person:maintainer")
+        if ends == "refused":
+            raise ModelError("key_refused", free=True)
+        return _answer("All is well.")
+
+    fake(off)
+    thread = _ask(core, _person(core, maintainer, "person-a"))
+    runner.run_once(core)
+    why = "concierge.ai.was_stopped" if ends == "answer" else "concierge.ai.error.key_refused"
+    assert _said(core, thread) == [translate(why, "en")]
+    # What the provider said about the key is known when it is on again.
+    _on(core)
+    assert Ai(core).state() == ("ready" if ends == "answer" else "key_refused")
+
+
+def test_turned_off_while_the_key_is_checked(
+    core: Core, maintainer: Principal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def check(key: str, name: str) -> str:
+        core.settings.save(PROVIDER, "off", "person:maintainer")
+        return "key_refused"
+
+    monkeypatch.setattr(model, "check", check)
+    _agent(core, maintainer)
+    _on(core)
+    runner.check_key(core)
+    assert Ai(core).state() == "off"
+    _on(core)
+    assert Ai(core).state() == "key_refused"
+
+
+def test_an_earlier_answer_is_counted_once(
+    core: Core, maintainer: Principal, fake: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    aside: list[int] = []
+    set_aside = Ai.set_aside
+
+    def seen(self: Ai, job: Any, most: int) -> Any:
+        aside.append(most)
+        return set_aside(self, job, most)
+
+    monkeypatch.setattr(Ai, "set_aside", seen)
+    _agent(core, maintainer)
+    _on(core)
+    long = "x" * 60_000
+    fake(_answer("", ("no_such_tool", {"text": long})), _answer("Done."))
+    _ask(core, _person(core, maintainer, "person-a"))
+    runner.run_once(core)
+    more = aside[1] - aside[0]
+    once = model.most(model.OPUS, 60_000) - model.most(model.OPUS, 0)
+    assert once <= more < once * 1.2
