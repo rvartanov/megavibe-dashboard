@@ -36,8 +36,14 @@ try {
     for (const m of found.messages) if (m.text.startsWith("As an assistant")) Object.assign(m, { author: "p_made_up", author_name: "assistant-a" });
     await route.fulfill({ response, json: found });
   });
+  // Opening it already told what was read; that can still be on its way.
+  const last = await here.evaluate(async () => {
+    const id = new URLSearchParams(location.hash.split("?")[1]).get("c");
+    const { messages } = await (await fetch(`/api/communication/conversations/${id}?limit=200&before=1000000`)).json();
+    return messages.at(-1).seq;
+  });
   const read = [];
-  here.on("request", (request) => { if (request.url().endsWith("/read")) read.push(request.postDataJSON().up_to); });
+  here.on("request", (request) => { if (request.url().endsWith("/read") && request.postDataJSON().up_to > last) read.push(request.postDataJSON().up_to); });
 
   const reply = here.locator(".mvd-conv-reply textarea");
   await reply.click();
@@ -54,15 +60,23 @@ try {
   assert.equal(await reply.evaluate((field) => field === document.activeElement), true);
   assert.ok(Math.abs(await reply.evaluate((field) => field.getBoundingClientRect().top) - place) < 3, "the answer stays in its place");
   assert.equal(await here.locator("#conv-status").innerText(), "New from assistant-a");
+  // A pointer that lies still is nobody either, also when the page moves under it.
+  const move = (screenX) => here.evaluate((x) => { window.dispatchEvent(new PointerEvent("pointermove", { screenX: x })); }, screenX);
+  await move(5);
+  await move(5);
   assert.deepEqual(read, [], "nobody was here yet");
   await Promise.all([here.waitForRequest(/\/read$/), here.keyboard.type("!")]);
   assert.equal(read.length, 1);
+  await say(there, ".mvd-conv-reply", "And a line after that");
+  await row(here, "And a line after that").waitFor({ timeout: 15_000 });
+  await move(5);
+  await Promise.all([here.waitForRequest(/\/read$/), move(6)]);
 
   // Once more: every message once, in its order.
   await say(there, ".mvd-conv-reply", "One more line");
   await row(here, "One more line").waitFor({ timeout: 15_000 });
   const texts = await here.locator(".mvd-thread .mvd-conv-text").allInnerTexts();
-  assert.deepEqual(texts.slice(-2), ["As an assistant: the photos are moved", "One more line"]);
+  assert.deepEqual(texts.slice(-3), ["As an assistant: the photos are moved", "And a line after that", "One more line"]);
   await here.locator(".mvd-conv-reply button[type=submit]").click();
   await row(here, "Half an answer!").waitFor();
   assert.equal(await row(here, "Half an answer!").count(), 1);

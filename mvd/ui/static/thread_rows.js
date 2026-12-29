@@ -87,7 +87,15 @@ export function inPlace(element, work) {
 /** Runs ``work`` when the person does something here: until then, what came in is not read. */
 export function whenHere(work) {
   const signs = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"];
-  const once = () => {
+  let at = null;
+  const once = (event) => {
+    if (event.type === "pointermove") {
+      // A browser also tells of a pointer that lies still while the page moves under it.
+      const place = `${event.screenX} ${event.screenY}`;
+      const moved = at !== null && at !== place;
+      at = place;
+      if (!moved) return;
+    }
     for (const sign of signs) window.removeEventListener(sign, once);
     work();
   };
