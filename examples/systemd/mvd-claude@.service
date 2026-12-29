@@ -1,0 +1,52 @@
+# One answer of Claude Code for MVD (made-up paths). The program gets no tools, and this keeps it
+# in when that fails. Read "Claude Code" in docs/domains/concierge.md first.
+[Unit]
+Description=An answer of Claude Code for MVD
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/mvd-claude/door.py /opt/mvd-claude/claude
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+# It may do no second turn, so it always ends with 1; 247 is when MVD went away.
+SuccessExitStatus=1 247
+RuntimeMaxSec=330
+
+# A user that exists only while it runs, and the sign-in, which only this unit gets.
+DynamicUser=yes
+LoadCredential=token:/etc/mvd-claude/token
+UMask=0077
+
+# Only Anthropic (its "inbound" addresses, checked on 30-12-2026:
+# https://platform.claude.com/docs/en/api/ip-addresses), and the resolver of this machine: put
+# the nameserver of /etc/resolv.conf in place of 127.0.0.53 when that is another.
+IPAddressDeny=any
+IPAddressAllow=160.79.104.0/23 153.61.224.0/22 2607:6bc0::/48 127.0.0.53
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+# Not MemoryDenyWriteExecute: the program compiles while it runs.
+MemoryMax=2G
+TasksMax=128

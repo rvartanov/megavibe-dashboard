@@ -6,15 +6,17 @@ from __future__ import annotations
 import ipaddress
 import re
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from mvd.ai import claude, compatible, gateway, openai_models, openrouter
+from mvd.ai import claude, claude_code, compatible, gateway, openai_models, openrouter
 from mvd.core.aiport import Answer, Choice, Listed, Message, ModelError, Source
 from mvd.core.settings import Kind, Setting, SettingError, Settings
 
 ANTHROPIC, OPENAI, COMPATIBLE = "anthropic", "openai", "compatible"
 GATEWAY, OPENROUTER = "gateway", "openrouter"
+CLAUDE_CODE = "claude_code"
 # The setting of the Concierge from before the layer: a key that is saved keeps its place.
 ANTHROPIC_KEY = "concierge.ai.anthropic_key"
 OPENAI_KEY = "ai.openai.key"
@@ -22,8 +24,10 @@ ADDRESS = "ai.compatible.address"
 ADDRESS_KEY = "ai.compatible.key"
 CENTS_IN, CENTS_OUT = "ai.compatible.cents_in", "ai.compatible.cents_out"
 OPENROUTER_KEY = "ai.openrouter.key"
+# The socket of the program on this machine. It has its own sign-in, so there is no key here.
+CLAUDE_CODE_SOCKET = "ai.claude_code.socket"
 GATEWAY_ADDRESS, GATEWAY_KEY = "ai.gateway.address", "ai.gateway.key"
-PROVIDERS = (ANTHROPIC, OPENAI, OPENROUTER, GATEWAY, COMPATIBLE)
+PROVIDERS = (ANTHROPIC, CLAUDE_CODE, OPENAI, OPENROUTER, GATEWAY, COMPATIBLE)
 KEYS = {
     ANTHROPIC: ANTHROPIC_KEY,
     OPENAI: OPENAI_KEY,
@@ -38,6 +42,7 @@ NEEDS: Mapping[str, tuple[str, ...]] = {
     OPENROUTER: (OPENROUTER_KEY,),
     COMPATIBLE: (ADDRESS, CENTS_IN, CENTS_OUT),  # a program of one's own often asks for no key
     GATEWAY: (GATEWAY_ADDRESS, GATEWAY_KEY),
+    CLAUDE_CODE: (CLAUDE_CODE_SOCKET,),
 }
 _HOME = re.compile(r"[a-z0-9-]+|([a-z0-9-]+\.)+(local|lan|internal|home\.arpa)")
 _NUMBER = re.compile(r"(.*\.)?(0x[0-9a-f]*|[0-9]+)")
@@ -74,6 +79,16 @@ def _own(host: str) -> bool:
 
 # They stand on the card of the function that uses them, once their provider is chosen there.
 SETTINGS = (
+    Setting(
+        CLAUDE_CODE_SOCKET,
+        Kind.PATH,
+        "settings.ai.claude_code_socket",
+        "concierge",
+        env=("MVD_AI_CLAUDE_CODE_SOCKET",),
+        hint="settings.ai.claude_code_socket.hint",
+        only=CLAUDE_CODE,
+        editable=False,
+    ),
     Setting(
         OPENAI_KEY,
         Kind.SECRET,
@@ -168,37 +183,46 @@ class Layer:
         return self._settings.resolved(key).present
 
     def about(self, choice: Choice) -> str:
-        used = dict.fromkeys((KEYS[choice.provider], *NEEDS[choice.provider]))
+        needs = NEEDS[choice.provider]
+        used = dict.fromkeys((KEYS.get(choice.provider, needs[0]), *needs))
         saved = " ".join(self._settings.resolved(key).set_at or "server" for key in used)
         # As it was before there was more than one provider, so what is known stays known.
         about = f"{saved} {choice.model}"
         return about if choice.provider == ANTHROPIC else f"{choice.provider} {about}"
 
     def source(self, choice: Choice) -> Source | None:
-        if choice.provider not in KEYS or self.missing(choice.provider) or not choice.model:
+        if choice.provider not in NEEDS or self.missing(choice.provider) or not choice.model:
             return None
         found = self._where(choice.provider)
         return None if found is None else Source(choice, found[1], found[0])
 
     def _keyless(self, provider: str, key: str) -> bool:
         """Whether a key is needed and there is none: its file on the server is gone or empty."""
-        return KEYS[provider] in NEEDS[provider] and not key
+        return KEYS.get(provider) in NEEDS[provider] and not key
 
     def _where(self, provider: str) -> tuple[str, str] | None:
         """The address and its key, or None while somebody is just changing them: a key goes only
         to the address it was saved for."""
         where = ADDRESSES.get(provider)
         address = self._settings.text(where) if where else ""
-        key = self._settings.secret(KEYS[provider]) or ""
+        key = self._settings.secret(KEYS[provider]) or "" if provider in KEYS else ""
         if where and self._settings.text(where) != address:
             return None
         return address, key
+
+    def _program(self) -> Path:
+        where = self._settings.path(CLAUDE_CODE_SOCKET)
+        if not where:
+            raise ModelError("no_program", free=True)
+        return Path(where)
 
     def _price(self) -> tuple[float, float]:
         cents = [int(self._settings.value(key) or 0) for key in (CENTS_IN, CENTS_OUT)]
         return cents[0] / 100, cents[1] / 100
 
     def most(self, choice: Choice, size: int) -> int:
+        if choice.provider == CLAUDE_CODE:
+            return 0  # a plan
         if choice.provider == OPENAI:
             return openai_models.most(choice.model, size)
         if choice.provider == OPENROUTER:
@@ -250,6 +274,10 @@ class Layer:
                 return Answer("refusal", None, "", (), 0 if exc.free else None, 0, 0)
 
         def its(level: str) -> Answer:
+            if choice.provider == CLAUDE_CODE:
+                return claude_code.ask(
+                    self._program(), choice.model, level=level, by=source.name, **asked
+                )
             if choice.provider == OPENAI:
                 return openai_models.ask(
                     source.key, choice.model, level=level, by=source.name, **asked
@@ -304,6 +332,8 @@ class Layer:
         address, key = found
         if self._keyless(provider, key):
             raise ModelError("no_key", free=True)
+        if provider == CLAUDE_CODE:
+            return claude_code.models(self._program())
         if provider == OPENAI:
             return openai_models.models(key)
         if provider == OPENROUTER:
@@ -318,6 +348,8 @@ class Layer:
         choice = source.choice
         if self._keyless(choice.provider, source.key):
             return "key_refused"
+        if choice.provider == CLAUDE_CODE:
+            return claude_code.check(self._program(), choice.model)
         if choice.provider == OPENAI:
             return openai_models.check(source.key, choice.model)
         if choice.provider == OPENROUTER:
