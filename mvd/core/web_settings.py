@@ -18,6 +18,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, status
@@ -45,6 +47,7 @@ from mvd.core.settings import (
     UnknownSetting,
     topics_of,
 )
+from mvd.core.tools import Tool
 from mvd.core.web import CallerDep, perform, require_same_origin
 
 STRONG = {
@@ -259,6 +262,22 @@ def save_one(core: Core, who: Principal, key: str, value: Any, detail: str) -> d
     except NoSecretStore:
         raise _needs_vault() from None
     return _setting_json(core, found)
+
+
+def brief(tool: Tool) -> Tool:
+    """The tool with only what there is to say of each setting: a page can use that a field is
+    empty, and to a model the whole list would be cut off."""
+
+    def handler(who: Principal, args: Mapping[str, Any]) -> Any:
+        found = tool.handler(who, args)
+        always = ("value", "present")
+        settings = [
+            {k: v for k, v in s.items() if k in always or v not in (None, "", [], False)}
+            for s in found["settings"]
+        ]
+        return {**found, "settings": settings}
+
+    return replace(tool, handler=handler)
 
 
 def routes(api: APIRouter, core: Core) -> None:
