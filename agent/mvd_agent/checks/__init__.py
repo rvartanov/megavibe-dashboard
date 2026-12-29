@@ -27,8 +27,10 @@ from mvd_agent.checks import host
 from mvd_agent.checks.backup import BackupCheck
 from mvd_agent.checks.disk_health import DiskHealthCheck
 from mvd_agent.checks.load import LoadCheck
+from mvd_agent.checks.mirror import MirrorCheck
 from mvd_agent.checks.result import Previous, Result
 from mvd_agent.checks.security import JUDGES, SecurityCheck
+from mvd_agent.checks.services import ContainersCheck, PortsCheck
 from mvd_agent.checks.temperature import TemperatureCheck
 from mvd_agent.checks.timers import TimersCheck
 from mvd_agent.facts import DEFAULT_OUT
@@ -59,8 +61,11 @@ def types(
         "timers": TimersCheck().measure,
         "load": LoadCheck().measure,
         "temperature": TemperatureCheck().measure,
-        "backup": BackupCheck(markers or {}).measure,
+        "backup": BackupCheck(markers or {}, facts).measure,
         "disk_health": DiskHealthCheck(facts).measure,
+        "mirror": MirrorCheck(facts).measure,
+        "containers": ContainersCheck(facts).measure,
+        "ports": PortsCheck().measure,
         **{kind: SecurityCheck(kind, facts).measure for kind in JUDGES},
     }
 

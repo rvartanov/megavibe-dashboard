@@ -9,7 +9,8 @@ and no raw output.
     {"version": 1, "taken_at": 1767268800, "disks": {"sda": {"state": "ok", ...}},
      "security": {"updates": {...}, "firewall": {...}, "ssh": {...}, "fail2ban": {...}}}
 
-``disks`` is null when ``smartctl`` is not installed.
+``disks`` is null when ``smartctl`` is not installed. ``mirrors`` and ``backups`` are of
+:mod:`mvd_agent.facts_storage`.
 """
 
 from __future__ import annotations
@@ -22,11 +23,11 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from mvd_agent import facts_security
+from mvd_agent import facts_security, facts_storage
 from mvd_agent.facts_security import whole as _whole
 from mvd_agent.messages import text
 
@@ -200,8 +201,8 @@ def disks(
 
 # -- containers ---------------------------------------------------------------------------
 
-# Name, image and state; nothing about how a container is set up.
-CONTAINER = "{{.Names}}\t{{.Image}}\t{{.State}}"
+# Name, image, state and whether it calls itself unhealthy; nothing about how it is set up.
+CONTAINER = "{{.Names}}\t{{.Image}}\t{{.State}}\t{{.Status}}"
 MAX_CONTAINERS = 300
 WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,199}")
 # Docker makes up a name (``quirky_tesla``) for a container that got none, always with one of
@@ -221,9 +222,9 @@ vigilant vigorous wizardly wonderful xenodochial youthful zealous zen
 MADE_UP = re.compile(rf"({'|'.join(MADE_UP_WORDS.split())})_[a-z]+\d?")
 
 
-def containers(runner: Run = run) -> list[dict[str, str]] | None:
+def containers(runner: Run = run) -> list[dict[str, Any]] | None:
     """The containers of Docker and Podman; None when neither gave an answer."""
-    found: dict[str, dict[str, str]] = {}
+    found: dict[str, dict[str, Any]] = {}
     answered = False
     for program in ("docker", "podman"):
         answer = runner([program, "ps", "--all", "--format", CONTAINER])
@@ -232,14 +233,16 @@ def containers(runner: Run = run) -> list[dict[str, str]] | None:
         answered = True
         for line in answer[1].splitlines():
             parts = line.split("\t")
-            if len(parts) != 3 or not all(WORD.fullmatch(p) for p in parts):
+            if len(parts) != 4 or not all(WORD.fullmatch(p) for p in parts[:3]):
                 continue
-            name, image, state = parts
+            name, image, state, status = parts  # ``Up 3 hours (unhealthy)``
             image = image.split("@", 1)[0]
             if MADE_UP.fullmatch(name):
                 # The next one gets another name, so the image counts, marked as nameless.
                 name = re.sub(r":[^:/]*$", "", image) + " (no name)"
             found[name] = {"name": name, "image": image, "state": state.lower()}
+            if "(unhealthy)" in status:
+                found[name]["unhealthy"] = True
     return [found[name] for name in sorted(found)][:MAX_CONTAINERS] if answered else None
 
 
@@ -252,6 +255,7 @@ def collect(
     names: Sequence[str] | None = None,
     runner: Run = run,
     root: Path = Path("/"),
+    backups: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """The facts now. ``before`` is the previous file, for the disks that sleep."""
     known = before.get("disks")
@@ -265,6 +269,8 @@ def collect(
             runner,
         ),
         "containers": containers(runner),
+        "mirrors": facts_storage.mirrors(root),
+        "backups": facts_storage.newest(backups or {}),
         "security": facts_security.collect(now, before.get("security"), runner, root),
     }
 
@@ -307,14 +313,26 @@ def write(path: Path, facts: dict[str, Any]) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mvd-agent-facts", description=text("facts.help"))
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help=text("facts.out.help"))
+    parser.add_argument(
+        "--backup-file",
+        action="append",
+        default=[],
+        metavar="NAME=PATTERN",
+        help=text("facts.backup_file.help"),
+    )
     args = parser.parse_args(argv)
+    try:
+        backups = facts_storage.patterns(args.backup_file)
+    except ValueError:
+        print(f"mvd-agent-facts: {text('error.backup_file')}", file=sys.stderr)
+        return 1
     try:
         if os.geteuid() == 0:
             wrong = untrusted([Path(__file__), Path(sys.executable)])
             if wrong is not None:
                 print(text("facts.untrusted", path=wrong), file=sys.stderr)
                 return 1
-        write(args.out, collect(time.time(), earlier(args.out)))
+        write(args.out, collect(time.time(), earlier(args.out), backups=backups))
     except OSError as exc:
         print(text("facts.error", path=args.out, kind=type(exc).__name__), file=sys.stderr)
         return 1

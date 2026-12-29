@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- `mvd-agent` can also watch mirrored disks (btrfs), containers and the ports of a service on the machine's own network, and how old the newest file of a backup really is. You add these with "Add a check" on the Monitoring page (#54).
+- `mvd-agent` kan nu ook letten op gespiegelde schijven (btrfs), containers en de poorten van een dienst op het eigen netwerk van de machine, en op hoe oud het nieuwste bestand van een back-up echt is. Je voegt ze toe met een nieuwe controle op de pagina Monitoring (#54).
 - When somebody else signs in to MVD in another tab of the same browser, a page that was still open for you does nothing under their name: MVD refuses it and the page starts again. Text you typed but did not send is not shown to them.
 - Logt iemand anders in bij MVD in een ander tabblad van dezelfde browser, dan doet een pagina die nog voor jou openstond niets onder diens naam: MVD weigert het en de pagina begint opnieuw. Tekst die je typte maar niet verstuurde, krijgt die ander niet te zien.
 - ChatGPT can connect to MVD again: an AI service that prefers another way to prove itself, but also lists the one MVD uses, is no longer refused as an "unknown client". The log on the machine says why MVD does refuse one.

@@ -4,6 +4,9 @@ A backup script touches a marker file after a success, and the restore test anot
 time the file was changed is the time of the success; its content is never read. The registry
 names a marker, never a path: which file belongs to a name is in the agent's own configuration
 on the machine, so MVD cannot make the agent look at any other file.
+
+A name can also belong to the backup files themselves, which the agent may often not see. Then
+``mvd-agent-facts --backup-file NAME=PATTERN`` tells when the newest one was made.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from mvd_agent.checks import facts_file
 from mvd_agent.checks.result import Previous, Result, only, positive
 
 NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}")
@@ -48,24 +52,46 @@ def _name(raw: Mapping[str, Any], key: str) -> str:
 @dataclass(frozen=True)
 class BackupCheck:
     markers: Mapping[str, Path]
+    facts: Path | None = None
 
     def _age(self, name: str, now: datetime) -> float | None:
         """Seconds since the success; None when there never was one."""
         path = self.markers.get(name)
         if path is None:
-            raise Unreadable("not_configured")
-        try:
-            info = path.stat()
-        except FileNotFoundError:
-            return None
-        except OSError:
-            raise Unreadable("unreadable") from None
-        if not stat.S_ISREG(info.st_mode):
-            raise Unreadable("not_a_file")
-        age = now.timestamp() - info.st_mtime
+            made = self._newest(name, now)
+            if made is None:
+                return None
+        else:
+            try:
+                info = path.stat()
+            except FileNotFoundError:
+                return None
+            except OSError:
+                raise Unreadable("unreadable") from None
+            if not stat.S_ISREG(info.st_mode):
+                raise Unreadable("not_a_file")
+            made = info.st_mtime
+        age = now.timestamp() - made
         if age < -CLOCK_SLACK:
             raise Unreadable("in_the_future")
         return max(age, 0.0)
+
+    def _newest(self, name: str, now: datetime) -> float | None:
+        """When the newest backup file of this name was made, from ``mvd-agent-facts``."""
+        if self.facts is None:
+            raise Unreadable("not_configured")
+        try:
+            found = facts_file.read(self.facts, now).get("backups")
+        except facts_file.FactsError as exc:
+            raise Unreadable(
+                "not_configured" if exc.code == "facts_missing" else exc.code
+            ) from None
+        if not isinstance(found, dict) or name not in found:
+            raise Unreadable("not_configured")
+        made = found[name]
+        if made is not None and (isinstance(made, bool) or not isinstance(made, int)):
+            raise Unreadable("facts_unreadable")
+        return made
 
     def measure(self, raw: Mapping[str, Any], now: datetime, previous: Previous | None) -> Result:
         only(raw, KEYS)

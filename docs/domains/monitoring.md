@@ -460,6 +460,9 @@ many addresses are blocked now and in 7 days (`monitoring.status.read`).
 | `temperature` | `sensors` (the processor), `warn_celsius` (80), `fail_celsius` (95) | The hottest of these sensors reaches a limit. `sensors` holds kernel driver names, for example `["nvme"]`. |
 | `backup` | `marker`, `max_age_hours` (26), `restore_marker`, `restore_max_age_days` (35) | `failed`: no good backup, or too old. `degraded`: the restore test is too old or was never done. |
 | `disk_health` | `disks` (none), `max_bad_sectors` (0), `warn_wear_percent` (90) | What the disks say themselves (SMART). `failed`: a disk says it is failing, or a disk named in `disks` is gone. `degraded`: more bad sectors than allowed, or nearly worn out. A sleeping disk keeps its last verdict; it is woken once a week to ask again. A disk with SMART switched off is `unknown`. |
+| `mirror` | `mirror_disks` (2), `max_scrub_age_days` (40) | A btrfs file system on more disks. `failed`: a disk is missing. `degraded`: a disk gave errors, a part of the data is on one disk only, or the last check of all data (scrub) found errors, did not finish or is too long ago. |
+| `containers` | `containers` (required) | `failed`: a container of Docker or Podman with this name does not run, or calls itself unhealthy. Asked once an hour. |
+| `ports` | `ports` (required): `tcp:445`, `http:8080` or `https:9090:401` | `failed`: the port does not answer on the machine's own address on its network (IPv4). A page is right with a status below 500, or only with the status that is named. The certificate is not judged. |
 | `security_updates` | `warn_days` (2), `fail_days` (7), `max_list_age_days` (3) | A security update waits that long, counted from when it was first seen; nobody looked for updates for days; or no archive with security updates is set up. Held packages count. Debian and Ubuntu, from their own archives; other archives do not mark security updates and count only in the number of other updates. |
 | `firewall` | `trusted_interfaces` (none) | `failed`: what no rule allows still comes in, over IPv4 or over IPv6 when the machine has it. Read from the rules in the kernel (nftables), whichever program made them. `degraded`: everything comes in over an interface that is not in `trusted_interfaces`. A wide rule for some addresses or ports is not judged, nor are ports that Docker publishes, which go around this. |
 | `ssh` | `allow_password_for_some` (false), `allow_root_key` (false) | `failed`: the SSH server accepts a password. `degraded`: it does so in a `Match` block, or lets root sign in. The two settings allow a declared exception. |
@@ -473,16 +476,22 @@ many addresses are blocked now and in 7 days (`monitoring.status.read`).
   name of a marker; the path that belongs to it is in the agent's configuration on the machine
   (`mvd-agent report --backup-marker nightly=/var/lib/backup/last-success`, repeat per marker), so
   MVD cannot point the agent at another file.
+- **Backup files.** A job that runs can still copy the same old file. For the age of the backup
+  itself, start `mvd-agent-facts` with `--backup-file app-a=/srv/backup/app-a/app-a-*.db` (repeat per
+  backup) and use that name as `marker`. The newest file counts. Only its time goes to the agent, and
+  the agent needs no access to the folder. A marker with the same name goes first.
+- **Never another machine.** `ports` always asks the machine's own address; there is no setting for
+  another one. MVD learns only which of the ports gave no right answer.
 
 ### What only root can read
 
 The agent is not root and cannot ask root for anything: there is no sudo rule. A timer starts
 `mvd-agent-facts` as root every hour. That program takes no input from the agent or
 MVD, has no internet access, runs a fixed list of reading programs (`smartctl`, `apt-get --simulate`,
-`nft list`, `sshd -T`, `fail2ban-client status` and `docker ps` or `podman ps`) and writes one file,
+`nft list`, `sshd -T`, `fail2ban-client status` and `docker ps` or `podman ps`), reads the state of btrfs from `/sys` and `/var/lib/btrfs`, and writes one file,
 `/var/lib/mvd-agent-facts/facts.json`, that the agent's group may read. It holds picked fields
 only: counts, dates and yes or no, the names of disks, jails and waiting packages, and the
-name, image and state of containers. No serial
+name, image and state of containers, the label of a btrfs and the time of the newest file of a backup. No serial
 numbers, no addresses of blocked clients, no users, no firewall rules, no raw output. A file older than three hours, or none, makes the
 checks that need it `unknown`.
 

@@ -51,6 +51,12 @@ AGENT_FIELDS: Mapping[str, tuple[Field, ...]] = {
         Field("max_bad_sectors", "int", default=0, minimum=0, maximum=100_000),
         _number("warn_wear_percent", 90, 100),
     ),
+    "mirror": (
+        Field("mirror_disks", "int", default=2, minimum=2, maximum=16),
+        _number("max_scrub_age_days", 40, 3660),
+    ),
+    "containers": (Field("containers", "list", required=True),),
+    "ports": (Field("ports", "list", required=True),),
     "security_updates": (
         _number("warn_days", 2, 365),
         _number("fail_days", 7, 365),

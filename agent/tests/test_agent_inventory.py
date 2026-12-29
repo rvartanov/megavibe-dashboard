@@ -70,19 +70,19 @@ def test_unit_names(unit: str, name: str | None) -> None:
 
 def test_containers() -> None:
     lines = (
-        "app\texample/app:1.2\trunning\n"
-        "db\texample/db@sha256:0123\texited\n"
-        "quirky_tesla\texample/tool:3\trunning\n"
-        "odd name\tx\trunning\nshort\n"
-        "app_db\texample/db:1\trunning\n"
-        "sad_noether\tregistry.example.test:5000/x\trunning\n"
+        "app\texample/app:1.2\trunning\tUp 3 hours (unhealthy)\n"
+        "db\texample/db@sha256:0123\texited\tExited (0)\n"
+        "quirky_tesla\texample/tool:3\trunning\tUp 1 hour\n"
+        "odd name\tx\trunning\tUp\nshort\n"
+        "app_db\texample/db:1\trunning\tUp 1 hour (healthy)\n"
+        "sad_noether\tregistry.example.test:5000/x\trunning\tUp 1 hour\n"
     )
 
     def runner(argv: list[str]) -> tuple[int, str] | None:
         return (0, lines) if argv[0] == "docker" else None
 
     assert facts.containers(runner) == [
-        {"name": "app", "image": "example/app:1.2", "state": "running"},
+        {"name": "app", "image": "example/app:1.2", "state": "running", "unhealthy": True},
         {"name": "app_db", "image": "example/db:1", "state": "running"},
         {"name": "db", "image": "example/db", "state": "exited"},
         {"name": "example/tool (no name)", "image": "example/tool:3", "state": "running"},
