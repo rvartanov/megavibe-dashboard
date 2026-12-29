@@ -79,6 +79,9 @@ SCHEMA = Schema(
 )
 
 
+_MODEL = re.compile(r"[\w.:/@+-]{1,200}")
+
+
 class Kind(StrEnum):
     TEXT = "text"
     NUMBER = "number"
@@ -90,6 +93,7 @@ class Kind(StrEnum):
     LIST = "list"  # a comma-separated list of short names
     PEOPLE = "people"  # a list of people (principal ids), picked on the page
     SECRET = "secret"  # noqa: S105 - a kind name
+    MODEL = "model"  # a model of an AI provider, picked from its own list on the page
     PATH = "path"  # deploy-time only; never shown
 
 
@@ -178,6 +182,8 @@ class Setting:
     check: Callable[[Any], Any] | None = None
     tied: tuple[str, ...] = ()
     more: bool = False
+    # Only of use, and only shown, while a setting on the same card has this choice.
+    only: str = ""
 
     def __post_init__(self) -> None:
         if not ACTION_NAME.fullmatch(self.key):
@@ -259,6 +265,8 @@ def _check_text(setting: Setting, text: str) -> Any:
         if not re.fullmatch(r"https://[a-z0-9.-]+(:[0-9]{1,5})?(/[^\s]*)?", text.lower()):
             raise SettingError("an https address, for example https://mvd.example.test")
         return text.rstrip("/")
+    if kind is Kind.MODEL and not _MODEL.fullmatch(text):
+        raise SettingError("the name of a model, without spaces")
     if kind is Kind.EMAIL and not _EMAIL.fullmatch(text):
         raise SettingError("a mail address")
     if kind is Kind.LIST:

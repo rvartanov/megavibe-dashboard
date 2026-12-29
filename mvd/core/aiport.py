@@ -51,7 +51,8 @@ class Answer:
         """This answer as the next message of the conversation."""
         blocks: list[dict[str, Any]] = [{"type": "text", "text": self.text}] if self.text else []
         blocks += [
-            {"type": "tool_use", "id": id_, "name": name, "input": given}
+            # What is no object was refused already; another model gets it as one.
+            {"type": "tool_use", "id": id_, "name": name, "input": _object(given)}
             for id_, name, given in self.calls
         ]
         own = {"by": self.by, "content": self.content}
@@ -68,9 +69,45 @@ def as_given(messages: Sequence[Message], by: str) -> list[dict[str, Any]]:
     return ready
 
 
+def renumber(messages: Sequence[dict[str, Any]]) -> None:
+    """New numbers for the calls so far, before another model gets them: not every program gives
+    each its own, and a provider can refuse those of another. The answers have the same order."""
+    ids: list[str] = []
+    made = 0
+    for message in messages:
+        blocks = message["content"]
+        if isinstance(blocks, str):
+            continue
+        now = iter(ids)
+        ids, ready = [], []
+        for block in blocks:
+            if block["type"] == "tool_use":
+                made += 1
+                ids.append(f"call_moved_{made}")
+                block = {**block, "id": ids[-1]}
+            elif block["type"] == "tool_result":
+                block = {**block, "tool_use_id": next(now)}
+            ready.append(block)
+        message["content"] = ready
+
+
+def _object(given: Any) -> dict[str, Any]:
+    return given if isinstance(given, dict) else {"text": str(given)}
+
+
 def size(*parts: Any) -> int:
     """How large the parts of a request are, in bytes: text in any script counts for enough."""
     return sum(len(json.dumps(p, ensure_ascii=False, default=str).encode()) for p in parts)
+
+
+@dataclass(frozen=True)
+class Listed:
+    """A model in the provider's own list; ``levels``: how much it can be told to think, empty when
+    the provider does not say."""
+
+    id: str
+    name: str
+    levels: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -88,6 +125,8 @@ class Source:
 
     choice: Choice
     key: str = field(repr=False)
+    # Where the key goes, read together with it: it never goes to an address filled in later.
+    address: str = ""
 
     @property
     def name(self) -> str:

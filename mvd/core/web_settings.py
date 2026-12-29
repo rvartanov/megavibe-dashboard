@@ -110,6 +110,7 @@ def _setting_json(core: Core, found: Resolved) -> dict[str, Any]:
         # when it is saved on the page (the page shows that before the change).
         "tied": list(setting.tied),
         "more": setting.more,
+        "only": setting.only,
         "default": None if hidden else setting.default,
         "value": None if status_only else found.value,
         "present": found.present,
