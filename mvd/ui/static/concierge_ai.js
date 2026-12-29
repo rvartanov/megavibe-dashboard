@@ -2,6 +2,7 @@
 // its state and costs, the emergency stop, and looking for an answer while it works.
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
+import { inBackground } from "/static/live.js";
 
 const API = "/api/concierge/ai";
 const LOOK_AGAIN = 3000; // milliseconds
@@ -66,7 +67,7 @@ export async function lookForAnswer(json, id, had, here) {
     if (!here()) return null;
     let now;
     try {
-      now = await json(`/api/concierge/threads/${encodeURIComponent(id)}`);
+      now = await inBackground(json)(`/api/concierge/threads/${encodeURIComponent(id)}`);
     } catch (error) {
       if (error.signin || error.status) return null;
       continue; // the connection was gone for a moment

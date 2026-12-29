@@ -81,5 +81,10 @@ export function bindPageTools({ box, main, t, page, redraw }) {
     /** Another page is being drawn: no time until it is there. */
     leave() { at = null; touched = new WeakSet(); warning.textContent = ""; box.hidden = WITHOUT.has(page()); show(); },
     hide() { box.hidden = true; },
+    /** The page of before the sign-in is there again, with what was typed. */
+    back() { box.hidden = WITHOUT.has(page()); show(); },
+    /** Whether something was typed here that is not saved yet. */
+    typed: () => [...main.querySelectorAll("input, textarea, select")].some((field) =>
+      touched.has(field) && field.type !== "password" && field.value !== ""),
   };
 }

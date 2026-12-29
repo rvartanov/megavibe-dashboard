@@ -9,7 +9,7 @@ import { aiBlock, bindAi, loadAi, lookForAnswer } from "/static/concierge_ai.js"
 import { bindCaseClose, casesSection, loadCases } from "/static/cases.js";
 import { bindProposals, proposalRow } from "/static/proposals.js";
 import { bindReading, bindVoice } from "/static/voice.js";
-import { draftOf, dropDraft, keepDraft } from "/static/page_person.js";
+import { CONCIERGE_DRAFT, draftOf, dropDraft, keepDraft } from "/static/page_person.js";
 
 const API = "/api/concierge/threads";
 const THREAD_ID = /^th_[0-9a-f]{16}$/;
@@ -157,7 +157,7 @@ async function showList(ctx) {
   }, (error) => status(errorText(ctx, error)));
 }
 
-const DRAFT = "mvd-concierge-draft";
+const DRAFT = CONCIERGE_DRAFT;
 let askedIn = ""; // the thread just started whose first message is no instruction
 
 /** On a device that only stayed signed in, a message in your own thread is a question: the
@@ -187,6 +187,7 @@ function keptDraft(main, selector) {
   field.value = text;
   field.focus();
   field.setSelectionRange(text.length, text.length);
+  field.dispatchEvent(new Event("input", { bubbles: true })); // it counts as typed, so it is kept again
   dropDraft(DRAFT);
 }
 

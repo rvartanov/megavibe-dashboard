@@ -242,7 +242,7 @@ export async function showItem(ctx, ref, said = "") {
         const { items } = await post(ctx, `${API}/secrets/uses`, { items: [place] });
         who.innerHTML = usedPart(ctx, items[0]);
       } catch (error) {
-        if (error.signin) return location.reload();  // in a handler: the sign-in page
+        if (error.signin) return; // the sign-in page is there already
         who.innerHTML = `<p>${esc(errorText(ctx, error))}</p>`;
       }
     });
@@ -310,7 +310,7 @@ export async function showItem(ctx, ref, said = "") {
     try {
       await fill(box);
     } catch (error) {
-      if (error.signin) return location.reload();  // in a handler: the sign-in page
+      if (error.signin) return; // the sign-in page is there already
       box.innerHTML = `<p role="alert">${esc(errorText(ctx, error))}</p>`;
     }
   });
