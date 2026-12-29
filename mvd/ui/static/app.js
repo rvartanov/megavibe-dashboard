@@ -50,15 +50,18 @@ applyStoredTheme();
 let moves = 0;
 window.addEventListener("hashchange", () => { moves += 1; });
 
+let signIns = 0; // an answer to a request of before the last sign-in says nothing about now
+
 async function json(url, options = {}) {
   const from = moves;
+  const session = signIns;
   const asker = me?.id;  // a confirmation later on is for whoever asked now
   if (options.method && options.method !== "GET") stepTaken();
   const headers = { "Content-Type": "application/json", ...personHeader(), ...(options.headers || {}) };
   const response = await fetch(url, { ...options, headers });
   if (response.status === 401 && !options.keepOn401) {
     // What a page reads by itself leaves the page alone, so nothing changes under your hands.
-    if (!options.headers?.["MVD-Background"] && asker && me?.id === asker) expired();
+    if (!options.headers?.["MVD-Background"] && asker && me?.id === asker && session === signIns) expired();
     throw Object.assign(new Error("signin"), { signin: true });
   }
   if (response.status === 202) {
@@ -242,16 +245,26 @@ function openView() {
 
 // The page as it was when the session ended, with what was typed in it: { view, who, hash }.
 let kept = null;
-// Pages whose fields hold a secret; those are never kept.
-const NOT_KEPT = new Set(["vault", "account", "passkeys", "oauth", "oidc"]);
+// Pages whose fields hold a secret are never kept; the Concierge keeps its own draft.
+const NOT_KEPT = new Set(["vault", "account", "passkeys", "oauth", "oidc", "concierge"]);
+
+// Nobody is signed in any more: nothing of the page stays in sight, also not in the title, and
+// what is still being read for it draws in an element that is gone.
+function closePage() {
+  view = document.createElement("div");
+  main.replaceChildren(view);
+  showSignin();
+  document.getElementById("route-status").textContent = "";
+  const title = view.querySelector("h1");
+  title.tabIndex = -1;
+  title.focus({ preventScroll: true });
+}
 
 // The session ended while a page was open.
 function expired(keep = true) {
   if (!me) return;
   kept = keep && tools.typed() && !NOT_KEPT.has(pageNow()) ? { view, who: me.id, hash: location.hash } : null;
-  view = document.createElement("div");
-  main.replaceChildren(view);
-  showSignin();
+  closePage();
 }
 
 // Signed in again as the same person at the same address: the page with what was typed.
@@ -262,10 +275,8 @@ function putBack(person) {
   view = old.view;
   main.replaceChildren(view);
   // A step that was under way when the session ended may be done again.
-  for (const form of view.querySelectorAll("form")) {
-    delete form.dataset.busy;
-    for (const button of form.querySelectorAll("button[type=submit]")) button.disabled = false;
-  }
+  for (const busy of view.querySelectorAll("[data-busy]")) delete busy.dataset.busy;
+  for (const button of view.querySelectorAll("form button[type=submit]")) button.disabled = false;
   drawn = location.hash;
   tools.back();
   live.wake();
@@ -339,6 +350,7 @@ function showSignin(problem = "") {
     <form class="mvd-token-signin"><label class="ds-field"><span class="ds-label">${esc(t("signin.token"))}</span>
     <input class="ds-input" name="token" type="password" autocomplete="off" required></label>
     <button class="ds-btn" type="submit">${esc(t("signin.submit"))}</button></form></details>` : ""}</section>`;
+  titled();
   const failed = (error, problem) => showSignin(error.status === 429 ? "throttled" : problem);
   const box = view.querySelector("[name=remember]");
   const remember = () => Boolean(box?.checked);
@@ -412,19 +424,21 @@ async function signOut() {
   me = null;
   kept = null;
   location.hash = "#/reception";
-  showSignin();
+  closePage();
 }
 
 // Several passkeys per person, each added or removed on its own. The last way to sign in
 // (the only working passkey, without a password that works) cannot be removed: its button is
 // greyed with the reason.
 async function showPasskeys() {
+  const mine = view;
   let rows;
   let state;
   try {
     [rows, state] = await Promise.all([json("/api/core/passkeys"), json("/api/core/account/sign-in")]);
   } catch (error) {
     if (error.status !== 403) throw error;
+    if (view !== mine) return;
     // Only a fresh, full browser session manages passkeys, and a token session no longer once
     // the first method is set: say so and offer a new sign-in.
     view.innerHTML = `<h1>${esc(t("account.page"))}</h1><p id="passkeys-status" role="status"></p><p role="alert">${esc(t("passkeys.sign_in_again"))}</p>
@@ -435,6 +449,7 @@ async function showPasskeys() {
     showAccountMore();
     return;
   }
+  if (view !== mine) return; // another page is there already
   const last = rows.some((p) => p.last_method);
   const list = rows.length
     ? `<ul class="mvd-passkeys" aria-label="${esc(t("passkeys.list"))}">${rows.map((p) => `<li class="ds-card">
@@ -453,13 +468,17 @@ async function showPasskeys() {
     <section class="mvd-password-methods" aria-labelledby="password-methods-title"></section>
     <div class="mvd-account-more"></div>`;
   showAccountMore();
-  const status = (key) => { document.getElementById("passkeys-status").textContent = t(key); };
+  const status = (key) => {
+    const line = document.getElementById("passkeys-status");
+    if (line) line.textContent = t(key);
+  };
   showPasswordMethods(view.querySelector(".mvd-password-methods"), state);
   view.querySelector("form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const name = new FormData(event.target).get("name").trim();
     try {
       await addPasskey(name);
+      if (view !== mine) return;
       await showPasskeys();
       status("passkeys.added");
     } catch (error) {
@@ -471,6 +490,7 @@ async function showPasskeys() {
     button.addEventListener("click", async () => {
       try {
         await json(`/api/core/passkeys/${encodeURIComponent(button.dataset.id)}`, { method: "DELETE" });
+        if (view !== mine) return;
         await showPasskeys();
         status("passkeys.removed");
       } catch (error) {
@@ -915,6 +935,7 @@ function bindConcierge() {
 async function start() {
   const [person, menu] = await Promise.all([json("/api/core/me"), json("/api/core/nav"), loadDisplayNames(json)]);
   me = person;
+  signIns += 1;
   pageFor(person.id);
   useLanguage(person.language);
   await renderNav(menu);

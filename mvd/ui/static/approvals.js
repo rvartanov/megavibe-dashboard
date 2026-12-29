@@ -67,8 +67,8 @@ export function bindApprovals(ctx, root, after, failed) {
           });
           await after(t(approve ? "approvals.approved" : "approvals.rejected"), item);
         } catch (error) {
-          if (error.signin) return ctx.signin();
           for (const b of item.querySelectorAll("button")) b.disabled = false;
+          if (error.signin) return ctx.signin();
           failed(error);
         }
       });

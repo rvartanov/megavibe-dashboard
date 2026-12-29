@@ -145,7 +145,7 @@ export function bindPicker(ctx, root, limits, pasteInto = null, kept = null) {
           entry.id = made.id;
           entry.name = made.name;
         } catch (error) {
-          if (error.signin) return ctx.signin();
+          if (error.signin) ctx.signin();
           entry.error = fileErrorText(ctx, error) || ctx.t("files.error.failed");
         }
         state.draw();

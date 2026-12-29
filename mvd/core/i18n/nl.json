@@ -2773,7 +2773,7 @@
   "signin.failed": "Dat token is niet geldig.",
   "signin.intro": "Log in met je passkey, of met je naam, wachtwoord en een code.",
   "signin.intro_local": "Log in met je naam, wachtwoord en een code. Je passkey werkt op het gewone adres van MVD, niet op dit adres.",
-  "signin.kept": "Je bent weer aangemeld. Wat je typte staat er nog, het is nog niet opgeslagen.",
+  "signin.kept": "Je bent weer aangemeld. Wat je typte staat er nog.",
   "signin.link_failed": "Deze inloglink is verlopen of al gebruikt.",
   "signin.mail_code_hint": "De code die we je net mailden. Hij werkt 10 minuten.",
   "signin.mail_instead": "Stuur liever een code per mail",

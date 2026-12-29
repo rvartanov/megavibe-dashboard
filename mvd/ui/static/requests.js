@@ -176,8 +176,11 @@ export function bindRequests(ctx, root, after, { wait = () => 0 } = {}) {
           keepalive: true,
         });
       } catch (error) {
-        if (error.signin) return ctx.signin();
         free(true);
+        if (error.signin) {
+          card.querySelector("[data-said]").textContent = "";
+          return ctx.signin();
+        }
         button.focus({ preventScroll: true });
         const code = error?.detail?.code;
         card.querySelector("[data-said]").textContent = t(code === "strong_sign_in" ? "communication.request.strong"

@@ -5,6 +5,7 @@
 // problem (#/monitoring/problem/<id>). The Checks tab and the pages that change what is watched
 // are in monitoring_edit.js. Words for states, never colour alone. Plain ES module.
 import { esc } from "/static/ds/js/nav.js";
+import { inBackground } from "/static/live.js";
 import { figurePage } from "/static/brand.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 import { EDIT_VIEWS, bindChecksTab, checksTab, editView } from "/static/monitoring_edit.js";
@@ -652,6 +653,9 @@ export async function showMonitoring(ctx) {
     if (ctx.main.querySelector("#monitoring-close:not([hidden]), #monitoring-assign:not([hidden])")) return;
     // Nor over what an import just said.
     if (ctx.main.querySelector("#monitoring-import-said:not([hidden])")) return;
-    draw(ctx, page, false).then(() => { if (location.hash === page.shown) ctx.fresh(); }).catch(() => {});
+    // Only the reads: a button on the page is still pressed by a person.
+    const read = inBackground(ctx.json);
+    const json = (url, options) => (options ? ctx.json(url, options) : read(url));
+    draw({ ...ctx, json }, page, false).then(() => { if (location.hash === page.shown) ctx.fresh(); }).catch(() => {});
   }, REFRESH_MS);
 }

@@ -1,8 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
-- When your session ends while you are typing, the text is still there after you sign in again as the same person. Not on the pages of the vault and your account.
-- Loopt je sessie af terwijl je typt, dan staat de tekst er nog als je je weer aanmeldt als dezelfde persoon. Niet op de pagina's van de kluis en je account.
+- When your session ends while you are typing, the text is still there after you sign in again as the same person. Not on the pages of the vault and your account; the Concierge keeps your message by itself.
+- Loopt je sessie af terwijl je typt, dan staat de tekst er nog als je je weer aanmeldt als dezelfde persoon. Niet op de pagina's van de kluis en je account; de Concierge bewaart je bericht zelf.
 - A slow page no longer draws over the page you opened after it. "Skip to content" works again, every page has its own title in the tab, and saving a check or a wiki page is confirmed. The open Concierge panel keeps the keyboard on a narrow screen, and on a phone the number that waits and long names fit.
 - Een trage pagina tekent niet meer over de pagina heen die je daarna opende. "Naar de inhoud" werkt weer, elke pagina heeft een eigen titel in het tabblad en het opslaan van een controle of wikipagina wordt bevestigd. Het open paneel van de Concierge houdt op een smal scherm het toetsenbord vast, en op een telefoon passen het aantal dat wacht en lange namen.
 - Two tabs with the same check no longer undo each other's changes. A task that was saved is not called failed when only the list could not be read again, and "All" says when it shows only the first 500 tasks. A line in the wiki log without a date gets the date of your device.

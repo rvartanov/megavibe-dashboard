@@ -2773,7 +2773,7 @@
   "signin.failed": "That token is not valid.",
   "signin.intro": "Sign in with your passkey, or with your name, password and a code.",
   "signin.intro_local": "Sign in with your name, password and a code. Your passkey works on MVD's usual address, not on this one.",
-  "signin.kept": "You are signed in again. What you typed is still here, not saved yet.",
+  "signin.kept": "You are signed in again. What you typed is still here.",
   "signin.link_failed": "This sign-in link has expired or was already used.",
   "signin.mail_code_hint": "The code we just mailed you. It works for 10 minutes.",
   "signin.mail_instead": "Send a code by mail instead",

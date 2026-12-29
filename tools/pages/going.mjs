@@ -36,8 +36,8 @@ try {
   let letGo;
   const held = new Promise((resolve) => { letGo = resolve; });
   let holding = true;
-  await page.route(/\/api\/(?!core\/(me|changed|nav))/, async (route) => { if (holding) await held; await route.continue(); });
-  for (const slow of ["#/roles", "#/domains"]) await Promise.all([page.waitForRequest(/\/api\/(?!core\/(me|changed|nav))/), go(page, slow)]);
+  await page.route(/\/api\/(?!core\/(me|changed|nav)\b)/, async (route) => { if (holding) await held; await route.continue(); });
+  for (const slow of ["#/roles", "#/account"]) await Promise.all([page.waitForRequest(/\/api\/(?!core\/(me|changed|nav)\b)/), go(page, slow)]);
   holding = false;
   await go(page, "#/push");
   await heading(page, "Notifications");
@@ -67,6 +67,25 @@ try {
   assert.match(await page.locator("main [data-told]").innerText(), /still here/);
   await page.locator("form[data-log-add] button[type=submit]").click();
   await page.locator("main li").filter({ hasText: "A line that must not get lost" }).first().waitFor();
+
+  // Signing out while a page is still being read: nothing of it is drawn, and no name of
+  // something in it stays in the title.
+  const leaving = await open("#/settings");
+  let answer;
+  const late = new Promise((resolve) => { answer = resolve; });
+  await leaving.route("**/api/core/session", (route) => route.fulfill({ json: {} }));
+  await leaving.route(/\/api\/core\/(passkeys|account\/sign-in)/, async (route) => { await late; await route.continue(); });
+  await Promise.all([leaving.waitForRequest(/\/api\/core\/passkeys/), go(leaving, "#/account")]);
+  await leaving.locator(".mvd-account__button").click();
+  await leaving.locator("[data-signout]").click();
+  await leaving.locator(".mvd-signin").waitFor();
+  answer();
+  await leaving.waitForTimeout(500);
+  assert.equal(await leaving.locator("main .mvd-signin").count(), 1);
+  assert.equal(await leaving.locator("main .mvd-password-methods").count(), 0);
+  assert.equal(await leaving.title(), `${await leaving.locator("main h1").innerText()} · MegaVibe Dashboard`);
+  assert.equal(await leaving.locator("#route-status").innerText(), "");
+  await leaving.close();
 
   // Two tabs with the same check: the second one only changes what was changed in it.
   const check = await page.evaluate(async () => {
