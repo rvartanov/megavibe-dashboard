@@ -30,7 +30,22 @@ export async function rights(ctx) {
 export const send = (ctx, url, method, body) =>
   ctx.json(url, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 
+// Why something was not handed out, in the reader's words; empty for any other answer.
+export function refusalText(ctx, error) {
+  const { code, kind, name, rights = [] } = error?.detail ?? {};
+  if (code === "name_taken") return ctx.t("access.error.name_taken", { name });
+  if (code === "name_used") return ctx.t("access.error.name_used", { name });
+  if (code !== "not_held") return "";
+  const label = (right) => {
+    const text = ctx.t(`action.${right}`);
+    return text === `action.${right}` ? right : text;
+  };
+  return ctx.t(kind === "group" ? "access.error.not_held_group" : "access.error.not_held_role", { name, rights: rights.map(label).join("; ") });
+}
+
 export function errorText(ctx, error) {
+  const refusal = refusalText(ctx, error);
+  if (refusal) return refusal;
   if (needsSignIn(error)) return ctx.t("error.strong_sign_in");
   const code = error?.detail?.code;
   const known = code ? ctx.t(`access.error.${code}`) : "";

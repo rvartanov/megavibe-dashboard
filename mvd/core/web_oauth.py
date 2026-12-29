@@ -14,6 +14,7 @@ a service with a token (``core.role.manage``).
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -281,6 +282,13 @@ def public_router(core: Core) -> APIRouter:
 MAX_SEPARATE_GRANTS = 30
 
 
+def suggested_name(client: str) -> str:
+    """A name for the connection from the client's own name: safe characters only, with room
+    for a number."""
+    slug = re.sub(r"[^a-z0-9._-]+", "-", client.lower())
+    return re.sub(r"^[^a-z0-9]+", "", slug)[:40].rstrip("._-") or "mcp-client"
+
+
 class SeparateGrant(BaseModel):
     """One right for a connection's own role: a permission template or one action."""
 
@@ -329,6 +337,7 @@ def api_routes(api: APIRouter, core: Core) -> None:
                 },
                 "redirect_host": urlsplit(found.redirect_uri).hostname or "",
                 "access_minutes": ACCESS_SECONDS // 60,
+                "suggested_name": core.roles.free_name(suggested_name(found.client.name)),
             }
 
         return perform(core, who, "core.role.read", run)

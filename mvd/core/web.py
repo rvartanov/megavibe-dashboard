@@ -595,7 +595,11 @@ _NAMED_ID = re.compile(r"\b(?:p|r|grp)_[0-9a-f]{16}\b")
 
 
 def bad_request(exc: Exception) -> HTTPException:
-    return HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+    code = getattr(exc, "code", "")
+    if not code:
+        return HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+    about = getattr(exc, "about", {})
+    return HTTPException(status.HTTP_400_BAD_REQUEST, {**about, "code": code, "message": str(exc)})
 
 
 # The action behind a sign-in link for someone else (:mod:`mvd.core.web_principals`).

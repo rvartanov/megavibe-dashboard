@@ -361,6 +361,16 @@ class IdentityError(ValueError):
     """A name or token request is not acceptable."""
 
 
+class NameTakenError(IdentityError):
+    """The name belongs to someone else, or did: a removed agent keeps its name."""
+
+    code = "name_taken"
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f"name already in use: {name!r}")
+        self.about = {"name": name}
+
+
 def clean_display_name(text: str | None) -> str | None:
     """A display name as it is stored, or None for none: Latin letters (with accents), digits,
     single spaces and ``. & -``. No letter of another script that looks like a Latin one,
@@ -494,15 +504,22 @@ class Identities:
                     rows = conn.execute("SELECT display_name FROM role WHERE display_name <> ''")
                     shown += [str(row[0]) for row in rows]
                 if any(same_name(name, other) for other in shown):
-                    raise IdentityError(f"name already in use: {name!r}")
+                    raise NameTakenError(name)
                 conn.execute(
                     "INSERT INTO principal (id, name, kind, created_at, created_by)"
                     " VALUES (?, ?, ?, ?, ?)",
                     (principal.id, name, kind.value, utc_now(), created_by),
                 )
         except sqlite3.IntegrityError:
-            raise IdentityError(f"name already in use: {name!r}") from None
+            raise NameTakenError(name) from None
         return principal
+
+    def check_free(self, name: str) -> None:
+        """Raise when a new agent cannot have this name (:meth:`add`)."""
+        with self._store.reading() as conn:
+            shown = self._displayed(conn).values()
+        if self.by_name(name) is not None or any(same_name(name, other) for other in shown):
+            raise NameTakenError(name)
 
     def get(self, principal_id: str) -> Principal | None:
         with self._store.reading() as conn:
@@ -575,7 +592,7 @@ class Identities:
                 taken = {p.id: p.name for p in self.all(removed=True)}
                 for names in (taken, self._displayed(conn)):
                     if any(same_name(shown, n) for i, n in names.items() if i != one.id):
-                        raise IdentityError(f"name already in use: {shown!r}")
+                        raise NameTakenError(shown)
             conn.execute(
                 "UPDATE principal SET display_name = ? WHERE id = ?", (shown, principal_id)
             )

@@ -93,6 +93,13 @@ number of days you chose. The agent's page (Agents) ends it at once.
 a token) and `DELETE /api/core/oauth/connections/{id}` ends one, with `core.token.revoke`: its
 keys stop at once and its role ends, as when the service disconnects itself.
 
+**When MVD refuses**, the page says why, next to the button:
+
+- *You cannot give the role*: nobody gives what they do not hold. The page names the rights you miss.
+  A right that MVD itself no longer has does not count.
+- *The name is taken*: also a removed agent keeps its name, because the log mentions it. The page
+  starts with a name that is free (`chatgpt-2`).
+
 ## With a key
 
 For a service that cannot sign in that way: Who › Connect an AI or program › "Use a key". Give

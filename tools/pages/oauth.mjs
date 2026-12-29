@@ -15,11 +15,12 @@ try {
   const problems = [];
   page.on("pageerror", (error) => problems.push(error.message));
   const sent = [];
+  let detail = "made up";
   await page.route(`**/api/core/oauth/requests/${request}`, (route) => route.fulfill({ json: {
     id: request, client: { name: "Claude", host: "client.example", registered: false },
-    redirect_host: "client.example", access_minutes: 15,
+    redirect_host: "client.example", access_minutes: 15, suggested_name: "claude-2",
   } }));
-  await page.route("**/decision", (route) => { sent.push(route.request().postDataJSON()); return route.fulfill({ status: 400, json: { detail: "made up" } }); });
+  await page.route("**/decision", (route) => { sent.push(route.request().postDataJSON()); return route.fulfill({ status: 400, json: { detail } }); });
   await page.route("**/api/core/estate/roles", (route) => route.fulfill({ json: Array.from({ length: 8 }, (_, n) => ({ id: `r_${n}`, name: `role-${n}`, active: true })) }));
   await page.goto(`${base}/#/oauth?request=${request}`);
 
@@ -44,6 +45,12 @@ try {
   await roles.first().check();
   await refused("made up");
   assert.equal(sent.length, 1);
+  assert.equal(sent[0].name, "claude-2", "the name is one that is free");
+  detail = { code: "name_taken", name: "claude-2", message: "made up" };
+  await refused("The name claude-2 is taken");
+  detail = { code: "not_held", kind: "role", name: "role-0", rights: ["security.secret.read", "made.up.right"], message: "made up" };
+  await refused("made.up.right");
+  assert.equal((await status.textContent()).includes("security.secret.read"), false, "a right has its own words");
 
   await page.locator("input[name=kind][value=rights]").check();
   await refused("at least one right");

@@ -23,6 +23,18 @@ from enum import StrEnum
 _PART = r"[a-z][a-z0-9_]*"
 ACTION_NAME = re.compile(rf"{_PART}\.{_PART}\.{_PART}")
 
+# Actions MVD once had. A right on one of them can still stand in a role; it gives nothing, so
+# it never stops anyone from handing that role out. Such a name never comes back, or the old
+# right would suddenly give something. An action that goes away gets its name here.
+RETIRED = frozenset(
+    {
+        "communication.overview.read",
+        "docs.overview.read",
+        "monitoring.overview.read",
+        "system.overview.read",
+    }
+)
+
 
 class Risk(StrEnum):
     READ = "read"
@@ -72,6 +84,8 @@ class ActionRegistry:
         for action in actions:
             if action.domain != domain:
                 raise ValueError(f"{action.name} does not belong to domain {domain}")
+            if action.name in RETIRED:
+                raise ValueError(f"action {action.name} is retired: choose another name")
             if action.name in self._actions:
                 raise ValueError(f"action {action.name} is registered twice")
             self._actions[action.name] = action
