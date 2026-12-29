@@ -34,6 +34,7 @@ import { showApprovals } from "/static/approvals.js";
 import { showReception } from "/static/reception.js";
 import { bindPageTools } from "/static/page_tools.js";
 import { inBackground, keepLive } from "/static/live.js";
+import { endSession, pageFor, personHeader, somebodyElse, startAgain } from "/static/page_person.js";
 import { keepRelease, pageLeft, stepTaken } from "/static/new_release.js";
 import { loadWaiting, waitingCount } from "/static/waiting.js";
 
@@ -52,7 +53,7 @@ async function json(url, options = {}) {
   const from = moves;
   const asker = me?.id;  // a confirmation later on is for whoever asked now
   if (options.method && options.method !== "GET") stepTaken();
-  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  const headers = { "Content-Type": "application/json", ...personHeader(), ...(options.headers || {}) };
   const response = await fetch(url, { ...options, headers });
   if (response.status === 401 && !options.keepOn401) throw Object.assign(new Error("signin"), { signin: true });
   if (response.status === 202) {
@@ -71,6 +72,7 @@ async function json(url, options = {}) {
   if (!response.ok) {
     // A domain may answer with {detail: {code, ...}}; keep it so the page can say why.
     const body = await response.json().catch(() => null);
+    if (somebodyElse(response.status, body?.detail)) return startAgain();
     // A step (not a page that only reads) that needs a new sign-in: ask here, then do it again.
     if (options.method && !options.confirmed && asker && asksForYou(response.status, body?.detail)) {
       if (await confirmYou(undefined, asker) && moves === from) return json(url, { ...options, confirmed: true });
@@ -106,10 +108,7 @@ async function confirmYou(remember = Boolean(me?.session?.remembered), who = me.
 // under the new name, so the page starts again.
 async function samePerson(who) {
   const person = await json("/api/core/me").catch(() => null);
-  if (person?.id !== who || me?.id !== who) {
-    location.reload();
-    return new Promise(() => {});
-  }
+  if (person?.id !== who || me?.id !== who) return startAgain();
   me = person;
   return null;
 }
@@ -130,17 +129,8 @@ async function confirmWithPasskey() {
   }
 }
 
-// To confirm a step of the open page. The server takes only the passkey of whom the page is for;
-// when somebody else signed in in this browser meanwhile, the page starts again.
-async function confirmPasskey(remember, who) {
-  try {
-    await signInWithPasskey(remember, who);
-  } catch (error) {
-    if (error.detail?.code !== "other_session") throw error;
-    location.reload();
-    await new Promise(() => {});
-  }
-}
+// To confirm a step of the open page: the server takes only the passkey of whom the page is for.
+const confirmPasskey = (remember, who) => signInWithPasskey(remember, who);
 
 async function signInWithPasskey(remember = Boolean(me?.session?.remembered), confirms = null) {
   const options = await json("/api/core/session/passkey/options", { method: "POST", keepOn401: true });
@@ -248,6 +238,7 @@ function setSignedIn(person, menu = []) {
 
 // problem: "token", "passkey", "password", "code", "link", "throttled" or "" (nothing failed yet)
 function showSignin(problem = "") {
+  me = null;
   setSignedIn(null);
   const message = {
     token: "signin.failed", passkey: "signin.passkey_failed", password: "signin.password_failed",
@@ -338,8 +329,13 @@ function showSecondStep(answer, problem = "", method = "") {
 }
 
 async function signOut() {
+  if (!await endSession()) {
+    // Still signed in: never show the sign-in page as if it worked. It is there already when
+    // another request found the session ended.
+    if (me) main.innerHTML = figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t("signin.sign_out_failed"))}</p>`);
+    return;
+  }
   me = null;
-  await fetch("/api/core/session", { method: "DELETE" }).catch(() => null);
   location.hash = "#/reception";
   showSignin();
 }
@@ -442,6 +438,7 @@ async function chooseLanguage(code) {
 
 // The last part of the account page: the language and how you are signed in now.
 function showAccountMore() {
+  if (!me) return; // the session ended while the page was read
   const picks = [["nl", "Nederlands"], ["en", "English"], ["", t("account.language.browser")]];
   const session = me.session;
   const box = main.querySelector(".mvd-account-more");
@@ -636,6 +633,8 @@ const pageNow = () => (pageFromHash(location.hash) === "dashboard" ? "reception"
 
 // True when the page could be read and drawn.
 async function route() {
+  // Nobody is known here yet, but another tab may have signed somebody in: first learn who it is.
+  if (!me) return begin();
   if (location.hash !== drawn) {
     window.scrollTo(0, 0);
     pageLeft();
@@ -815,6 +814,7 @@ function bindConcierge() {
 async function start() {
   const [person, menu] = await Promise.all([json("/api/core/me"), json("/api/core/nav"), loadDisplayNames(json)]);
   me = person;
+  pageFor(person.id);
   useLanguage(person.language);
   await renderNav(menu);
   setSignedIn(person, menu);

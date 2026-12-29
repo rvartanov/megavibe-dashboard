@@ -104,6 +104,39 @@ try {
   assert.equal(await local.locator(".mvd-signin button").count(), 1, "one way to sign in");
   assert.match(await local.locator(".mvd-signin").innerText(), /usual address/);
 
+  // A tab that was opened before anybody signed in learns who it is for before it shows a page.
+  const early = await browser.newContext({ ...ANSWERED, locale: "en-GB", viewport: { width: 375, height: 812 } });
+  const tab = await early.newPage();
+  await tab.goto(`${base}/`);
+  await tab.locator("main form").first().waitFor();
+  await early.addCookies((await context.storageState()).cookies);
+  const firstAsk = tab.waitForRequest((r) => r.url().includes("/api/concierge/") && r.headers()["mvd-person"]);
+  // What somebody else typed in this tab is not shown to this person; their own text is.
+  const draft = (person) => tab.evaluate((who) => sessionStorage.setItem("mvd-concierge-draft", JSON.stringify({ person: who, value: "typed before" })), person);
+  const typed = tab.locator(".mvd-concierge-new textarea");
+  await draft("p_0000000000000000");
+  await tab.evaluate(() => { location.hash = "#/concierge?view=conversations"; });
+  const whose = (await firstAsk).headers()["mvd-person"];
+  await typed.waitFor({ state: "attached" });
+  assert.equal(await typed.inputValue(), "");
+  assert.equal(await tab.evaluate(() => sessionStorage.getItem("mvd-concierge-draft")), null);
+  await draft(whose);
+  await tab.reload();
+  await tab.waitForFunction(() => document.querySelector(".mvd-concierge-new textarea")?.value === "typed before");
+  // Signing out that fails says so. When it worked, or the session ended, nobody is known any more:
+  // signed in again elsewhere, the page comes back with its menu.
+  const account = tab.locator(".mvd-account__button");
+  const signOut = async () => { await account.click(); await tab.locator("[data-signout]").click(); };
+  await tab.route("**/api/core/session", (route) => route.abort(), { times: 1 });
+  await signOut();
+  await tab.locator("main [role=alert]").filter({ hasText: "still signed in" }).waitFor();
+  await early.clearCookies();
+  await tab.evaluate(() => { location.hash = "#/tasks"; });
+  await tab.locator(".mvd-signin").waitFor();
+  await early.addCookies((await context.storageState()).cookies);
+  await tab.evaluate(() => { location.hash = "#/settings"; });
+  await account.waitFor();
+  await early.close();
   assert.deepEqual(problems, []);
   console.log(`${name} page tools: 0 problems`);
 } finally {

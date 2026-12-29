@@ -3,6 +3,7 @@
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
 import { remembered } from "/static/account_menu.js";
+import { personHeader, somebodyElse, startAgain } from "/static/page_person.js";
 import { follow, loudness, pcm16, putIn } from "/static/voice_sound.js";
 
 const API = "/api/ai/voice";
@@ -287,12 +288,13 @@ function sayThere(text, source, then) {
   const ask = async (again) => {
     const response = await fetch(`${API}/aloud?${new URLSearchParams({ source })}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...personHeader() },
       body: JSON.stringify({ text }),
       signal: stop.signal,
     });
     if (response.ok) return response;
     const body = await response.json().catch(() => null);
+    if (somebodyElse(response.status, body?.detail)) return startAgain();
     // A turn that was just stopped is still at the provider for a moment: wait for it.
     if (again && body?.detail?.code === "busy") {
       await new Promise((resolve) => setTimeout(resolve, 1500));

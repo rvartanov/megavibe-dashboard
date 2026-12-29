@@ -274,6 +274,32 @@ def require_same_origin(request: Request) -> None:
 
 # Sent by a page of MVD with the reads it does by itself, without the person.
 BACKGROUND_HEADER = "mvd-background"
+# Whom the page that sends a request was loaded for (a principal id).
+PERSON_HEADER = "mvd-person"
+
+
+def other_session() -> HTTPException:
+    return HTTPException(
+        status.HTTP_409_CONFLICT,
+        {"code": "other_session", "message": "somebody else is signed in in this browser now"},
+    )
+
+
+def page_person(request: Request) -> None:
+    """Refuse a request of a page that was loaded for somebody else than who is signed in now.
+
+    The tabs of a browser share one session cookie. When another person signs in in one of
+    them, what an older page still sends would count as theirs. The header only narrows: it
+    is never a reason to let somebody in, and a request without it works as before.
+    """
+    loaded_for = request.headers.get(PERSON_HEADER)
+    sid = request.cookies.get(COOKIE)
+    if loaded_for is None or not sid or request.headers.get("authorization") is not None:
+        return
+    # Looking is no visit: an old page never keeps somebody else's session alive.
+    live = core_of(request).sessions.live(sid, touch=False)
+    if live is not None and live.principal.id != loaded_for:
+        raise other_session()
 
 
 def caller(request: Request) -> Principal:
@@ -284,6 +310,7 @@ def caller(request: Request) -> Principal:
     something has to come from our own origin.
     """
     core = core_of(request)
+    page_person(request)
     principal = None
     quiet = False
     header = request.headers.get("authorization")
@@ -354,6 +381,7 @@ def browser_session(request: Request) -> Principal:
     core = core_of(request)
     if request.headers.get("authorization") is not None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, SIGN_IN_AGAIN)
+    page_person(request)
     sid = request.cookies.get(COOKIE)
     live = core.sessions.lookup(sid) if sid else None
     if live is None:
@@ -1180,6 +1208,7 @@ def router(core: Core) -> APIRouter:
         ended = False
         if sid:
             require_same_origin(request)
+            page_person(request)  # an old page never signs somebody else out
             ended = core.sessions.end(sid)
         clear_cookie(response)
         return {"ended": ended}
@@ -1346,7 +1375,7 @@ def router(core: Core) -> APIRouter:
             live = core.sessions.live(old, touch=False) if old else None
             if live is not None and live.principal.id != body.confirms:
                 # Somebody else signed in in this browser since the page was opened.
-                raise HTTPException(status.HTTP_409_CONFLICT, {"code": "other_session"})
+                raise other_session()
         remember = remembers(request, body.remember)
         try:
             sid, who, expires = core.passkeys.login(

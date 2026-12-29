@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- When somebody else signs in to MVD in another tab of the same browser, a page that was still open for you does nothing under their name: MVD refuses it and the page starts again. Text you typed but did not send is not shown to them.
+- Logt iemand anders in bij MVD in een ander tabblad van dezelfde browser, dan doet een pagina die nog voor jou openstond niets onder diens naam: MVD weigert het en de pagina begint opnieuw. Tekst die je typte maar niet verstuurde, krijgt die ander niet te zien.
 - ChatGPT can connect to MVD again: an AI service that prefers another way to prove itself, but also lists the one MVD uses, is no longer refused as an "unknown client". The log on the machine says why MVD does refuse one.
 - ChatGPT kan weer met MVD verbinden: een AI-dienst die zich liever anders bewijst, maar ook de manier van MVD noemt, wordt niet meer geweigerd als "unknown client". In het logboek op de machine staat waarom MVD er wel een weigert.
 - When a step asks to confirm that it is you, MVD now refuses a passkey of another account before anything changes: you stay signed in as yourself, and nothing on the page goes on under the other name. A step of the vault is not repeated once you have left its page.

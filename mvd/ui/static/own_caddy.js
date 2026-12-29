@@ -3,6 +3,7 @@
 // page as "This server" (machines.js), only when that Caddy is set up.
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
+import { draftOf, dropDraft, keepDraft } from "/static/page_person.js";
 
 const ACTION = {
   preview: "system.route.preview",
@@ -129,14 +130,6 @@ function banner(ctx, status) {
   return `<div class="ds-callout ds-callout--${tone}" role="status"><div class="ds-callout__body">${lines.join("")}</div></div>`;
 }
 
-const readDraft = () => {
-  try {
-    return JSON.parse(sessionStorage.getItem(DRAFT_KEY) || "null");
-  } catch {
-    return null;
-  }
-};
-
 // Draws into ``box``; ``has(action)`` says what the person may do.
 export async function renderOwnCaddy(ctx, box, has, message = "") {
   const { t } = ctx;
@@ -193,9 +186,9 @@ function bindEditor(page) {
     about.textContent = ctx.t(`system.access.${access}.about`);
     if (ON_EDGE.has(access) && !form.elements.edge_port.value) form.elements.edge_port.value = DEFAULT_EDGE_PORT[access];
   };
-  const saveDraft = () => sessionStorage.setItem(DRAFT_KEY, JSON.stringify(Object.fromEntries(new FormData(form))));
+  const saveDraft = () => keepDraft(DRAFT_KEY, Object.fromEntries(new FormData(form)));
   const close = () => {
-    sessionStorage.removeItem(DRAFT_KEY);
+    dropDraft(DRAFT_KEY);
     form.hidden = true;
     plan.innerHTML = "";
   };
@@ -238,7 +231,7 @@ function bindEditor(page) {
     if (data.get("id")) route.id = String(data.get("id"));
     review(page, { action: "save_route", route }, "/api/system/routes/apply", form.querySelector("#system-form-error"));
   });
-  const draft = readDraft();
+  const draft = draftOf(DRAFT_KEY);
   if (draft) open(draft);
 }
 
@@ -276,7 +269,7 @@ async function review(page, change, applyUrl, errorBox) {
       else apply.disabled = false;
       return null;
     }
-    sessionStorage.removeItem(DRAFT_KEY);
+    dropDraft(DRAFT_KEY);
     return page.reload(ctx.t("system.applied"));
   });
   plan.querySelector("h3").scrollIntoView?.({ block: "nearest" });

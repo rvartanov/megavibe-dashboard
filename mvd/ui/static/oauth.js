@@ -5,6 +5,7 @@
 import { esc } from "/static/ds/js/nav.js";
 import { figurePage } from "/static/brand.js";
 import { agentChoice, optional } from "/static/access.js";
+import { endSession } from "/static/page_person.js";
 
 const API = "/api/core";
 // The same rule as mvd.core.identity.NAME.
@@ -51,7 +52,7 @@ function signInAgain(ctx) {
     <button class="ds-btn ds-btn--primary" type="button">${esc(t("oauth.sign_in_again_button"))}</button>`;
   main.querySelector("button").addEventListener("click", async () => {
     // Keep this address: after signing in, the page comes back to the same request.
-    await fetch("/api/core/session", { method: "DELETE" }).catch(() => null);
+    await endSession();
     location.reload();
   });
 }

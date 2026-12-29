@@ -2715,6 +2715,7 @@
   "signin.remember": "Remember this device",
   "signin.remember_hint": "You stay signed in here with a passkey or password. Only on a device of your own, and not in a private window.",
   "signin.second_title": "Second step",
+  "signin.sign_out_failed": "You are still signed in: signing out did not work. Try again.",
   "signin.submit": "Sign in",
   "signin.title": "Sign in",
   "signin.token": "Token",
