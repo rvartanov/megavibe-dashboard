@@ -177,7 +177,12 @@ try {
   await go(LOG);
   await field.waitFor({ state: "attached" });
   await write("Still not saved");
-  await page.evaluate(() => { history.back(); history.back(); });
+  await page.evaluate(() => {
+    // The page hears of the first step only once the second is done, as on a busy computer.
+    window.addEventListener("popstate", () => { const until = performance.now() + 300; while (performance.now() < until); }, { once: true });
+    history.back();
+    history.back();
+  });
   await question.locator("[data-leave]").click();
   await heading("Notifications");
   await go(LOG);

@@ -96,9 +96,10 @@ export function bindLeaving({ t, unsaved, goesOn }) {
     }
     event.stopImmediatePropagation();
     const back = new Promise((resolve) => { undone = resolve; }).then(() => { undone = null; });
-    const steps = known ? to - here : 1;
     const wanted = location.hash;
-    history.go(-steps);
+    // Quick steps that end at this same address: a yes goes one step, so to another page.
+    const steps = !known ? 1 : wanted === address ? Math.sign(to - here) : to - here;
+    history.go(known ? here - to : -1);
     if (asking) return;
     asking = true;
     question(t).then(async (go) => {
