@@ -466,7 +466,8 @@ class Ai:
         with self._core.store.unit() as conn:
             row = conn.execute("SELECT about, code, checked_at FROM concierge_ai_key").fetchone()
             if row is not None and row[0] == about:
-                clear = row[1] in ("", *KEY_CODES)
+                # A program can be put right without another key or model.
+                clear = row[1] in ("", *KEY_CODES) and row[1] != "no_program"
                 if clear or str(row[2]) > _iso(self.now() - KEY_AGAIN):
                     return
             self._keep_key(about, "asking")

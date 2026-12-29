@@ -6,12 +6,14 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
 from collections.abc import Iterator
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -65,7 +67,7 @@ if json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]:
 while hear():
     pass
 with open(os.path.join(here, "seen"), "a") as out:
-    out.write(json.dumps([argv, dict(os.environ), told, heard]) + "\\n")
+    out.write(json.dumps([argv, dict(os.environ), told, heard, os.getpid()]) + "\\n")
 sys.stdout.write(open(os.path.join(here, "says")).read())
 sys.stdout.flush()
 if os.path.exists(os.path.join(here, "hangs")):
@@ -157,7 +159,7 @@ class Program:
     @property
     def seen(self) -> list[tuple[list[str], dict[str, str], str, list[Any]]]:
         lines = (self.folder / "seen").read_text(encoding="utf-8").splitlines()
-        return [(argv, env, told, heard) for argv, env, told, heard in map(json.loads, lines)]
+        return [(argv, env, told, heard) for argv, env, told, heard, _ in map(json.loads, lines)]
 
 
 def _block(at: int, block: dict[str, Any]) -> dict[str, Any]:
@@ -259,26 +261,28 @@ def test_an_answer_that_breaks_off_is_none(core: Core, program: Program, until: 
 
 
 @pytest.mark.parametrize(
-    ("status", "words", "code"),
+    ("status", "words", "code", "free"),
     [
-        (401, "", "sign_in_refused"),
-        (403, "", "sign_in_refused"),
-        (400, "Your credit balance is too low", "provider_limit"),
-        (400, "", "provider_failed"),
-        (404, "", "model_missing"),
-        (429, "", "provider_busy"),
-        (529, "", "provider_busy"),
-        (500, "", "provider_down"),
-        (None, "", "provider_unreachable"),
+        (401, "", "sign_in_refused", True),
+        (403, "", "sign_in_refused", True),
+        (400, "Your credit balance is too low", "provider_limit", True),
+        (400, "", "provider_failed", True),
+        (404, "", "model_missing", True),
+        (429, "", "provider_busy", True),
+        (529, "", "provider_busy", True),
+        (500, "", "provider_down", False),
+        (None, "", "provider_unreachable", False),
+        (None, "Prompt is too long", "too_long", True),
+        (400, "prompt is too long: 9 tokens", "too_long", True),
     ],
 )
 def test_its_refusals(
-    core: Core, program: Program, status: int | None, words: str, code: str
+    core: Core, program: Program, status: int | None, words: str, code: str, free: bool
 ) -> None:
     program.refuses(status, words)
     with pytest.raises(ModelError) as refused:
         ask(core)
-    assert refused.value.code == code
+    assert (refused.value.code, refused.value.free) == (code, free)
 
 
 def test_the_plan_is_used_up_or_the_account_pays_beside_it(core: Core, program: Program) -> None:
@@ -294,9 +298,11 @@ def test_the_plan_is_used_up_or_the_account_pays_beside_it(core: Core, program: 
 
 def test_a_program_that_is_not_there_or_not_signed_in(core: Core, program: Program) -> None:
     program.says()
-    (program.folder / "token").unlink()
-    with pytest.raises(ModelError, match="no_program"):
-        ask(core)
+    for token in ("\n", None):
+        file = program.folder / "token"
+        file.unlink() if token is None else file.write_text(token, encoding="utf-8")
+        with pytest.raises(ModelError, match="no_program"):
+            ask(core)
     program.where.unlink()
     with pytest.raises(ModelError, match="no_program"):
         ask(core)
@@ -304,10 +310,17 @@ def test_a_program_that_is_not_there_or_not_signed_in(core: Core, program: Progr
         Layer(core.settings).models("claude_code")
 
 
-def test_whoever_asked_can_stop_waiting(core: Core, program: Program) -> None:
+def test_whoever_asked_can_stop_the_program(core: Core, program: Program) -> None:
+    """It hears nothing of that by itself, and would go on with the plan."""
     (program.folder / "hangs").touch()
+    seen = program.folder / "seen"
     with pytest.raises(Stopped):
-        ask(core, may_go_on=lambda: False)
+        ask(core, may_go_on=lambda: not seen.exists())
+    door = program.running[-1]
+    assert door.wait(10) == -signal.SIGKILL % 256
+    pid = json.loads(seen.read_text(encoding="utf-8"))[4]
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
 
 
 def test_the_models_are_those_of_the_program(core: Core, program: Program) -> None:
@@ -371,6 +384,26 @@ def test_the_concierge_answers_with_it_and_the_card_says_what_is_wrong(
     runner.run_once(core)
     assert _said(core, thread) == [translate("concierge.ai.error.sign_in_refused", "en")]
     assert ai.status().reason == "settings.status.concierge.sign_in_refused"
+
+
+def test_the_card_sees_that_the_program_came(
+    core: Core, maintainer: Principal, program: Program, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _agent(core, maintainer, "*")
+    _choose(core, maintainer.id)
+    ai, away = Ai(core), program.where.with_name("away")
+    program.where.rename(away)
+    ai.check_key()
+    assert ai.state() == "no_program"
+    away.rename(program.where)
+    row = {"models": [{"value": OPUS}]}
+    said = {"subtype": "success", "request_id": "models", "response": row}
+    program.lines({"type": "control_response", "response": said})
+    ai.check_key()
+    assert ai.state() == "no_program"  # not again at once
+    monkeypatch.setattr("mvd.concierge.ai.KEY_AGAIN", timedelta(0))
+    ai.check_key()
+    assert ai.state() == "ready"
 
 
 def test_without_its_socket_it_is_not_set_up(core: Core, maintainer: Principal) -> None:

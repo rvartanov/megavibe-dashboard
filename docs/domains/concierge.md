@@ -142,19 +142,20 @@ the same rights and approvals as always. It stands in a corner of its own:
 
 - A system user of its own, without rights and without a view on the files of MVD.
 - systemd starts it for each connection to its socket and closes it in. It reaches only the addresses of
-  Anthropic.
+  Anthropic and the machine's own resolver.
 - Its sign-in is a file that only root reads. MVD never has it.
 
 **Installing** takes root on that machine:
 
 1. Put the program at `/opt/mvd-claude/claude` and `mvd/ai/claude_code_door.py` beside it as `door.py`, both
    writable for root only. Take the version that MVD was tried with, 2.1.354; it does not update itself.
-   After an update of either, ask the Concierge a question.
+   After an update of either, and after a new token, ask the Concierge a question: only that shows whether it works.
 2. Run `claude setup-token` as yourself, on a computer with a browser. Put the token in
    `/etc/mvd-claude/token`, owned by root, mode 0600. It lasts a year.
 3. Install [`mvd-claude.socket`](../../examples/systemd/mvd-claude.socket) and
-   [`mvd-claude@.service`](../../examples/systemd/mvd-claude@.service), with the group of MVD in the socket, and start the
-   socket.
+   [`mvd-claude@.service`](../../examples/systemd/mvd-claude@.service), with the group of MVD in the socket and
+   the nameserver of `/etc/resolv.conf` in `IPAddressAllow`, and start the socket. With another nameserver
+   there every question says that the provider cannot be reached.
 4. Set `MVD_AI_CLAUDE_CODE_SOCKET=/run/mvd-claude/socket` for MVD and restart it. The unit of MVD must allow
    `AF_UNIX`.
 

@@ -23,6 +23,7 @@ LIST_PATIENCE = 30.0  # the program has to start
 LOOK_AGAIN = 1.0
 MOST = 16 * 1024 * 1024  # of one line; the whole answer also comes as one
 PREFIX = f"mcp__{SERVER}__"
+_TOO_LONG = re.compile(r"prompt is too long", re.IGNORECASE)
 _NO_ROOM = re.compile(r"credit balance|usage limit", re.IGNORECASE)
 # The program takes one message and not a conversation. This says how to read it.
 READING = (
@@ -333,6 +334,8 @@ class _Answer:
         status, words = self._result.get("api_error_status"), str(self._result.get("result"))
         if status in (401, 403):
             return ModelError("sign_in_refused", free=True)
+        if status in (None, 400, 413) and _TOO_LONG.search(words):
+            return ModelError("too_long", free=True)  # it sees that by itself, before it asks
         if status == 402 or (status == 400 and _NO_ROOM.search(words)):
             return ModelError("provider_limit", free=True)
         if status == 429:

@@ -2,9 +2,10 @@
 once per connection to its socket, as a system user of its own and closed in
 (``examples/systemd/mvd-claude@.service``).
 
-The first line says what to run; everything after it goes to the program itself, which takes the
-place of this file. It uses nothing but Python's own library, so it can stand apart from MVD. The
-sign-in stays here: MVD never has it.
+The first line says what to run; everything after it is between MVD and the program. This file only
+stays to end the program when MVD goes away: by itself it would go on, and use the plan. It uses
+nothing but Python's own library, so it can stand apart from MVD. The sign-in stays here: MVD never
+has it.
 """
 
 from __future__ import annotations
@@ -12,6 +13,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import select
+import subprocess
 import sys
 import tempfile
 from collections.abc import Mapping
@@ -112,6 +115,8 @@ def main(program: str) -> int:
     try:
         asked = read(first_line())
         token = Path(os.environ["CREDENTIALS_DIRECTORY"], "token").read_text().strip()
+        if not token:
+            raise ValueError("no sign-in")
     except (ValueError, KeyError, OSError, RecursionError):
         # No words of either: both can hold something private.
         print("no question, or no sign-in on this machine", file=sys.stderr)
@@ -120,10 +125,24 @@ def main(program: str) -> int:
     home = tempfile.mkdtemp()
     instructions = Path(home, "instructions")
     instructions.write_text(asked["instructions"], encoding="utf-8")
-    os.chdir(home)
-    os.execve(  # noqa: S606 (the program that the unit names, with fixed options)
-        program, command(asked, instructions, program), environment(token, home, asked["most"])
-    )
+    # The program that the unit names, with fixed options.
+    with subprocess.Popen(  # noqa: S603
+        command(asked, instructions, program),
+        cwd=home,
+        env=environment(token, home, asked["most"]),
+    ) as running:
+        wait(running)
+    return running.returncode
+
+
+def wait(running: subprocess.Popen[bytes]) -> None:
+    """Until the program ends, or MVD closes the connection: then it is ended."""
+    ended = os.pidfd_open(running.pid)
+    look = select.poll()
+    look.register(ended, select.POLLIN)
+    look.register(0, 0)  # only that it is closed; what MVD says is for the program
+    if ended not in {which for which, _ in look.poll()}:
+        running.kill()
 
 
 if __name__ == "__main__":
