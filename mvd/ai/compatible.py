@@ -8,7 +8,7 @@ import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
-from mvd.ai import wire
+from mvd.ai import gateway, wire
 from mvd.ai.patience import patiently
 from mvd.core.aiport import Answer, Listed, Message, ModelError
 
@@ -58,16 +58,17 @@ def ask(
     key: str,
     model: str,
     *,
-    by: str,
     level: str,
-    price: tuple[float, float],
+    price: tuple[float, float] | None,
     system: Sequence[Mapping[str, Any]],
     tools: Sequence[Mapping[str, Any]],
     messages: Sequence[Message],
     last: bool,
     may_go_on: Callable[[], bool],
+    more: Mapping[str, str] | None = None,
 ) -> Answer:
-    """One answer of the model; see :meth:`mvd.core.aiport.AiPort.ask`."""
+    """One answer of the model; see :meth:`mvd.core.aiport.AiPort.ask`. ``price``: None when the
+    provider says itself what it cost."""
     first = {"role": "system", "content": "\n\n".join(part["text"] for part in system)}
     request: dict[str, Any] = {
         "model": model,
@@ -92,27 +93,29 @@ def ask(
     if level:
         request["reasoning_effort"] = level
     return patiently(
-        lambda given_up: _request(address, key, by, price, request, given_up), may_go_on
+        lambda given_up: _request(address, key, price, request, given_up, more), may_go_on
     )
 
 
 def _request(
     address: str,
     key: str,
-    by: str,
-    price: tuple[float, float],
+    price: tuple[float, float] | None,
     request: Mapping[str, Any],
     given_up: threading.Event,
+    more: Mapping[str, str] | None,
 ) -> Answer:
     text, refused, finish = "", False, ""
     calls: list[dict[str, str]] = []
     places: dict[int, dict[str, str]] = {}  # the call each place in the answer is about now
     usage: Mapping[str, Any] | None = None
-    for event in wire.events(f"{address}/chat/completions", key, request, given_up):
+    bill: Any = None
+    for event in wire.events(f"{address}/chat/completions", key, request, given_up, more):
         if event.get("error"):
             raise ModelError(wire.code_of(0, event["error"]))
         if isinstance(event.get("usage"), dict):
             usage = event["usage"]
+        bill = event.get("gs", bill)
         choices = event.get("choices")
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
             continue
@@ -139,7 +142,9 @@ def _request(
     tokens_in = wire.count(usage, "prompt_tokens")
     tokens_out = wire.count(usage, "completion_tokens")
     cost: int | None
-    if price == (0, 0):
+    if price is None:
+        cost = gateway.cost(bill)
+    elif price == (0, 0):
         cost = 0
     elif tokens_in is None or tokens_out is None:
         cost = None

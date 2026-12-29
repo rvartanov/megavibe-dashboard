@@ -29,11 +29,17 @@ NO_CREDIT = {
     "project_spend_limit_exceeded",
     "api_key_spend_limit_exceeded",
     "organization_usage_limit_exceeded",
+    # Of GatewaySynergy: a limit of this key, or a way to pay that is off.
+    "limit",
+    "limit_needed",
+    "paid_off",
+    "price_missing",
 }
 BUSY = {"rate_limit_exceeded", "slow_down", "server_is_overloaded", "overloaded_error"}
+BAD_KEY = {"invalid_api_key", "invalid_key", "denied"}  # also when the answer already streams
 # A gateway that gave up waiting: the model may have done the work, and charged for it.
 GAVE_UP = {502, 504, *range(520, 528)}
-TOO_LONG = {"context_length_exceeded", "string_above_max_length"}
+TOO_LONG = {"context_length_exceeded", "string_above_max_length", "context_too_long"}
 NAME = re.compile(r"[\w.:/@+-]{1,200}")  # as the setting takes it
 
 
@@ -51,11 +57,14 @@ def code_of(status: int, error: Any) -> str:
     about = str(said.get("message") or "").lower()
     if status == 400 and any(name in about for name in ("effort", "thinking", "reasoning")):
         return "level_refused"
+    # GatewaySynergy says only "unsupported" for a level, and names the field for anything else.
+    if "unsupported" in words and not said.get("param"):
+        return "level_refused"
     if words & TOO_LONG or status == 413:
         return "too_long"
-    if "model_not_found" in words or status == 404:
+    if words & {"model_not_found", "unknown_model"} or status == 404:
         return "model_missing"
-    if status in (401, 403):
+    if status in (401, 403) or words & BAD_KEY:
         return "key_refused"
     if words & BUSY or status in (429, 503, 529):
         return "provider_busy"
@@ -101,13 +110,18 @@ def _unreachable(exc: Exception) -> ModelError:
 
 
 def events(
-    url: str, key: str, body: Mapping[str, Any], given_up: threading.Event
+    url: str,
+    key: str,
+    body: Mapping[str, Any],
+    given_up: threading.Event,
+    more: Mapping[str, str] | None = None,
 ) -> Iterator[dict[str, Any]]:
-    """The events of a streamed answer, as they come."""
+    """The events of a streamed answer, as they come. ``more``: headers of this provider."""
+    headers = {**(more or {}), **_headers(key)}
     try:
         with (
             _client(PATIENCE) as http,
-            http.stream("POST", url, headers=_headers(key), json=dict(body)) as answer,
+            http.stream("POST", url, headers=headers, json=dict(body)) as answer,
         ):
             if answer.status_code != 200:
                 raise ModelError(_refusal(answer), free=answer.status_code not in GAVE_UP)

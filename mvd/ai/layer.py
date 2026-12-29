@@ -9,23 +9,27 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
-from mvd.ai import claude, compatible, openai_models
+from mvd.ai import claude, compatible, gateway, openai_models
 from mvd.core.aiport import Answer, Choice, Listed, Message, ModelError, Source
 from mvd.core.settings import Kind, Setting, SettingError, Settings
 
 ANTHROPIC, OPENAI, COMPATIBLE = "anthropic", "openai", "compatible"
+GATEWAY = "gateway"
 # The setting of the Concierge from before the layer: a key that is saved keeps its place.
 ANTHROPIC_KEY = "concierge.ai.anthropic_key"
 OPENAI_KEY = "ai.openai.key"
 ADDRESS = "ai.compatible.address"
 ADDRESS_KEY = "ai.compatible.key"
 CENTS_IN, CENTS_OUT = "ai.compatible.cents_in", "ai.compatible.cents_out"
-PROVIDERS = (ANTHROPIC, OPENAI, COMPATIBLE)
-KEYS = {ANTHROPIC: ANTHROPIC_KEY, OPENAI: OPENAI_KEY, COMPATIBLE: ADDRESS_KEY}
+GATEWAY_ADDRESS, GATEWAY_KEY = "ai.gateway.address", "ai.gateway.key"
+PROVIDERS = (ANTHROPIC, OPENAI, COMPATIBLE, GATEWAY)
+KEYS = {ANTHROPIC: ANTHROPIC_KEY, OPENAI: OPENAI_KEY, COMPATIBLE: ADDRESS_KEY, GATEWAY: GATEWAY_KEY}
+ADDRESSES = {COMPATIBLE: ADDRESS, GATEWAY: GATEWAY_ADDRESS}
 NEEDS: Mapping[str, tuple[str, ...]] = {
     ANTHROPIC: (ANTHROPIC_KEY,),
     OPENAI: (OPENAI_KEY,),
     COMPATIBLE: (ADDRESS, CENTS_IN, CENTS_OUT),  # a program of one's own often asks for no key
+    GATEWAY: (GATEWAY_ADDRESS, GATEWAY_KEY),
 }
 _HOME = re.compile(r"[a-z0-9-]+|([a-z0-9-]+\.)+(local|lan|internal|home\.arpa)")
 _NUMBER = re.compile(r"(.*\.)?(0x[0-9a-f]*|[0-9]+)")
@@ -92,6 +96,26 @@ SETTINGS = (
         only=COMPATIBLE,
     ),
     Setting(
+        GATEWAY_ADDRESS,
+        Kind.TEXT,
+        "settings.ai.gateway_address",
+        "concierge",
+        env=("MVD_AI_GATEWAY_ADDRESS",),
+        check=_address,
+        hint="settings.ai.gateway_address.hint",
+        only=GATEWAY,
+    ),
+    Setting(
+        GATEWAY_KEY,
+        Kind.SECRET,
+        "settings.ai.gateway_key",
+        "concierge",
+        env=("MVD_AI_GATEWAY_KEY_FILE",),
+        hint="settings.ai.gateway_key.hint",
+        tied=(GATEWAY_ADDRESS,),
+        only=GATEWAY,
+    ),
+    Setting(
         CENTS_IN,
         Kind.NUMBER,
         "settings.ai.cents_in",
@@ -146,9 +170,10 @@ class Layer:
     def _where(self, provider: str) -> tuple[str, str] | None:
         """The address and its key, or None while somebody is just changing them: a key goes only
         to the address it was saved for."""
-        address = self._settings.text(ADDRESS) if provider == COMPATIBLE else ""
+        where = ADDRESSES.get(provider)
+        address = self._settings.text(where) if where else ""
         key = self._settings.secret(KEYS[provider]) or ""
-        if provider == COMPATIBLE and self._settings.text(ADDRESS) != address:
+        if where and self._settings.text(where) != address:
             return None
         return address, key
 
@@ -161,6 +186,15 @@ class Layer:
             return openai_models.most(choice.model, size)
         if choice.provider == COMPATIBLE:
             return compatible.most(self._price(), size)
+        if choice.provider == GATEWAY:
+            # What it cost is known afterwards. Until then: the price of the model behind the
+            # name, and of one that is not known here as much as the dearest.
+            if gateway.free(choice.model):
+                return 0
+            model = gateway.behind(choice.model)
+            if model in claude.PRICES:
+                return claude.most(model, size)
+            return openai_models.most(model, size)
         return claude.most(choice.model, size)
 
     def ask(
@@ -177,7 +211,6 @@ class Layer:
         if self._keyless(choice.provider, source.key):
             raise ModelError("key_refused", free=True)
         asked: dict[str, Any] = {
-            "by": source.name,
             "system": system,
             "tools": tools,
             "messages": messages,
@@ -187,17 +220,21 @@ class Layer:
 
         def one(level: str) -> Answer:
             if choice.provider == OPENAI:
-                return openai_models.ask(source.key, choice.model, level=level, **asked)
-            if choice.provider == COMPATIBLE:
+                return openai_models.ask(
+                    source.key, choice.model, level=level, by=source.name, **asked
+                )
+            if choice.provider in ADDRESSES:
+                own = choice.provider == GATEWAY
                 return compatible.ask(
                     source.address,
                     source.key,
                     choice.model,
                     level=level,
-                    price=self._price(),
+                    price=None if own else self._price(),
+                    more=gateway.headers() if own else None,
                     **asked,
                 )
-            return claude.ask(source.key, choice.model, level=level, **asked)
+            return claude.ask(source.key, choice.model, level=level, by=source.name, **asked)
 
         try:
             return one(choice.level)
@@ -215,7 +252,9 @@ class Layer:
 
     def models(self, provider: str) -> list[Listed]:
         if missing := set(self.missing(provider)) - {CENTS_IN, CENTS_OUT}:
-            raise ModelError("no_address" if ADDRESS in missing else "no_key", free=True)
+            raise ModelError(
+                "no_address" if missing & {ADDRESS, GATEWAY_ADDRESS} else "no_key", free=True
+            )
         if (found := self._where(provider)) is None:
             raise ModelError("no_address", free=True)
         address, key = found
@@ -225,6 +264,8 @@ class Layer:
             return openai_models.models(key)
         if provider == COMPATIBLE:
             return compatible.models(address, key)
+        if provider == GATEWAY:
+            return gateway.models([m.id for m in compatible.models(address, key)])
         return claude.models(key)
 
     def check(self, source: Source) -> str:
@@ -233,6 +274,6 @@ class Layer:
             return "key_refused"
         if choice.provider == OPENAI:
             return openai_models.check(source.key, choice.model)
-        if choice.provider == COMPATIBLE:
+        if choice.provider in ADDRESSES:
             return compatible.check(source.address, source.key, choice.model)
         return claude.check(source.key, choice.model)
