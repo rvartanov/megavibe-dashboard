@@ -34,7 +34,7 @@ import { showApprovals } from "/static/approvals.js";
 import { showReception } from "/static/reception.js";
 import { bindPageTools } from "/static/page_tools.js";
 import { inBackground, keepLive } from "/static/live.js";
-import { pageFor, personHeader, somebodyElse } from "/static/page_person.js";
+import { endSession, pageFor, personHeader, somebodyElse, startAgain } from "/static/page_person.js";
 import { keepRelease, pageLeft, stepTaken } from "/static/new_release.js";
 import { loadWaiting, waitingCount } from "/static/waiting.js";
 
@@ -72,10 +72,7 @@ async function json(url, options = {}) {
   if (!response.ok) {
     // A domain may answer with {detail: {code, ...}}; keep it so the page can say why.
     const body = await response.json().catch(() => null);
-    if (somebodyElse(response.status, body?.detail)) {
-      location.reload();
-      return new Promise(() => {});  // nothing of this page goes on
-    }
+    if (somebodyElse(response.status, body?.detail)) return startAgain();
     // A step (not a page that only reads) that needs a new sign-in: ask here, then do it again.
     if (options.method && !options.confirmed && asker && asksForYou(response.status, body?.detail)) {
       if (await confirmYou(undefined, asker) && moves === from) return json(url, { ...options, confirmed: true });
@@ -111,10 +108,7 @@ async function confirmYou(remember = Boolean(me?.session?.remembered), who = me.
 // under the new name, so the page starts again.
 async function samePerson(who) {
   const person = await json("/api/core/me").catch(() => null);
-  if (person?.id !== who || me?.id !== who) {
-    location.reload();
-    return new Promise(() => {});
-  }
+  if (person?.id !== who || me?.id !== who) return startAgain();
   me = person;
   return null;
 }
@@ -335,7 +329,7 @@ function showSecondStep(answer, problem = "", method = "") {
 
 async function signOut() {
   me = null;
-  await fetch("/api/core/session", { method: "DELETE" }).catch(() => null);
+  await endSession();
   location.hash = "#/reception";
   showSignin();
 }
@@ -632,6 +626,8 @@ const pageNow = () => (pageFromHash(location.hash) === "dashboard" ? "reception"
 
 // True when the page could be read and drawn.
 async function route() {
+  // Nobody is known here yet, but another tab may have signed somebody in: first learn who it is.
+  if (!me) return begin();
   if (location.hash !== drawn) {
     window.scrollTo(0, 0);
     pageLeft();

@@ -1208,6 +1208,7 @@ def router(core: Core) -> APIRouter:
         ended = False
         if sid:
             require_same_origin(request)
+            page_person(request)  # an old page never signs somebody else out
             ended = core.sessions.end(sid)
         clear_cookie(response)
         return {"ended": ended}

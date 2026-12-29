@@ -678,6 +678,27 @@ try {
   assert.equal(await colour(save), await colour(take.locator("[type=submit]")));
   const [file] = await Promise.all([page.waitForEvent("download"), save.click()]);
   assert.match(file.suggestedFilename(), /^vault-\d{4}-\d\d-\d\d\.kdbx$/);
+
+  // A tab that was opened before anybody signed in learns who it is for before it shows a page.
+  const early = await browser.newContext({ ...ANSWERED, locale: "en-GB", viewport: { width: 375, height: 812 } });
+  const tab = await early.newPage();
+  await tab.goto(`${base}/`);
+  await tab.locator("main form").first().waitFor();
+  await early.addCookies((await context.storageState()).cookies);
+  const firstAsk = tab.waitForRequest((r) => r.url().includes("/api/concierge/") && r.headers()["mvd-person"]);
+  // What somebody else typed in this tab is not shown to this person; their own text is.
+  const draft = (person) => tab.evaluate((who) => sessionStorage.setItem("mvd-concierge-draft", JSON.stringify({ person: who, value: "typed before" })), person);
+  const typed = tab.locator(".mvd-concierge-new textarea");
+  await draft("p_0000000000000000");
+  await tab.evaluate(() => { location.hash = "#/concierge?view=conversations"; });
+  const whose = (await firstAsk).headers()["mvd-person"];
+  await typed.waitFor({ state: "attached" });
+  assert.equal(await typed.inputValue(), "");
+  assert.equal(await tab.evaluate(() => sessionStorage.getItem("mvd-concierge-draft")), null);
+  await draft(whose);
+  await tab.reload();
+  await tab.waitForFunction(() => document.querySelector(".mvd-concierge-new textarea")?.value === "typed before");
+  await early.close();
   assert.deepEqual(problems, []);
   console.log(`${name} vault: cleared out, undone, erased and moved`);
 } finally {

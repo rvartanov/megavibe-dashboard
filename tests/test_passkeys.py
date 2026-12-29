@@ -445,9 +445,14 @@ def test_a_page_loaded_for_somebody_else_does_nothing(core: Core) -> None:
     ):
         assert answer.status_code == 409, answer.text
         assert answer.json()["detail"]["code"] == "other_session"
+    # Signing out is for the person of the page too.
+    refused = now.delete(SESSION, headers=old_page)
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "other_session"
     assert len(now.get("/api/core/passkeys").json()) == 1
     own_page = {"Origin": MVD, "MVD-Person": other.id}
     assert now.get("/api/core/me", headers=own_page).json()["id"] == other.id
+    assert now.delete(SESSION, headers=own_page).json() == {"ended": True}
 
 
 def test_the_name_of_the_page_lets_nobody_in(core: Core) -> None:

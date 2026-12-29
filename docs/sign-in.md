@@ -117,7 +117,10 @@ for, in the header `MVD-Person` (a principal id). When somebody else signed in i
 MVD answers 409 `other_session`, does nothing, and the page loads again as that person's. The
 header only refuses: it never signs anybody in, a request without it works as before, and with a
 bearer token it is not looked at. Leaving it out gains nothing: it guards against a mix-up, not
-against somebody who writes their own requests.
+against somebody who writes their own requests. Signing out follows the same rule. Text that was
+typed but not sent waits in the tab for the same person only. Going on to a service is the one step
+without the header: the browser follows an address there, and the service gets whoever is signed in
+to MVD at that moment, as with every sign-in through MVD.
 
 **Your devices** under Account lists where you are signed in (browser and system, last use,
 remembered or not) and signs one out, or all others. That works at once, also from a device

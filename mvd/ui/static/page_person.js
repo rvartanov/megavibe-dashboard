@@ -12,3 +12,30 @@ export const personHeader = () => (person ? { "mvd-person": person } : {});
 
 /** Whether an answer says that somebody else is signed in now; then the page has to start again. */
 export const somebodyElse = (status, detail) => status === 409 && detail?.code === "other_session";
+
+/** Loads the page again, as the one who is signed in now. Never resolves: nothing of this page goes on. */
+export function startAgain() {
+  location.reload();
+  return new Promise(() => {});
+}
+
+/** Signs the person of this page out, and nobody else. */
+export async function endSession() {
+  const response = await fetch("/api/core/session", { method: "DELETE", headers: personHeader() }).catch(() => null);
+  if (response?.status === 409 && somebodyElse(409, (await response.json().catch(() => null))?.detail)) await startAgain();
+}
+
+// What somebody typed stays in this tab when the page loads again, also as another person's. So a
+// draft says whose it is, and only that person gets it back.
+export const keepDraft = (key, value) => { if (person) sessionStorage.setItem(key, JSON.stringify({ person, value })); };
+export const dropDraft = (key) => sessionStorage.removeItem(key);
+
+/** The draft of the person of this page, or null; one of anybody else is thrown away. */
+export function draftOf(key) {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(key) || "null");
+    if (kept && person && kept.person === person) return kept.value;
+  } catch { /* not a draft */ }
+  dropDraft(key);
+  return null;
+}

@@ -5,6 +5,7 @@
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
 import { figurePage } from "/static/brand.js";
+import { endSession } from "/static/page_person.js";
 
 function requestId() {
   const query = location.hash.split("?")[1] || "";
@@ -50,7 +51,7 @@ export async function showOidc(ctx) {
   });
   main.querySelector(".mvd-oidc-sign-out").addEventListener("click", async () => {
     // Keep this address: after signing in, the page comes back to the same request.
-    await fetch("/api/core/session", { method: "DELETE" }).catch(() => null);
+    await endSession();
     location.reload();
   });
 }

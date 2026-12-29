@@ -9,6 +9,7 @@ import { aiBlock, bindAi, loadAi, lookForAnswer } from "/static/concierge_ai.js"
 import { bindCaseClose, casesSection, loadCases } from "/static/cases.js";
 import { bindProposals, proposalRow } from "/static/proposals.js";
 import { bindReading, bindVoice } from "/static/voice.js";
+import { draftOf, dropDraft, keepDraft } from "/static/page_person.js";
 
 const API = "/api/concierge/threads";
 const THREAD_ID = /^th_[0-9a-f]{16}$/;
@@ -116,7 +117,7 @@ async function showList(ctx) {
     body = `<p>${esc(t("concierge.page.intro"))}</p>${queueBlock}
       ${mine === null ? "" : `<section aria-labelledby="concierge-mine"><h2 id="concierge-mine">${esc(t("concierge.page.mine"))}</h2>
       ${mine.length ? `<ul class="mvd-routes">${mine.map((th) => threadRow(ctx, th, { showWho: false })).join("")}</ul>` : `<p class="ds-muted">${esc(t("concierge.page.mine_empty"))}</p>`}
-      <details class="mvd-concierge-new-wrap"${sessionStorage.getItem(DRAFT) ? " open" : ""}><summary class="ds-btn">${esc(t("concierge.page.new_button"))}</summary>
+      <details class="mvd-concierge-new-wrap"${draftOf(DRAFT) ? " open" : ""}><summary class="ds-btn">${esc(t("concierge.page.new_button"))}</summary>
       <form class="mvd-concierge-new"><label class="ds-field"><span class="ds-label">${esc(t("concierge.page.new"))}</span>
       <textarea class="ds-textarea" name="text" rows="3" maxlength="16000" required></textarea></label>
       <button class="ds-btn ds-btn--primary" type="submit">${esc(t("concierge.send"))}</button></form></details></section>`}`;
@@ -168,25 +169,25 @@ export function onlyAsked(sent, stays) {
 // A handler runs outside the page's load, so an expired session is handled here: what was
 // typed is kept for this tab and put back in the form after signing in again.
 function signInAgain(ctx, text = "") {
-  if (text) sessionStorage.setItem(DRAFT, text);
+  if (text) keepDraft(DRAFT, text);
   ctx.signin();
 }
 
 // From another page: open the Concierge with a first sentence filled in. Nothing is sent until
 // the person presses Send.
 export function startMessage(text) {
-  sessionStorage.setItem(DRAFT, text);
+  keepDraft(DRAFT, text);
   location.hash = "#/concierge?view=conversations";
 }
 
 function keptDraft(main, selector) {
-  const text = sessionStorage.getItem(DRAFT);
+  const text = draftOf(DRAFT);
   const field = main.querySelector(`${selector} textarea`);
   if (!text || !field) return;
   field.value = text;
   field.focus();
   field.setSelectionRange(text.length, text.length);
-  sessionStorage.removeItem(DRAFT);
+  dropDraft(DRAFT);
 }
 
 // One action at a time: while a send or decision is on its way, its form or button is busy and
