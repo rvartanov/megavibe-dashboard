@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- `mvd-agent` can also watch mirrored disks (btrfs), containers and the ports of a service on the machine's own network, and how old the newest file of a backup really is. You add these with "Add a check" on the Monitoring page (#54).
+- `mvd-agent` kan nu ook letten op gespiegelde schijven (btrfs), containers en de poorten van een dienst op het eigen netwerk van de machine, en op hoe oud het nieuwste bestand van een back-up echt is. Je voegt ze toe met een nieuwe controle op de pagina Monitoring (#54).
 - The page Who shows who still holds a working key of the old hub, and when each was last used. So you know who still has to move before the old address can close (#52).
 - De pagina Wie toont wie nog een werkende sleutel van de oude hub heeft, en wanneer elke sleutel voor het laatst is gebruikt. Zo weet je wie nog over moet voordat het oude adres dicht kan (#52).
 - When somebody else signs in to MVD in another tab of the same browser, a page that was still open for you does nothing under their name: MVD refuses it and the page starts again. Text you typed but did not send is not shown to them.

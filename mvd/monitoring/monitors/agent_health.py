@@ -24,6 +24,11 @@ MAX_SENSORS = 10
 MAX_DISKS = 16
 MAX_INTERFACES = 20
 MAX_JAILS = 20
+CONTAINER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+PORT = re.compile(r"(?:tcp|https?):([1-9][0-9]{0,4})|https?:([1-9][0-9]{0,4}):([1-5][0-9]{2})")
+MAX_CONTAINERS = 30
+MAX_PORTS = 20
+MAX_MIRROR_DISKS = 16
 
 
 def _known(check: Check, names: Collection[str]) -> None:
@@ -131,6 +136,31 @@ def disk_health(check: Check) -> None:
     _above_zero(check, "warn_wear_percent")
 
 
+def mirror(check: Check) -> None:
+    """``mirror_disks`` (2), ``max_scrub_age_days`` (40)."""
+    _known(check, {"mirror_disks", "max_scrub_age_days"})
+    disks = check.settings.get("mirror_disks", 2)
+    if isinstance(disks, bool) or not isinstance(disks, int) or not 2 <= disks <= MAX_MIRROR_DISKS:
+        raise ValueError(
+            f"check {check.id}: mirror_disks must be a whole number from 2 to {MAX_MIRROR_DISKS}"
+        )
+    _above_zero(check, "max_scrub_age_days")
+
+
+def containers(check: Check) -> None:
+    """``containers`` (required): the names that must run."""
+    _known(check, {"containers"})
+    _names(check, "containers", CONTAINER, MAX_CONTAINERS, least=1)
+
+
+def ports(check: Check) -> None:
+    """``ports`` (required): ``tcp:445``, ``http:8080`` or ``https:9090:401``."""
+    _known(check, {"ports"})
+    _names(check, "ports", PORT, MAX_PORTS, least=1)
+    if any(int(port.split(":")[1]) > 65535 for port in check.settings["ports"]):
+        raise ValueError(f"check {check.id}: a port is a number from 1 to 65535")
+
+
 def security_updates(check: Check) -> None:
     """``warn_days`` (2), ``fail_days`` (7), ``max_list_age_days`` (3)."""
     _known(check, {"warn_days", "fail_days", "max_list_age_days"})
@@ -164,6 +194,9 @@ HEALTH: dict[str, Callable[[Check], None]] = {
     "temperature": temperature,
     "backup": backup,
     "disk_health": disk_health,
+    "mirror": mirror,
+    "containers": containers,
+    "ports": ports,
     "security_updates": security_updates,
     "firewall": firewall,
     "ssh": ssh,

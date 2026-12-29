@@ -284,6 +284,8 @@ def test_every_type_measures_here_without_raising() -> None:
         "timers": {"timers": {"nightly.timer": 26}},
         "backup": {"marker": "nightly"},
         "fail2ban": {"jails": ["sshd"]},
+        "containers": {"containers": ["app"]},
+        "ports": {"ports": ["tcp:1"]},
     }
     for kind, measure in TYPES.items():
         found = measure(needed.get(kind, {}), NOW, None)
