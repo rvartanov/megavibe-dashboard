@@ -38,12 +38,19 @@ import json
 import re
 import secrets
 import sqlite3
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from mvd.core import given
-from mvd.core.actions import Action, ActionRegistry, Risk, UnknownActionError, pattern_matches
+from mvd.core.actions import (
+    RETIRED,
+    Action,
+    ActionRegistry,
+    Risk,
+    UnknownActionError,
+    pattern_matches,
+)
 from mvd.core.identity import (
     Kind,
     Principal,
@@ -812,12 +819,22 @@ class Permissions:
 
     def holds_all(self, holder: Principal, grants: Iterable[Grant | HolderGrant]) -> bool:
         """Whether ``holder`` holds every one of ``grants``, pattern, scope and mode alike."""
-        return all(
-            self.holds(holder, p, g.scope, g.excluded)
-            and _STRICTNESS[g.mode] >= _STRICTNESS[self._floor(holder, p, g.scope)]
-            for g in grants
-            for p in self._patterns(g)
-        )
+        return next(self._lacking(holder, grants), None) is None
+
+    def lacking(self, holder: Principal, grants: Iterable[Grant | HolderGrant]) -> list[str]:
+        """The patterns in ``grants`` that ``holder`` does not hold (:meth:`holds_all`)."""
+        return list(dict.fromkeys(self._lacking(holder, grants)))
+
+    def _lacking(self, holder: Principal, grants: Iterable[Grant | HolderGrant]) -> Iterator[str]:
+        for g in grants:
+            for p in self._patterns(g):
+                if p in RETIRED:
+                    continue  # gives nothing, and never will
+                if not (
+                    self.holds(holder, p, g.scope, g.excluded)
+                    and _STRICTNESS[g.mode] >= _STRICTNESS[self._floor(holder, p, g.scope)]
+                ):
+                    yield p
 
     def holds(
         self,

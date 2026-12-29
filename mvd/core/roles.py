@@ -24,6 +24,7 @@ from __future__ import annotations
 import re
 import secrets
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
@@ -33,6 +34,7 @@ from mvd.core.identity import (
     Identities,
     IdentityError,
     Kind,
+    NameTakenError,
     Principal,
     clean_display_name,
     direct_roles,
@@ -48,7 +50,15 @@ BRIEFING_LENGTH = 8000
 
 
 class RoleError(ValueError):
-    """A role, group or assignment request is not acceptable."""
+    """A role, group or assignment request is not acceptable. With a ``code`` the pages say it
+    in the reader's language, filled in with ``about``."""
+
+    def __init__(
+        self, text: str, code: str = "", about: Mapping[str, str | list[str]] | None = None
+    ) -> None:
+        super().__init__(text)
+        self.code = code
+        self.about = dict(about or {})
 
 
 @dataclass(frozen=True)
@@ -139,7 +149,7 @@ class Roles:
                     (role.id, name, description, by.actor, utc_now()),
                 )
         except sqlite3.IntegrityError:
-            raise RoleError(f"role name already in use: {name!r}") from None
+            raise _name_used("role name already in use", name) from None
         return role
 
     def role(self, role_id: str) -> Role | None:
@@ -171,16 +181,33 @@ class Roles:
         if conn.execute(
             "SELECT 1 FROM role WHERE id <> ? AND (name = ? OR alias = ?)", (but, name, name)
         ).fetchone():
-            raise RoleError(f"role name already in use: {name!r}")
+            raise _name_used("role name already in use", name)
         shown = conn.execute(
             "SELECT display_name FROM role WHERE id <> ? AND display_name IS NOT NULL", (but,)
         ).fetchall()
         if any(same_name(name, str(row[0])) for row in shown):
-            raise RoleError(f"role name already in use: {name!r}")
+            raise _name_used("role name already in use", name)
         if conn.execute(
             "SELECT 1 FROM role_past_name WHERE role <> ? AND name = ?", (but, name)
         ).fetchone():
-            raise RoleError(f"another role was called {name!r}: a machine or service may mean it")
+            raise RoleError(
+                f"another role was called {name!r}: a machine or service may mean it",
+                "name_used",
+                {"name": name},
+            )
+
+    def free_name(self, wanted: str) -> str:
+        """``wanted``, or the first of ``wanted-2``, ``wanted-3``... that a new connection can
+        have: as an entity and as a role of its own. Only a suggestion; nothing is kept."""
+        for name in (wanted, *(f"{wanted}-{n}" for n in range(2, 100))):
+            try:
+                self._identities.check_free(name)
+                with self._store.reading() as conn:
+                    self._check_free(conn, name)
+            except (IdentityError, RoleError):
+                continue
+            return name
+        return wanted
 
     def role_once_named(self, name: str) -> Role | None:
         """The role that had this name before it was renamed."""
@@ -254,7 +281,7 @@ class Roles:
             taken = [n for r in others for n in (r.name, r.alias, r.display_name) if n]
             taken += [p.name for p in self._identities.all() if p.kind is Kind.PERSON]
             if shown and any(same_name(shown, n) for n in taken):
-                raise RoleError(f"role name already in use: {shown!r}")
+                raise _name_used("role name already in use", shown)
             conn.execute("UPDATE role SET display_name = ? WHERE id = ?", (shown, role.id))
         return replace(role, display_name=shown)
 
@@ -336,7 +363,7 @@ class Roles:
                     (group.id, name, "umbrella" if umbrella else "group", by.actor, utc_now()),
                 )
         except sqlite3.IntegrityError:
-            raise RoleError(f"group name already in use: {name!r}") from None
+            raise _name_used("group name already in use", name) from None
         return group
 
     def group(self, group_id: str) -> Group | None:
@@ -557,6 +584,8 @@ class Roles:
                 entity = self._identities.add(name, Kind.AGENT, created_by=by.id)
                 if agent is not None:
                     self._identities.set_connection_of(entity.id, agent)
+            except NameTakenError as exc:
+                raise RoleError(str(exc), exc.code, exc.about) from None
             except IdentityError as exc:
                 raise RoleError(str(exc)) from None
             assignment = Assignment(
@@ -758,8 +787,16 @@ class Roles:
                 self._check_holder(by, Holder("role", str(role_id)))
 
     def _check_holder(self, by: Principal, holder: Holder) -> None:
-        if not self._permissions.holds_all(by, self._permissions.holder_grants(holder)):
-            raise RoleError(f"you cannot hand out what you do not hold ({holder.kind})")
+        lacking = self._permissions.lacking(by, self._permissions.holder_grants(holder))
+        if lacking:
+            of = self.role(holder.id) if holder.kind == "role" else self.group(holder.id)
+            name = of.name if of is not None else holder.id
+            raise RoleError(
+                f"you cannot hand out what you do not hold ({holder.kind} {name}:"
+                f" {', '.join(lacking)})",
+                "not_held",
+                {"kind": holder.kind, "name": name, "rights": lacking},
+            )
 
     def _existing_group(self, group_id: str) -> Group:
         group = self.group(group_id)
@@ -782,6 +819,10 @@ class Roles:
         if not group.umbrella:
             return self.members(group.id)
         return sorted({p for g in self.members(group.id) for p in self.members(g)})
+
+
+def _name_used(text: str, name: str) -> RoleError:
+    return RoleError(f"{text}: {name!r}", "name_used", {"name": name})
 
 
 def _check_role_name(name: str) -> None:

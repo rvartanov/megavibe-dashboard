@@ -23,6 +23,7 @@ from mvd.core.identity import Kind
 from mvd.core.oauth import OAuthError, redirect_matches, resource_matches, valid_redirect_uri
 from mvd.core.passkeys import Origins
 from mvd.core.permissions import Mode
+from mvd.core.web_oauth import suggested_name
 
 MVD = "https://mvd.example.test"
 ORIGIN = {"Origin": MVD}
@@ -436,6 +437,41 @@ def test_the_role_rules_of_connecting_apply(core: Core, client: TestClient) -> N
     )
     assert refused.status_code == 400  # holds less than the role
     assert core.identities.by_name("example") is None
+
+
+def test_a_taken_name_is_said_and_another_one_is_suggested(core: Core, client: TestClient) -> None:
+    admin_token = _admin(core)
+    _signed_in(client, admin_token)
+    role_id = _role(client)
+    client.cookies.clear()
+    request_id = _authorize(client).headers["location"].split("request=")[1]
+    _signed_in(client, admin_token)
+    path = f"/api/core/oauth/requests/{request_id}"
+    first = client.get(path).json()["suggested_name"]
+    agent = core.identities.add(first, Kind.AGENT)
+    with core.store.transaction() as conn:  # removed: its name stays taken
+        conn.execute(
+            "UPDATE principal SET active = 0, removed_at = '2026-01-01T00:00:00+00:00'"
+            " WHERE id = ?",
+            (agent.id,),
+        )
+    body = {"approve": True, "role": role_id, "name": first}
+    refused = client.post(f"{path}/decision", json=body, headers=ORIGIN)
+    assert refused.status_code == 400
+    assert refused.json()["detail"]["code"] == "name_taken"
+    assert refused.json()["detail"]["name"] == first
+    second = client.get(path).json()["suggested_name"]
+    assert second == f"{first}-2"
+    done = client.post(f"{path}/decision", json={**body, "name": second}, headers=ORIGIN)
+    assert done.status_code == 200, done.text
+
+
+@pytest.mark.parametrize(
+    ("client_name", "name"),
+    [("ChatGPT", "chatgpt"), ("My AI  App!", "my-ai-app"), ("--x", "x"), ("\u4f60", "mcp-client")],
+)
+def test_a_suggested_name_has_safe_characters_only(client_name: str, name: str) -> None:
+    assert suggested_name(client_name) == name
 
 
 # -- the authorization request --------------------------------------------------------
