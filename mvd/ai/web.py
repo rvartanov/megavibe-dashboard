@@ -108,7 +108,7 @@ def router(core: Core) -> APIRouter:
 
     @api.get("/models")
     def models(
-        who: PersonDep, provider: Annotated[str, Query(pattern="^[a-z]{1,40}$")]
+        who: PersonDep, provider: Annotated[str, Query(pattern="^[a-z_]{1,40}$")]
     ) -> dict[str, Any]:
         """The models of a provider, from its own list with the key that is saved. For the page
         with the settings: whoever may change those."""

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_ai_providers import ASKED, SYSTEM, TOOLS
+from test_ai_providers import ASKED, SYSTEM, TOOLS, _browser
 from test_concierge_ai import (
     _agent,
     _ask,
@@ -38,6 +38,7 @@ from mvd.core.aiport import Answer, Choice, ModelError, Stopped
 from mvd.core.context import Core
 from mvd.core.i18n import translate
 from mvd.core.identity import Principal
+from mvd.core.settings import MANAGE
 
 __all__ = ["client", "core", "fake", "maintainer"]
 
@@ -343,6 +344,13 @@ def test_the_models_are_those_of_the_program(core: Core, program: Program) -> No
         source = layer.source(Choice("claude_code", model))
         assert source is not None
         assert layer.check(source) == code
+
+
+def test_the_page_gets_its_models(core: Core, program: Program) -> None:
+    said = {"subtype": "success", "response": {"models": [{"value": OPUS}]}}
+    program.lines({"type": "control_response", "response": said})
+    answer = _browser(core, MANAGE).get("/api/ai/models?provider=claude_code")
+    assert answer.json()["models"] == [{"id": OPUS, "name": OPUS, "levels": []}]
 
 
 GOOD = {"model": OPUS, "level": "low", "instructions": "", "tools": True, "most": 10}
