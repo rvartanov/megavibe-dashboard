@@ -26,6 +26,31 @@ try {
   await heading(page, "Settings");
   assert.equal(await page.title(), "Settings · MegaVibe Dashboard");
 
+  // Only the texts of the language in use were read, and another page does not read again
+  // everything that waits; the other language comes when it is picked.
+  const asked = [];
+  page.on("request", (request) => asked.push(new URL(request.url()).pathname));
+  await page.reload();
+  await heading(page, "Settings");
+  await page.waitForLoadState("networkidle");
+  const texts = () => asked.filter((path) => path.includes("/i18n/")).map((path) => path.split("/").pop());
+  assert.deepEqual(texts(), ["en.json"]);
+  const waiting = () => asked.filter((path) => path === "/api/core/approvals").length;
+  assert.equal(waiting(), 1);
+  await go(page, "#/push");
+  await heading(page, "Notifications");
+  await go(page, "#/settings");
+  await heading(page, "Settings");
+  await page.waitForLoadState("networkidle");
+  assert.equal(waiting(), 1);
+  await page.locator(".mvd-account__button").click();
+  await page.locator('[data-lang="nl"]').click();
+  await heading(page, "Instellingen");
+  assert.deepEqual(texts(), ["en.json", "nl.json"]);
+  await page.locator('[data-lang="en"]').click();
+  await heading(page, "Settings");
+  await page.keyboard.press("Escape");
+
   // "Skip to content" goes to the content of this page.
   await page.locator(".ds-skip").focus();
   await page.keyboard.press("Enter");

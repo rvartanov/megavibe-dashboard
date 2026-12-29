@@ -18,6 +18,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import html
+import json
 import re
 from pathlib import Path
 
@@ -29,21 +30,24 @@ from starlette.types import Scope
 
 from mvd.core import i18n
 
-TYPES = {".js": "text/javascript", ".css": "text/css"}
+TYPES = {".js": "text/javascript", ".css": "text/css", ".json": "application/json"}
+CODE = (".js", ".css")
 FOREVER = "public, max-age=31536000, immutable"
-_NAMED = re.compile(r"""(?<=["'`])/static/([A-Za-z0-9_./-]+\.(?:js|css))(?=["'`])""")
+_NAMED = re.compile(r"""(?<=["'`])/static/([A-Za-z0-9_./-]+\.(?:js|css|json))(?=["'`])""")
 _TEXT = re.compile(r"\{\{([a-z.]+):(nl|en)\}\}")
 
 
 class Release:
-    """The page, scripts and styles of this release, as they were at the start."""
+    """The page, scripts, styles and texts of this release, as they were at the start."""
 
     def __init__(self, folder: Path) -> None:
         files = {
             path.relative_to(folder).as_posix(): path.read_text(encoding="utf-8")
             for path in sorted(folder.rglob("*"))
-            if path.suffix in TYPES
+            if path.suffix in CODE
         }
+        for language in i18n.LANGUAGES:
+            files[f"i18n/{language}.json"] = _texts(folder, language)
         page = (folder / "index.html").read_text(encoding="utf-8")
         digest = hashlib.sha256()
         for name, text in {**files, "index.html": page}.items():
@@ -93,6 +97,14 @@ class Release:
             raise HTTPException(404, "not found", headers={"Cache-Control": "no-store"})
         packed = takes_gzip(request.headers.get("accept-encoding", ""))
         return self._send(name, {"Cache-Control": FOREVER}, packed)
+
+
+def _texts(folder: Path, language: str) -> str:
+    """Every text of a page in one language: the design system's and MVD's own."""
+    shell = folder / "ds" / "i18n" / f"{language}.json"
+    texts = json.loads(shell.read_text(encoding="utf-8")) if shell.is_file() else {}
+    texts.update(i18n.catalogue(language))
+    return json.dumps(texts, ensure_ascii=False, separators=(",", ":"))
 
 
 def takes_gzip(accepted: str) -> bool:
