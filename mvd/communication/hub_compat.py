@@ -21,12 +21,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
+import sqlite3
 import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -49,10 +51,12 @@ from mvd.communication.conversations import (
 )
 from mvd.core.approvals import ApprovalRequired
 from mvd.core.context import Core, Forbidden
-from mvd.core.identity import Kind, Principal
+from mvd.core.identity import SEEN_SECONDS, Kind, Principal
 from mvd.core.proposals import ProposalFiled
 from mvd.core.storage import utc_now
 from mvd.core.tools import Tool, ToolError
+
+log = logging.getLogger(__name__)
 
 PREFIX = "/v0"
 MAX_BODY = 64 * 1024  # the hub's limit
@@ -140,7 +144,8 @@ def authenticate(core: Core, values: list[str], again: bool = False) -> Principa
         return None
     with core.store.reading() as conn:
         row = conn.execute(
-            "SELECT principal, expires_at, revoked_at FROM comm_hub_token WHERE hash = ?",
+            "SELECT principal, expires_at, revoked_at, id, last_used_at"
+            " FROM comm_hub_token WHERE hash = ?",
             (token_hash(token),),
         ).fetchone()
     if row is None or row[2] is not None or (row[1] is not None and str(row[1]) <= _now()):
@@ -152,7 +157,25 @@ def authenticate(core: Core, values: list[str], again: bool = False) -> Principa
     if who.kind is Kind.AGENT and not again:
         # As on MVD's own API: an agent that calls in needs no reminder of its wake.
         core.wakes.seen(who.id)
+    if not again:
+        _used(core, str(row[3]), row[4])
     return who
+
+
+def _used(core: Core, token_id: str, before: str | None) -> None:
+    """The token was used now; written once a minute. Best effort, as ``Identities.seen``."""
+    now = datetime.now(UTC)
+    cutoff = (now - timedelta(seconds=SEEN_SECONDS)).isoformat(timespec="microseconds")
+    if before is not None and before > cutoff:
+        return
+    try:
+        with core.store.quiet() as conn:
+            conn.execute(
+                "UPDATE comm_hub_token SET last_used_at = ? WHERE id = ?",
+                (now.isoformat(timespec="microseconds"), token_id),
+            )
+    except sqlite3.OperationalError as exc:
+        log.warning("last use of a hub token not written: %s", exc)
 
 
 def revoke(core: Core, token_id: str, actor: str) -> bool:

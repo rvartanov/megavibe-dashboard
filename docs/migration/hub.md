@@ -18,6 +18,9 @@ made-up names only.
   app in a thread next to the main server. It answers the routes marked "kept" below with the
   hub's request shapes, and only to an `Authorization: Bearer <hub token>`.
 - `mvd hub token revoke --data DIR --id ID` ends one imported hub token in MVD.
+- The page Who lists the hub tokens that still work and when each was last used (written at most
+  once a minute, from the moment MVD has this list); `GET /api/communication/hub-keys` gives the
+  same, with `core.principal.read`. It counts calls on this listener only, not on the old hub.
 
 ## Token plan
 

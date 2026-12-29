@@ -19,6 +19,10 @@ Voorbeelden gebruiken alleen verzonnen namen. De Engelse versie is leidend bij v
   "behouden" heten, met de verzoekvormen van de hub, en alleen voor een
   `Authorization: Bearer <hubtoken>`.
 - `mvd hub token revoke --data MAP --id ID` trekt één geïmporteerd hubtoken in MVD in.
+- De pagina Wie toont de hubtokens die nog werken en wanneer elk voor het laatst is gebruikt
+  (hoogstens één keer per minuut opgeschreven, vanaf het moment dat MVD deze lijst heeft);
+  `GET /api/communication/hub-keys` geeft hetzelfde, met `core.principal.read`. Het telt alleen
+  aanroepen op deze listener, niet op de oude hub.
 
 ## Tokenplan
 
