@@ -311,6 +311,8 @@ class Devices:
             if gone["check_id"] is not None:
                 raise EditError("has_alert", "turn off its mail first", "alert")
             newest = max(gone, stays, key=lambda d: d["last_seen"])
+            # The machine that measures its check keeps the line.
+            home = stays if stays["check_id"] is not None else newest
             kinds = (stays["kind"], gone["kind"])
             kind = next((k for k in kinds if k in PERSONAL), stays["kind"] or gone["kind"])
             away = datetime.fromisoformat(newest["last_seen"]) - datetime.fromisoformat(
@@ -327,8 +329,8 @@ class Devices:
                 " heard = COALESCE(heard, ?), name = COALESCE(name, ?), kind = ?, since = ?,"
                 " added = ? WHERE id = ?",
                 (
-                    newest["machine"],
-                    newest["address"],
+                    home["machine"],
+                    newest["address"] if newest["machine"] == home["machine"] else home["address"],
                     newest["last_seen"],
                     gone["heard"],
                     gone["name"],
@@ -379,6 +381,11 @@ class Devices:
         if check is not None:
             editor.remove_check(check.id)
             self._tidy(check.system)
+            with self._store.transaction() as conn:
+                # Somebody may use the id of that system again; it is no longer ours.
+                conn.execute(
+                    "UPDATE monitoring_device_check SET system = '' WHERE check_id = ?", (check_id,)
+                )
         with self._store.transaction() as conn:
             conn.execute(
                 "UPDATE monitoring_device SET check_id = NULL WHERE check_id = ?", (check_id,)

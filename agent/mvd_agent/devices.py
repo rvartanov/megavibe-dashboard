@@ -144,7 +144,6 @@ def _table(
 
 
 FRESH = 120  # seconds
-SINCE_LAST = 400  # more than the five minutes between two rounds
 PATIENCE = 8.0  # seconds; by then the kernel has asked for the hardware address and knows
 
 
@@ -168,8 +167,9 @@ def measure(
         )
     home = networks(runner)
     answered = ask([str(raw.get("address"))], home, runner)
-    gone = previous is not None and previous.metrics.get("answers") == 0
-    fresh = SINCE_LAST if gone else FRESH
+    gone, fresh = False, float(FRESH)
+    if previous is not None and previous.metrics.get("answers") == 0:
+        gone, fresh = True, (now - previous.at).total_seconds()  # only what came after it
     for pause in (0.0,) if gone else (0.0, PATIENCE):
         if pause:
             wait(pause)

@@ -341,7 +341,12 @@ def test_another_machine_cannot_change_a_line(world: World) -> None:
     assert (line["address"], line["name"], line["machine"]) == ("192.0.2.1", "gate", "server-a")
     world.later(days=2)
     assert world.see(ROUTER, "10.9.9.9").json() == {"stored": 0}  # it has a check
+    # Merged with a line of the other machine, it stays with the one that measures it.
+    world.see(PHONE, "10.9.9.7")
+    merged = world.do(PHONE, "/merge", into=line["id"]).json()
+    assert (merged["machine"], merged["address"]) == ("server-a", "192.0.2.1")
     world.agent = first
+    assert world.see(ROUTER, "192.0.2.1").json() == {"stored": 1}
     assert world.see(OTHER, "192.0.2.3").json() == {"stored": 1}
 
 
@@ -464,10 +469,14 @@ def test_the_agent_reads_its_own_network_only() -> None:
     assert status(OTHER) == "failed"
     assert waited == [agent_devices.PATIENCE]
     # Still gone: no second wait. Back, with a ping it blocks: what the last round brought up.
-    last = Previous(START, {"answers": 0.0})
+    last = Previous(START - timedelta(minutes=5), {"answers": 0.0})
     for mac, status_now in ((OTHER, "failed"), (ROUTER, "healthy")):
         raw = {"address": "192.168.7.9", "macs": [mac]}
         assert agent_devices.measure(raw, START, last, runner, waited.append).status == status_now
+    # Measured again too soon: an answer of before the failure does not count.
+    last = Previous(START - timedelta(seconds=3), {"answers": 0.0})
+    raw = {"address": "192.168.7.9", "macs": [ROUTER]}
+    assert agent_devices.measure(raw, START, last, runner, waited.append).status == "failed"
     assert len(waited) == 1
     # A ping that was answered says it now, whatever the age of the entry; but only for the
     # device that has the address.
