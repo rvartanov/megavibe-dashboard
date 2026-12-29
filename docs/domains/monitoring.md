@@ -460,7 +460,7 @@ many addresses are blocked now and in 7 days (`monitoring.status.read`).
 | `temperature` | `sensors` (the processor), `warn_celsius` (80), `fail_celsius` (95) | The hottest of these sensors reaches a limit. `sensors` holds kernel driver names, for example `["nvme"]`. |
 | `backup` | `marker`, `max_age_hours` (26), `restore_marker`, `restore_max_age_days` (35) | `failed`: no good backup, or too old. `degraded`: the restore test is too old or was never done. |
 | `disk_health` | `disks` (none), `max_bad_sectors` (0), `warn_wear_percent` (90) | What the disks say themselves (SMART). `failed`: a disk says it is failing, or a disk named in `disks` is gone. `degraded`: more bad sectors than allowed, or nearly worn out. A sleeping disk keeps its last verdict; it is woken once a week to ask again. A disk with SMART switched off is `unknown`. |
-| `mirror` | `mirror_disks` (2), `max_scrub_age_days` (40) | A btrfs file system on more disks. `failed`: a disk is missing. `degraded`: a disk gave errors, a part of the data is on one disk only, or the last check of all data (scrub) found errors, did not finish or is too long ago. |
+| `mirror` | `mirror_disks` (2), `max_scrub_age_days` (40) | A btrfs file system on more disks. `failed`: a disk is missing. `degraded`: a disk gave errors, a part of the data is on one disk only, or the last check of all data (scrub) found errors, did not finish or is too long ago. Every mounted one with more disks is judged with the same settings; one that is not mounted is not seen, so give its folder a `disk` check with `mount`. |
 | `containers` | `containers` (required) | `failed`: a container of Docker or Podman with this name does not run, or calls itself unhealthy. Asked once an hour. |
 | `ports` | `ports` (required): `tcp:445`, `http:8080` or `https:9090:401` | `failed`: the port does not answer on the machine's own address on its network (IPv4). A page is right with a status below 500, or only with the status that is named. The certificate is not judged. |
 | `security_updates` | `warn_days` (2), `fail_days` (7), `max_list_age_days` (3) | A security update waits that long, counted from when it was first seen; nobody looked for updates for days; or no archive with security updates is set up. Held packages count. Debian and Ubuntu, from their own archives; other archives do not mark security updates and count only in the number of other updates. |
@@ -478,7 +478,7 @@ many addresses are blocked now and in 7 days (`monitoring.status.read`).
   MVD cannot point the agent at another file.
 - **Backup files.** A job that runs can still copy the same old file. For the age of the backup
   itself, start `mvd-agent-facts` with `--backup-file app-a=/srv/backup/app-a/app-a-*.db` (repeat per
-  backup) and use that name as `marker`. The newest file counts. Only its time goes to the agent, and
+  backup) and use that name as `marker`. The newest file that is not empty counts. Only its time goes to the agent, and
   the agent needs no access to the folder. A marker with the same name goes first.
 - **Never another machine.** `ports` always asks the machine's own address; there is no setting for
   another one. MVD learns only which of the ports gave no right answer.

@@ -237,16 +237,27 @@ def containers(runner: Run = run) -> list[dict[str, Any]] | None:
                 continue
             name, image, state, status = parts  # ``Up 3 hours (unhealthy)``
             image = image.split("@", 1)[0]
+            own = name
             if MADE_UP.fullmatch(name):
                 # The next one gets another name, so the image counts, marked as nameless.
                 name = re.sub(r":[^:/]*$", "", image) + " (no name)"
             found[name] = {"name": name, "image": image, "state": state.lower()}
+            if own != name:  # it may be a real name after all, for the check that names it
+                found[name]["own"] = own
             if "(unhealthy)" in status:
                 found[name]["unhealthy"] = True
     return [found[name] for name in sorted(found)][:MAX_CONTAINERS] if answered else None
 
 
 # -- the file -----------------------------------------------------------------------------
+
+
+def _apart(read: Callable[[], Any]) -> Any:
+    """One part, or None: a surprise in it never costs the other facts."""
+    try:
+        return read()
+    except Exception:  # noqa: BLE001 - the checks that need it then say "not known"
+        return None
 
 
 def collect(
@@ -269,8 +280,8 @@ def collect(
             runner,
         ),
         "containers": containers(runner),
-        "mirrors": facts_storage.mirrors(root),
-        "backups": facts_storage.newest(backups or {}),
+        "mirrors": _apart(lambda: facts_storage.mirrors(root)),
+        "backups": _apart(lambda: facts_storage.newest(backups or {})),
         "security": facts_security.collect(now, before.get("security"), runner, root),
     }
 

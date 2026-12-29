@@ -69,7 +69,13 @@ def test_a_good_mirror(tmp_path: Path) -> None:
             "missing": 0,
             "errors": 0,
             "single": False,
-            "scrub": {"started": AT - 9 * DAY, "finished": True, "canceled": False, "errors": 0},
+            "scrub": {
+                "started": AT - 9 * DAY,
+                "resumed": 0,
+                "finished": True,
+                "canceled": False,
+                "errors": 0,
+            },
         }
     ]
     result = judged(tmp_path, tmp_path)
@@ -85,9 +91,11 @@ def test_a_good_mirror(tmp_path: Path) -> None:
         ({"errors": 3}, "degraded", "errors (3)"),
         ({"scrub": None}, "degraded", "never checked"),
         ({"scrub": "|csum_errors:2"}, "degraded", "found errors (4)"),
-        ({"scrub": "|finished:0|canceled:1"}, "degraded", "did not finish"),
+        ({"scrub": "|canceled:1"}, "degraded", "did not finish"),
         ({"scrub": "|finished:0"}, "degraded", "did not finish"),
         ({"scrub": f"|finished:0|t_start:{AT - DAY}"}, "healthy", "complete"),
+        ({"scrub": f"|finished:0|t_resumed:{AT - DAY}"}, "healthy", "complete"),
+        ({"scrub": "|finished:0|t_start:0"}, "healthy", "complete"),
     ],
 )
 def test_a_mirror_with_a_problem(
@@ -97,6 +105,33 @@ def test_a_mirror_with_a_problem(
     result = judged(tmp_path, tmp_path)
     assert result.status == status
     assert words in result.summary_en
+
+
+def test_a_mirror_in_other_states(tmp_path: Path) -> None:
+    top = machine(tmp_path)
+    # A disk is being replaced: the new one is number 0 and was never checked.
+    (top / "devinfo/0").mkdir()
+    (top / "devinfo/0/missing").write_text("0\n")
+    (top / "devinfo/0/error_stats").write_text(COUNTERS.format(0))
+    assert judged(tmp_path, tmp_path).status == "healthy"
+    (top / "allocation/system/single").mkdir(parents=True)
+    (top / "allocation/system/single/used_bytes").write_text("4096\n")
+    assert "not mirrored" in judged(tmp_path, tmp_path).summary_en
+
+
+def test_a_kernel_that_does_not_tell_the_disks(tmp_path: Path) -> None:
+    top = tmp_path / "sys/fs/btrfs" / UUID
+    top.mkdir(parents=True)
+    assert judged(tmp_path, tmp_path).status == "unknown"
+
+
+def test_a_surprise_costs_only_its_own_part(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(root: Path) -> list[dict[str, Any]]:
+        raise ValueError
+
+    monkeypatch.setattr(facts_storage, "mirrors", broken)
+    found = facts.collect(AT, {}, names=[], runner=lambda argv: None)
+    assert (found["mirrors"], found["backups"]) == (None, {})
 
 
 def test_a_mirror_that_is_not_one(tmp_path: Path) -> None:
@@ -129,10 +164,11 @@ def test_containers_that_must_run(tmp_path: Path) -> None:
         containers=[
             {"name": "app", "state": "running"},
             {"name": "db", "state": "exited"},
+            {"name": "example/x (no name)", "own": "happy_app", "state": "running"},
             {"name": "web", "state": "running", "unhealthy": True},
         ],
     )
-    assert status("app")[0] == "healthy"
+    assert status("app", "happy_app")[0] == "healthy"
     assert status("app", "db", "gone") == ("failed", "Not running: db, gone")
     assert status("app", "web")[0] == "failed"
     path = written(tmp_path, containers=None)
@@ -177,12 +213,15 @@ def test_ports_that_must_answer(port: int) -> None:
 
 def test_the_newest_file_of_a_backup(tmp_path: Path) -> None:
     for name, hours in (("app-1.db", 50), ("app-2.db", 28), ("other.db", 1)):
-        (tmp_path / name).touch()
+        (tmp_path / name).write_text("x")
         os.utime(tmp_path / name, (AT - hours * 3600, AT - hours * 3600))
     (tmp_path / "app-3.db").mkdir()
+    (tmp_path / "app-4.db").touch()  # empty: a copy that failed
     wanted = facts_storage.patterns([f"app={tmp_path}/app-*.db", f"none={tmp_path}/none-*"])
     found = facts_storage.newest(wanted)
     assert found == {"app": AT - 28 * 3600, "none": None}
+    dead = BackupCheck({}, written(tmp_path, backups={"app": False}))
+    assert dead.measure({"marker": "app"}, NOW, None).status == "unknown"
     check = BackupCheck({}, written(tmp_path, backups=found))
     assert check.measure({"marker": "app"}, NOW, None).status == "failed"
     assert check.measure({"marker": "app", "max_age_hours": 30}, NOW, None).status == "healthy"

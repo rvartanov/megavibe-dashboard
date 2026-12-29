@@ -74,6 +74,12 @@ class MirrorCheck:
         def told(status: str, en: str, nl: str) -> Result:
             return Result(status, en, nl, metrics, facts)
 
+        if not disks and not missing:
+            return told(
+                "unknown",
+                "The state of the mirror could not be read",
+                "De toestand van de spiegel was niet te lezen",
+            )
         if missing or disks < least:
             total = max(least, disks + missing)
             return told(
@@ -107,7 +113,12 @@ class MirrorCheck:
                 "All data of the mirror was never checked",
                 "Alle gegevens van de spiegel zijn nog nooit nagekeken",
             )
+        resumed = _count(scrub.get("resumed")) or 0
+        running = scrub.get("finished") is not True
+        if running and not started:  # it started a moment ago
+            started = int(now.timestamp())
         age = max(now.timestamp() - started, 0) / 86400
+        ran = max(now.timestamp() - max(started, resumed), 0) / 86400
         metrics["scrub_age_days"] = round(age, 1)
         wrong = _count(scrub.get("errors"))
         if wrong:
@@ -117,9 +128,8 @@ class MirrorCheck:
                 f"The last check of all data found errors ({wrong})",
                 f"De laatste controle van alle gegevens vond fouten ({wrong})",
             )
-        if scrub.get("finished") is not True and (
-            scrub.get("canceled") is True or age > MAX_RUN_DAYS
-        ):
+        # One that was broken off calls itself finished too.
+        if scrub.get("canceled") is True or (running and ran > MAX_RUN_DAYS):
             return told(
                 "degraded",
                 "The last check of all data did not finish",

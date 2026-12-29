@@ -85,11 +85,17 @@ def test_containers() -> None:
         {"name": "app", "image": "example/app:1.2", "state": "running", "unhealthy": True},
         {"name": "app_db", "image": "example/db:1", "state": "running"},
         {"name": "db", "image": "example/db", "state": "exited"},
-        {"name": "example/tool (no name)", "image": "example/tool:3", "state": "running"},
+        {
+            "name": "example/tool (no name)",
+            "image": "example/tool:3",
+            "state": "running",
+            "own": "quirky_tesla",
+        },
         {
             "name": "registry.example.test:5000/x (no name)",
             "image": "registry.example.test:5000/x",
             "state": "running",
+            "own": "sad_noether",
         },
     ]
     assert facts.containers(lambda argv: None) is None

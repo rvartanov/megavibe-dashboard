@@ -67,7 +67,7 @@ class ContainersCheck:
                 "Niet gemeten: Docker of Podman geeft geen antwoord",
                 facts={"error": "no_containers"},
             )
-        known = {c.get("name"): c for c in found if isinstance(c, dict)}
+        known = {c.get("own", c.get("name")): c for c in found if isinstance(c, dict)}
         down = [n for n in wanted if known.get(n, {}).get("state") != "running"]
         sick = [n for n in wanted if n not in down and known[n].get("unhealthy") is True]
         metrics = {"down": float(len(down)), "unhealthy": float(len(sick))}
