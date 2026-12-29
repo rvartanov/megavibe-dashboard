@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from mvd_agent import apply, cli, collect
-from mvd_agent.checks import TYPES, Rounds
+from mvd_agent.checks import TYPES, Rounds, types
 from mvd_agent.client import AgentError
 from strong import strong_headers
 
@@ -362,5 +362,8 @@ def test_mvd_and_the_agent_agree_on_the_settings(
     assert accepts(lambda: TYPES[kind](settings, datetime.now(UTC), None)) is fine
 
 
-def test_every_type_of_the_agent_is_known_to_mvd() -> None:
-    assert set(TYPES) | {"snmp"} == set(AGENT)  # snmp needs the vault, see cli.rounds_for
+def test_every_type_of_the_agent_is_known_to_mvd(monkeypatch: pytest.MonkeyPatch) -> None:
+    on_linux = set(TYPES)
+    monkeypatch.setattr("mvd_agent.macos.ACTIVE", True)
+    # snmp needs the vault, see cli.rounds_for
+    assert on_linux | set(types()) | {"snmp"} == set(AGENT)

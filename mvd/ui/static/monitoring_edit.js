@@ -13,7 +13,7 @@ const CHECKS = `${PAGE}?tab=checks`;
 // The kinds of check in the order a person thinks of them; others follow as the server has them.
 const TYPES = ["http", "tls", "domain", "dns", "push", "tcp", "site", "line", "github", "usage", "usage_push"];
 // The same for what the agent of a machine measures.
-const AGENT_TYPES = ["disk", "units", "timers", "backup", "security_updates", "reboot", "disk_health", "mirror", "containers", "ports", "memory", "load", "temperature", "firewall", "ssh", "fail2ban"];
+const AGENT_TYPES = ["disk", "units", "timers", "backup", "security_updates", "reboot", "mac_security", "time_machine", "disk_health", "mirror", "containers", "ports", "memory", "load", "temperature", "firewall", "ssh", "fail2ban"];
 const KINDS = ["service", "external", "machine", "network", "domain"];
 const EVERY = [60, 300, 3600, 86400];
 // Asking GitHub or an AI service more often than this is refused.

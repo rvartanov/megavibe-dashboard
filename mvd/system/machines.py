@@ -72,12 +72,13 @@ _COLUMNS: tuple[str, ...] = (
     "agent_version",
     "paused_reason",
     "reported_at",
+    "away_days",
 )
 
 
 _SELECT = (
     "SELECT name, principal, created_at, created_by, code_expires, enrolled_at, last_seen,"
-    " agent_version, paused_reason, reported_at, report FROM system_machine"
+    " agent_version, paused_reason, reported_at, away_days, report FROM system_machine"
 )
 
 
@@ -112,6 +113,16 @@ class Machines:
             certificates.of_report(found["name"], report or {}, _now())
         )
         return found
+
+    def set_away(self, name: str, days: int) -> None:
+        """How many days the machine may stay away before that is told; 0: always on."""
+        with self._store.transaction() as conn:
+            done = conn.execute(
+                "UPDATE system_machine SET away_days = ? WHERE name = ?",
+                (days, machine_name(name)),
+            )
+            if done.rowcount != 1:
+                raise StateError("machine_unknown")
 
     def _summary(self, row: tuple[Any, ...]) -> dict[str, Any]:
         found = dict(zip(_COLUMNS, row[:-1], strict=True))

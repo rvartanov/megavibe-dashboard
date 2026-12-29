@@ -256,6 +256,11 @@ def measure(
         elif last is None or is_silence(last) or last.is_stale(now):
             if own_line.excuses_silence(check):
                 continue
+            if last is not None and not is_silence(last) and now - last.observed_at <= check.away:
+                # Its machine may be away; the page shows when it was last heard. Once the
+                # silence is noted it goes on as for any other check, or the alarm would wait
+                # for as many days again.
+                continue
             obs = _silence(check, last, now, timezone)
         else:
             continue

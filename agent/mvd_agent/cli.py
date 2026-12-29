@@ -29,7 +29,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from mvd_agent import __version__, collect, inventory
+from mvd_agent import __version__, collect, inventory, macos
 from mvd_agent.apply import Applier
 from mvd_agent.checks import Rounds, types
 from mvd_agent.checks.backup import markers
@@ -62,9 +62,9 @@ def build_report(
         {
             "version": __version__,
             "caddy": {"version": collect.caddy_version(caddy), "sites": found},
-            "listeners": collect.listeners(),
+            "listeners": macos.listeners() if macos.ACTIVE else collect.listeners(),
             "certificates": certificate([s["host"] for s in found]),
-            "tailscale": collect.tailscale_entries(tailscale),
+            "tailscale": collect.tailscale_entries(macos.tailscale(tailscale)),
             "inventory": inventory.collect(facts, versions or {}, datetime.now(UTC)),
             "errors": inventory.errors(errors, datetime.now(UTC)),
         }

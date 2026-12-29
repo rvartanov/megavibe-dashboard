@@ -46,12 +46,19 @@ MAX_TIME = 253_402_300_799  # the last second of the year 9999
 Text = Field(max_length=253)
 
 
+MAX_AWAY_DAYS = 365
+
+
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
 class NewMachine(Strict):
     name: str = Field(max_length=31)
+
+
+class Away(Strict):
+    days: StrictInt = Field(ge=0, le=MAX_AWAY_DAYS)
 
 
 class Enrol(Strict):
@@ -345,6 +352,19 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
                 detail="code",
                 outcome_detail=lambda made: f"machine={made['machine']}",
             )
+
+    @api.put("/machines/{name}/away")
+    def set_away(name: str, body: Away, who: CallerDep) -> dict[str, int]:
+        with errors():
+            valid = machine_name(name)
+            perform(
+                core,
+                who,
+                actions.MACHINE_MANAGE,
+                lambda: machines.set_away(valid, body.days),
+                detail=f"machine={valid} away_days={body.days}",
+            )
+        return {"away_days": body.days}
 
     @api.delete("/machines/{name}")
     def remove_machine(name: str, who: CallerDep) -> dict[str, bool]:

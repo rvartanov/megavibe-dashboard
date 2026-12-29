@@ -785,6 +785,8 @@ def test_every_offered_setting_of_an_agent_type_is_one_its_rules_know() -> None:
         "jails": ["sshd"],
         "containers": ["app"],
         "ports": ["tcp:445"],
+        "accept_off": ["SIP"],
+        "away_days": 7,
     }
     for name, kind in AGENT_EDITABLE.items():
         settings = {f.name: some.get(f.name, f.default) for f in kind.fields}
@@ -794,7 +796,8 @@ def test_every_offered_setting_of_an_agent_type_is_one_its_rules_know() -> None:
         validate_check(Check("a", "a", name, 300, 2, needed, "server-a"))
         rules = inspect.getdoc(AGENT[name]) or ""
         for field in kind.fields:
-            if field.kind in ("int", "number"):
+            # Without a default it is a setting of MVD itself, not one of these rules.
+            if field.kind in ("int", "number") and field.default is not None:
                 assert re.search(rf"``{field.name}``\s+\({field.default}\)", rules), field.name
 
 

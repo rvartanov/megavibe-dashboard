@@ -11,8 +11,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from mvd.monitoring.monitors.common import Field
+from mvd.monitoring.registry import AWAY, MAX_AWAY_DAYS
 
 _ABOVE_ZERO = 0.01
+# Of every check a machine measures: empty for a machine that is always on.
+AWAY_FIELD = Field(AWAY, "int", minimum=1, maximum=MAX_AWAY_DAYS)
 
 
 def _percent(name: str, default: int) -> Field:
@@ -40,6 +43,8 @@ AGENT_FIELDS: Mapping[str, tuple[Field, ...]] = {
         _number("fail_celsius", 95, 150),
     ),
     "reboot": (),
+    "mac_security": (Field("accept_off", "list"),),
+    "time_machine": (_number("warn_hours", 48, 9000), _number("fail_hours", 168, 9000)),
     "backup": (
         Field("marker", "text", required=True),
         _number("max_age_hours", 26, 9000),

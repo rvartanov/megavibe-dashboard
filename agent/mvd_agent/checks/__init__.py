@@ -23,7 +23,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from mvd_agent.checks import host
+from mvd_agent import macos
+from mvd_agent.checks import host, mac
 from mvd_agent.checks.backup import BackupCheck
 from mvd_agent.checks.disk_health import DiskHealthCheck
 from mvd_agent.checks.load import LoadCheck
@@ -52,7 +53,19 @@ Measure = Callable[[Mapping[str, Any], datetime, Previous | None], Result]
 def types(
     facts: Path = DEFAULT_OUT, markers: Mapping[str, Path] | None = None
 ) -> dict[str, Measure]:
-    """The types, for the file of ``mvd-agent-facts`` and the backup markers of this machine."""
+    """The types, for the file of ``mvd-agent-facts`` and the backup markers of this machine.
+    A Mac has its own, and not those of systemd, the kernel or the facts file."""
+    if macos.ACTIVE:
+        own = mac.Checks()
+        return {
+            "disk": own.disk,
+            "memory": own.memory,
+            "reboot": own.reboot,
+            "mac_security": own.security,
+            "time_machine": own.time_machine,
+            "load": LoadCheck().measure,
+            "ports": PortsCheck().measure,
+        }
     return {
         "disk": host.disk,
         "memory": host.memory,
@@ -75,6 +88,8 @@ TYPES = types()
 
 def _seconds() -> float:
     """A clock that only goes forward, also while the machine sleeps."""
+    if macos.ACTIVE:  # there the usual clock stops, and this one goes on
+        return time.clock_gettime(time.CLOCK_MONOTONIC)
     return time.clock_gettime(time.CLOCK_BOOTTIME) if BOOTTIME else time.monotonic()
 
 

@@ -278,6 +278,7 @@ A problem is `{"detail": {"code", "message", "reason"}}`; the interface translat
 | `GET /certificates` | `system.certificate.read` |
 | `GET /machines`, `GET /machines/{name}` | `system.machine.read` |
 | `POST /machines` `{name}`, `POST /machines/{name}/code`, `DELETE /machines/{name}` | `system.machine.manage`; for the two `POST`s a person needs a fresh strong sign-in |
+| `PUT /machines/{name}/away` `{days}` | `system.machine.manage` |
 | `POST /machines/{name}/expected` `{items: [{kind, name}], ahead?}` | `system.inventory.expect` |
 | `POST /agent/enrol` `{machine, code, version}` | none: the one-time code is the credential |
 | `GET /agent/desired`, `POST /agent/report`, `POST /agent/applied` `{revision, ok, code}`, `POST /agent/checks` `{results}` (results of [monitoring checks](monitoring.md#checks-measured-on-the-machine)) | `system.agent.poll`, `system.agent.report` (the agent's own machine) |
@@ -554,6 +555,35 @@ the machine itself (issuer, validity and whether the system trust store verifies
 certificate for another name counts as unknown) and `tailscale serve status --json`. A reader that fails gives an empty list; the
 report still goes out. The token file must be mode 0600 and owned by the agent user; the
 address must be https.
+
+**On a Mac** the same program only reports, without root, as a LaunchAgent of the user
+([example](../../examples/launchd/org.example.mvd-agent.plist)). It needs Python 3.11 or later; the
+one of macOS is older. It reports what macOS has: the installed launchd programs, the listening ports
+(the name of a program only when it runs as the same user), and Serve and Funnel of the Tailscale
+app. Systemd, containers, the journal, orders and applying routes are not there.
+
+```bash
+# install or update, with uv; TAG is the version of your MVD
+uv tool install --force --python 3.11 "mvd-agent @ git+https://github.com/rvartanov/megavibe-dashboard@TAG#subdirectory=agent"
+mkdir -p -m 700 "$HOME/Library/Application Support/mvd-agent"
+mvd-agent enrol --url https://mvd.example.test --machine laptop-a \
+    --token-file "$HOME/Library/Application Support/mvd-agent/token"
+# after filling in your own paths and address in the example
+cp org.example.mvd-agent.plist ~/Library/LaunchAgents/
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/org.example.mvd-agent.plist
+# after an update
+launchctl kickstart -k "gui/$(id -u)/org.example.mvd-agent"
+# remove: also remove the machine in MVD, which ends its token
+launchctl bootout "gui/$(id -u)/org.example.mvd-agent"
+rm ~/Library/LaunchAgents/org.example.mvd-agent.plist
+rm -r "$HOME/Library/Application Support/mvd-agent"
+uv tool uninstall mvd-agent
+```
+
+**A machine that may be away.** A laptop sleeps, and that is no fault. Set on its page how many days
+it may be away: until then MVD shows when it was last seen and opens no case. Its checks have the same
+setting (`away_days`, see [monitoring](monitoring.md#health-of-a-machine)). Without it a machine is
+silent after a quarter of an hour, as before.
 
 **A second token for the vault.** The machine's own token never reads the vault. Only a check that
 signs in to a device needs one: `--vault-token-file` names a second private file (also mode 0600)
