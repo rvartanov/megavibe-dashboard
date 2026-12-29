@@ -16,6 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from mvd_agent import cli
 from mvd_agent import devices as agent_devices
+from mvd_agent.checks.result import Previous
 from strong import strong_headers
 
 import mvd.ui
@@ -227,6 +228,55 @@ def test_becoming_personal_erases_all_that_was_measured(world: World, before: st
     assert kept(world, check) == 0
 
 
+@pytest.mark.parametrize("agents", ["people", "agents"])
+def test_a_problem_goes_by_mail_and_leaves_no_push(world: World, agents: str) -> None:
+    core = world.core
+    pushed: list[Any] = []
+    core.push.event = lambda *a, **k: pushed.append(a)  # type: ignore[method-assign,assignment]
+    core.settings.save("monitoring.notices.first", agents, by="operator")
+    world.see(ROUTER, name="gate")
+    world.do(ROUTER, "/add", kind="router")
+    for _ in range(4):
+        measured(world, "failed")
+        world.later(minutes=6)
+    service = Service(core)
+    registry = service.registry()
+    assert registry is not None
+    due = service.ledger.pending_notices()
+    assert due
+    if agents == "agents":
+        due, stories = service._agents_first(registry, world.clock[0], quiet=False)
+        assert due
+        assert stories == {}
+    assert service._push(registry, due, {})[1] == set()
+    assert pushed == []
+
+
+def test_mail_off_and_on_again(world: World) -> None:
+    for mac, address in ((ROUTER, "192.0.2.1"), (OTHER, "192.0.2.3")):
+        world.see(mac, address, name="gate")
+        assert world.do(mac, "/add", kind="router").json()["alert"]
+        for alert in (False, True, False):
+            assert world.do(mac, alert=alert).json()["alert"] is alert
+    registry = Service(world.core).registry()
+    assert registry is not None
+    assert not registry.systems
+
+
+def test_no_system_stays_when_its_check_was_removed_elsewhere(world: World) -> None:
+    world.see(ROUTER, name="gate")
+    world.do(ROUTER, "/add", kind="router", name="Thing of Robin")
+    Service(world.core).editor().remove_check(measured(world))
+    assert world.do(ROUTER, alert=True).json()["alert"]
+    registry = Service(world.core).registry()
+    assert registry is not None
+    assert len(registry.systems) == 1
+    Service(world.core).editor().remove_check(measured(world))
+    world.do(ROUTER, kind="phone")
+    registry = Service(world.core).registry()
+    assert registry is None or not registry.systems
+
+
 def test_an_unknown_kind_again_erases_too(world: World) -> None:
     world.see(ROUTER)
     world.do(ROUTER, "/add", kind="router")
@@ -289,6 +339,8 @@ def test_another_machine_cannot_change_a_line(world: World) -> None:
     assert len(world.list()["found"]) == 300
     line = world.one(ROUTER)
     assert (line["address"], line["name"], line["machine"]) == ("192.0.2.1", "gate", "server-a")
+    world.later(days=2)
+    assert world.see(ROUTER, "10.9.9.9").json() == {"stored": 0}  # it has a check
     world.agent = first
     assert world.see(OTHER, "192.0.2.3").json() == {"stored": 1}
 
@@ -411,6 +463,12 @@ def test_the_agent_reads_its_own_network_only() -> None:
     assert waited == []
     assert status(OTHER) == "failed"
     assert waited == [agent_devices.PATIENCE]
+    # Still gone: no second wait. Back, with a ping it blocks: what the last round brought up.
+    last = Previous(START, {"answers": 0.0})
+    for mac, status_now in ((OTHER, "failed"), (ROUTER, "healthy")):
+        raw = {"address": "192.168.7.9", "macs": [mac]}
+        assert agent_devices.measure(raw, START, last, runner, waited.append).status == status_now
+    assert len(waited) == 1
     # A ping that was answered says it now, whatever the age of the entry; but only for the
     # device that has the address.
     answers.add("192.168.7.3")

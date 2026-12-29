@@ -220,7 +220,8 @@ SCHEMA = Schema(
                 # Every check a device ever had, to erase what they measured.
                 """CREATE TABLE monitoring_device_check (
                     check_id TEXT PRIMARY KEY,
-                    device   TEXT NOT NULL
+                    device   TEXT NOT NULL,
+                    system   TEXT NOT NULL
                 ) STRICT, WITHOUT ROWID""",
             ),
         ),

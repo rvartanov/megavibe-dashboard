@@ -905,7 +905,8 @@ class Service:
                 and all(s is not None and dropped for _, _, s, dropped in notices)
             )
             # Not told yet, because the agents look first.
-            row["agents_first"] = first_agents and not sent
+            of_device = check is not None and check.type == DEVICE
+            row["agents_first"] = first_agents and not sent and not of_device
             row["held_until"] = None
             if (
                 waiting
@@ -1095,7 +1096,10 @@ class Service:
                     self.incident_closed(outcome.incident, actor, "recovered")
 
     def incident_closed(self, incident: Incident, actor: str, how: str) -> None:
-        registry = self.registry()
+        try:
+            registry = self.registry()
+        except RegistryError:
+            registry = None  # the incident is closed already, so this has to be told
         check = registry.checks.get(incident.check_id) if registry else None
         if check is not None and check.type == DEVICE:
             return
@@ -1313,6 +1317,10 @@ class Service:
                 for notice in due:
                     check = registry.checks.get(notice.check_id)
                     if check is None:
+                        continue
+                    if check.type == DEVICE:
+                        # By mail only: MVD keeps every push message, and could not erase it.
+                        complete = False
                         continue
                     name = registry.systems[check.system].name
                     asks = notice.id in stories and stories[notice.id].needs is not None

@@ -144,6 +144,7 @@ def _table(
 
 
 FRESH = 120  # seconds
+SINCE_LAST = 400  # more than the five minutes between two rounds
 PATIENCE = 8.0  # seconds; by then the kernel has asked for the hardware address and knows
 
 
@@ -156,7 +157,9 @@ def measure(
 ) -> Result:
     """The check type ``device``: does one added device answer. It counts under any of its
     hardware addresses, so also when the router gave it another address. One that blocks a ping
-    still tells its hardware address, a few seconds later."""
+    still tells its hardware address, a few seconds later. That is waited for once: while the last
+    answer was no, what the ping of the round before brought up counts, so that many dead devices
+    do not hold up the agent."""
     only(raw, {"address", "macs"})
     macs = raw.get("macs")
     if not isinstance(macs, list) or not macs:
@@ -165,7 +168,9 @@ def measure(
         )
     home = networks(runner)
     answered = ask([str(raw.get("address"))], home, runner)
-    for pause in (0.0, PATIENCE):
+    gone = previous is not None and previous.metrics.get("answers") == 0
+    fresh = SINCE_LAST if gone else FRESH
+    for pause in (0.0,) if gone else (0.0, PATIENCE):
         if pause:
             wait(pause)
         found = _table(home, answered, runner) if home else None
@@ -173,9 +178,9 @@ def measure(
             return Result(
                 "unknown", "The network could not be read", "Het netwerk kon niet worden gelezen"
             )
-        if any(str(mac) in found and found[str(mac)]["ago"] <= FRESH for mac in macs):
-            return Result("healthy", "It answers", "Het antwoordt")
-    return Result("failed", "It does not answer", "Het antwoordt niet")
+        if any(str(mac) in found and found[str(mac)]["ago"] <= fresh for mac in macs):
+            return Result("healthy", "It answers", "Het antwoordt", {"answers": 1.0})
+    return Result("failed", "It does not answer", "Het antwoordt niet", {"answers": 0.0})
 
 
 def collect(added: Iterable[str], runner: Runner = _run) -> list[dict[str, Any]] | None:

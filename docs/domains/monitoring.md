@@ -529,10 +529,11 @@ is started with `mvd-agent report --devices` (Linux only; it needs `ip`, `ping` 
 - **Found and added.** A found device is only listed, and forgotten after 30 days away. An added one says
   whether it answers and since when.
 - **More machines.** A line belongs to the machine that saw it first; another machine takes it over
-  only after a day of silence. A machine has at most 300 lines that were only found.
+  only after a day of silence, and never while it gives mail. A machine has at most 300 lines that were only found.
 - **Mail.** Per device: on for a router, off for the rest until somebody turns it on. With mail on it
   is a check of type `device`, with incidents, and its name shows on the page Monitoring too, also to
-  who has no right to this list. It makes no case for the agents: people get the mail at once.
+  who has no right to this list. It makes no case for the agents: people get the mail
+  at once, and only by mail, because MVD could not erase a push message.
 - **Personal devices.** Of a phone, another personal device and a device of an unknown kind only the
   last time it was seen is kept, also when it is added. It cannot give mail, because its incidents
   would say when somebody was at home. Making a device personal, or merging it with a personal one,

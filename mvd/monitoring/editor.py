@@ -376,13 +376,19 @@ class Editor:
         )
         return self._save(registry, check, None)
 
-    def add_device_check(self, system: str, via: str, device: str, interval: int) -> Check:
-        """The check of a device at home; only the list of those devices makes one."""
+    def add_device_check(
+        self, system: str, via: str, device: str, interval: int, had: Collection[str]
+    ) -> Check:
+        """The check of a device at home; only the list of those devices makes one. ``had``: the
+        ids of earlier ones, which never go to another device."""
         registry = self._current()
         if via not in self.machines():
             raise EditError("unknown_machine", "no agent of that machine reports here", "via")
         check = Check(
-            _free(f"{system}.device", lambda i: i in registry.checks or self.ledger.knows(i)),
+            _free(
+                f"{system}.device",
+                lambda i: i in registry.checks or i in had or self.ledger.knows(i),
+            ),
             system,
             "device",
             interval,

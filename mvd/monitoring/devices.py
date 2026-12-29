@@ -17,7 +17,8 @@ a new hardware address now and then cannot be recognised; the list says so and a
 two lines. What was not added and stays away is forgotten after :data:`FORGET_DAYS`.
 
 A line belongs to the machine that saw it first. Another machine only takes it over after
-:data:`TAKE_OVER` of silence, so one agent cannot change what another one reports.
+:data:`TAKE_OVER` of silence, and never while the line has a check, so one agent cannot change
+what another one reports.
 """
 
 from __future__ import annotations
@@ -122,7 +123,9 @@ class Devices:
                 else:
                     device_line = _device(known)
                     last = datetime.fromisoformat(device_line["last_seen"])
-                    if device_line["machine"] != machine and now - last <= TAKE_OVER:
+                    if device_line["machine"] != machine and (
+                        now - last <= TAKE_OVER or device_line["check_id"] is not None
+                    ):
                         continue
                     self._seen_again(conn, device_line, machine, address, item, seen)
                 stored += 1
@@ -351,14 +354,23 @@ class Devices:
             if rename and registry.systems[check.system].name != name:
                 editor.change_system(check.system, {"name": name})
             return
+        with self._store.transaction() as conn:
+            rows = conn.execute("SELECT check_id, device, system FROM monitoring_device_check")
+            had = [(str(c), str(d), str(s)) for c, d, s in rows]
+        for _, one, system_id in had:
+            if one == device["id"]:
+                self._tidy(system_id)  # its check was removed on the page of monitoring
         system = editor.add_system(name=name, kind="network", parent=None, by=by, at=self._now())
-        made = editor.add_device_check(system.id, device["machine"], device["id"], EVERY)
+        made = editor.add_device_check(
+            system.id, device["machine"], device["id"], EVERY, {c for c, _, _ in had}
+        )
         with self._store.transaction() as conn:
             conn.execute(
                 "UPDATE monitoring_device SET check_id = ? WHERE id = ?", (made.id, device["id"])
             )
             conn.execute(
-                "INSERT INTO monitoring_device_check VALUES (?, ?)", (made.id, device["id"])
+                "INSERT INTO monitoring_device_check VALUES (?, ?, ?)",
+                (made.id, device["id"], system.id),
             )
 
     def _unwatch(self, check_id: str) -> None:
@@ -366,27 +378,36 @@ class Devices:
         check = editor.registry().checks.get(check_id)
         if check is not None:
             editor.remove_check(check.id)
-            left = editor.registry()
-            if not any(c.system == check.system for c in left.checks.values()) and not any(
-                s.parent == check.system for s in left.systems.values()
-            ):
-                editor.remove_system(check.system)
+            self._tidy(check.system)
         with self._store.transaction() as conn:
             conn.execute(
                 "UPDATE monitoring_device SET check_id = NULL WHERE check_id = ?", (check_id,)
             )
+
+    def _tidy(self, system_id: str) -> None:
+        """The system that was made for a check goes with it, unless somebody hung more on it."""
+        editor = self._editor()
+        left = editor.registry()
+        if (
+            system_id in left.systems
+            and not any(c.system == system_id for c in left.checks.values())
+            and not any(s.parent == system_id for s in left.systems.values())
+        ):
+            editor.remove_system(system_id)
 
     def _erase(self, device_id: str) -> None:
         """Every check the device ever had goes, with all that it measured: also an open
         incident, which would otherwise hold it back."""
         with self._store.transaction() as conn:
             checks = conn.execute(
-                "SELECT check_id FROM monitoring_device_check WHERE device = ?", (device_id,)
+                "SELECT check_id, system FROM monitoring_device_check WHERE device = ?",
+                (device_id,),
             ).fetchall()
             conn.execute("DELETE FROM monitoring_device_check WHERE device = ?", (device_id,))
-        for (check_id,) in checks:
+        for check_id, system_id in checks:
             Ledger(self._store).forget(str(check_id))
             self._unwatch(str(check_id))
+            self._tidy(str(system_id))
 
 
 def _at_home(text: str) -> bool:
