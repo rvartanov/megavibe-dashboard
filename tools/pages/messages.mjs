@@ -52,13 +52,23 @@ try {
   await note.evaluate((field) => { field.closest("details")?.setAttribute("open", ""); });
   await note.fill("Half a note");
   await reply.focus();
-  const place = await reply.evaluate((field) => field.getBoundingClientRect().top);
+  // WebKit scrolls to what gets the focus a little later: wait until the page lies still.
+  const topOf = (field) => field.evaluate(async (el) => {
+    let before;
+    for (let same = 0; same < 5; before = el.getBoundingClientRect().top) {
+      await new Promise((done) => { setTimeout(done, 50); });
+      same = el.getBoundingClientRect().top === before ? same + 1 : 0;
+    }
+    return before;
+  });
+  const place = await topOf(reply);
   await say(there, ".mvd-conv-reply", "As an assistant: the photos are moved");
   await row(here, "the photos are moved").waitFor({ timeout: 15_000 });
   assert.equal(await reply.inputValue(), "Half an answer");
   assert.equal(await note.inputValue(), "Half a note");
   assert.equal(await reply.evaluate((field) => field === document.activeElement), true);
-  assert.ok(Math.abs(await reply.evaluate((field) => field.getBoundingClientRect().top) - place) < 3, "the answer stays in its place");
+  const placeNow = await topOf(reply);
+  assert.ok(Math.abs(placeNow - place) < 3, `the answer stays in its place: ${place} and now ${placeNow}`);
   assert.equal(await here.locator("#conv-status").innerText(), "New from assistant-a");
   // A pointer that lies still is nobody either, also when the page moves under it.
   const move = (screenX) => here.evaluate((x) => { window.dispatchEvent(new PointerEvent("pointermove", { screenX: x })); }, screenX);
