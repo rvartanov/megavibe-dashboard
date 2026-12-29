@@ -871,6 +871,20 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.core = core
+
+    # What the database cannot hold is a fault of the request, wherever it came in.
+    @app.exception_handler(UnicodeEncodeError)
+    async def half_character(request: Request, exc: UnicodeEncodeError) -> Response:
+        if not any("\ud800" <= c <= "\udfff" for c in exc.object[exc.start : exc.end]):
+            raise exc
+        return JSONResponse({"detail": "the text holds half a character"}, status_code=400)
+
+    @app.exception_handler(OverflowError)
+    async def number_too_large(request: Request, exc: OverflowError) -> Response:
+        if "SQLite INTEGER" not in str(exc):
+            raise exc
+        return JSONResponse({"detail": "a number is too large"}, status_code=400)
+
     app.state.mcp = mcp
 
     @app.middleware("http")

@@ -234,8 +234,8 @@ class Service:
     def readable(self, who: Principal) -> list[Conversation]:
         """The caller's conversations that a grant lets it read."""
         self._oversee(who)
-        allowed = self._core.permissions.allowed
-        return [c for c in self.store.mine(who) if allowed(who, READ, c.scope)]
+        may = self._core.permissions.answers(who)  # its grants are looked up once
+        return [c for c in self.store.mine(who) if may(READ, c.scope).mode is not None]
 
     def conversations(self, who: Principal) -> list[dict[str, Any]]:
         self._require_some(who, READ)

@@ -13,6 +13,7 @@ it is and only changes with ``mvd monitoring merge`` on the server.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import unicodedata
 from collections.abc import Callable, Collection, Mapping
@@ -140,6 +141,27 @@ def _fits(field: Field, value: object) -> bool:
     return isinstance(value, str) and _plain(value)
 
 
+def _reachable(name: str, value: object) -> bool:
+    """Whether an address could exist at all; other settings always pass."""
+    if not isinstance(value, str) or name not in ("url", "host"):
+        return True
+    host: str | None = value
+    if name == "url":
+        try:
+            parts = urlsplit(value)
+            host, _ = parts.hostname, parts.port
+        except ValueError:
+            return False
+        if any(c.isspace() for c in value):
+            return False
+    try:
+        ipaddress.ip_address((host or "").strip("[]").split("%", 1)[0])
+        return True
+    except ValueError:
+        # Labels of letters (of any language), digits, - and _, with a dot between them.
+        return bool(re.fullmatch(r"(?!-)[\w-]{1,63}(\.(?!-)[\w-]{1,63})*\.?", host or ""))
+
+
 def _plain(text: str) -> bool:
     lone = any(unicodedata.category(c) == "Cs" for c in text)
     return len(text) <= MAX_VALUE and not lone and not has_control(text)
@@ -184,6 +206,8 @@ def settings_of(
                 f"{name} must be from {field.minimum:g} to {field.maximum:g}",
                 name,
             )
+        if not _reachable(name, value):
+            raise EditError("wrong_kind", f"{name} is not an address", name)
         if name not in old and value == field.default:
             continue  # the form shows the default; saving it as it was changes nothing
         result[name] = value

@@ -191,6 +191,10 @@ class Conflict(TaskError):
     """The task changed since the version the request builds on, or is in the wrong state."""
 
 
+class Full(Conflict):
+    """No room for another open task."""
+
+
 def board_scope(name: str) -> str:
     return f"board:{name}"
 
@@ -766,7 +770,7 @@ class Tasks:
         if self.board(board).archived:
             raise Conflict("this board is archived")
         if count and self._open_count(conn, board) >= MAX_OPEN:
-            raise Conflict(f"a board holds at most {MAX_OPEN} open tasks")
+            raise Full(f"a board holds at most {MAX_OPEN} open tasks")
 
     @staticmethod
     def bottom(conn: sqlite3.Connection, board: str, status: str) -> int:

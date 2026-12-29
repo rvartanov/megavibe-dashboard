@@ -201,8 +201,11 @@ def test_the_agent_polls_and_reports_only_for_its_own_machine(
     assert "app.example.test" not in entry.target
     audited = len(core.audit.entries())
     # The same report again is a sign of life, not a change: no audit entry.
+    # Nor does it make every open page read its lists again.
+    mark = core.store.change_mark()
     again = client.post(f"{BASE}/agent/report", json=report(), headers=agent)
     assert again.json() == {"stored": True, "changed": False}
+    assert core.store.change_mark() == mark
     assert len(core.audit.entries()) == audited
     # The agent cannot read machines, routes or anything else.
     assert client.get(f"{BASE}/machines", headers=agent).status_code == 403

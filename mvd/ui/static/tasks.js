@@ -44,6 +44,7 @@ const still = (shown) => location.hash === shown;
 export function errorText(ctx, error) {
   const aboutFile = fileErrorText(ctx, error);
   if (aboutFile) return aboutFile;
+  if (error?.detail?.code === "full") return ctx.t("tasks.error.full");
   const key = { 202: "waits", 400: "refused", 403: "forbidden", 404: "not_found", 409: "changed", 422: "refused" }[error?.status];
   return ctx.t(`tasks.error.${key || "generic"}`);
 }

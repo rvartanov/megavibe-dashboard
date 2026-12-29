@@ -61,6 +61,7 @@ from mvd.tasks.store import (
     STATUSES,
     Board,
     Conflict,
+    Full,
     NotFound,
     Task,
     TaskError,
@@ -781,6 +782,9 @@ def _errors() -> Iterator[None]:
         yield
     except NotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+    except Full as exc:
+        problem = {"code": "full", "message": str(exc)}
+        raise HTTPException(status.HTTP_409_CONFLICT, problem) from None
     except Conflict as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     except TaskError as exc:

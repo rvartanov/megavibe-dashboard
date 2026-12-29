@@ -1,6 +1,10 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- The scripts of the pages travel packed, about a third of the size. Lists of conversations and the state of monitoring are read with far less work, and a machine that only says it is alive no longer makes every open page read its lists again.
+- De scripts van de pagina's gaan ingepakt over de lijn, ongeveer een derde van de grootte. Lijsten van gesprekken en de stand van de monitoring kosten veel minder werk, en een machine die alleen laat weten dat hij er nog is, laat open pagina's niet meer al hun lijsten opnieuw lezen.
+- A check on an address that cannot exist is refused when you save it, a full task board says that it is full, and odd input (half an emoji, a far too large number) is refused instead of causing a fault.
+- Een controle op een adres dat niet kan bestaan, wordt bij het opslaan geweigerd, een vol takenbord zegt dat het vol is, en vreemde invoer (een halve emoji, een veel te groot getal) wordt geweigerd in plaats van dat het een storing geeft.
 - The page of a machine shows its open ports. On a Mac that tells the agent nothing about them, they are read in another way, and the page says when only those of the agent's own user are known. Ports that could not be read show as such, no longer as none (#381).
 - De pagina van een machine toont de open poorten. Op een Mac die er niets over zegt tegen de agent, worden ze op een andere manier gelezen, en de pagina zegt erbij als alleen die van de eigen gebruiker van de agent bekend zijn. Poorten die niet te lezen waren, staan er ook zo bij en niet meer als geen (#381).
 - New page Devices at home: what is on the home network and has no agent, found by the agent of a machine that is started with `--devices`. You or an agent can add a device; it is then watched, and per device you choose whether a mail goes out when it does not answer. Of phones and other personal devices only the last time they were seen is kept. Nobody sees the page until they get the right for it by name.
