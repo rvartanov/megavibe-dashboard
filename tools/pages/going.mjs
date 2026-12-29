@@ -105,6 +105,58 @@ try {
   }
   await page.unrouteAll({ behavior: "wait" });
 
+  // A long list comes in parts, stays as long as it was made, and the keyboard goes on in it.
+  const made = Array.from({ length: 130 }, (_, n) => ({ path: `made-up-${n}`, title: `Page ${n}`, updated_at: "2026-01-02T03:04:05+00:00", updated_by: "robin" }));
+  await page.route(/\/api\/docs\/pages$/, (route) => route.fulfill({ json: { pages: made } }));
+  const listed = page.locator("section[aria-labelledby=wiki-pages] .mvd-routes > li");
+  await go(page, "#/docs");
+  await listed.first().waitFor();
+  assert.equal(await listed.count(), 50);
+  const more = page.locator("[data-more-rows=pages]");
+  assert.equal(await more.innerText(), "Show 50 more (80 left)");
+  await more.press("Enter");
+  assert.equal(await listed.count(), 100);
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "Page 50");
+  assert.equal(await more.innerText(), "Show 30 more (30 left)");
+  await go(page, "#/push");
+  await heading(page, "Notifications");
+  await page.goBack();
+  await listed.first().waitFor();
+  assert.equal(await listed.count(), 100);
+  await more.click();
+  assert.equal(await listed.count(), 130);
+  assert.equal(await more.count(), 0);
+  await page.unrouteAll({ behavior: "wait" });
+
+  // What a row can do works for the later ones too: close a case, see and put back a version.
+  const cases = Array.from({ length: 70 }, (_, n) => ({ id: `made-up-${n}`, kind: "alarm", subject: `check:made-up-${n}`, closed: false, opened_at: "2026-01-02T03:04:05+00:00", last: null }));
+  await page.route(/\/api\/concierge\/cases$/, (route) => route.fulfill({ json: { cases } }));
+  const steps = [];
+  await page.route(/\/api\/concierge\/cases\/.+\/close$/, (route) => { steps.push(route.request().url()); return route.fulfill({ json: {} }); });
+  await go(page, "#/concierge");
+  const last = page.locator("#case-made-up-60");
+  await page.locator("[data-more-rows=cases]").click();
+  await last.locator("summary").click();
+  await last.locator("textarea").fill("private words");
+  await last.locator("button[type=submit]").click();
+  await page.locator("#concierge-status").filter({ hasText: /./ }).waitFor();
+  assert.equal(steps.length, 1);
+  assert.match(steps[0], /made-up-60\/close$/);
+  assert.equal(new URL(page.url()).search, "");
+  const versions = Array.from({ length: 70 }, (_, n) => ({ version: 70 - n, created_at: "2026-01-02T03:04:05+00:00", author_name: "robin" }));
+  await page.route(/\/api\/docs\/history\?/, (route) => route.fulfill({ json: { versions } }));
+  await page.route(/\/api\/docs\/page\?/, (route) => route.fulfill({ json: { page: { path: "made-up", title: "Made up", version: 70 } } }));
+  await page.route(/\/api\/docs\/diff\?/, (route) => route.fulfill({ json: { diff: "+ a made-up line" } }));
+  await page.route(/\/api\/docs\/restore$/, (route) => { steps.push(route.request().postDataJSON().version); return route.fulfill({ json: {} }); });
+  await go(page, "#/docs?page=made-up&view=history");
+  await page.locator("[data-more-rows=versions]").click();
+  await page.locator("[data-diff='5'] summary").click();
+  await page.locator("[data-diff='5'] pre").filter({ hasText: "a made-up line" }).waitFor();
+  await page.locator("[data-restore='5']").click();
+  await page.locator("#wiki-status").filter({ hasText: /./ }).waitFor();
+  assert.equal(steps[1], 5);
+  await page.unrouteAll({ behavior: "wait" });
+
   // The session ends while somebody writes: signed in again, the text is there and is saved.
   await go(page, "#/docs?view=log");
   await page.locator("main details summary, main [aria-controls=wiki-log-new]").first().click();

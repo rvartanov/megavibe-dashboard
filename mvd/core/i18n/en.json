@@ -1427,6 +1427,7 @@
   "link.message": "Message",
   "link.page": "Wiki page",
   "link.resource": "Part of your systems",
+  "list.more": "Show {count} more ({left} left)",
   "log.about.approval": "An approval",
   "log.about.approval.some": "An approval",
   "log.about.board": "Board {name}",

@@ -5,6 +5,7 @@
 // the values) and the decision log, where a line can be added.
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
+import { longList } from "/static/long_list.js";
 import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 import { renderMarkdown } from "/static/markdown.js";
 import { showProposal, showProposals } from "/static/wiki_proposals.js";
@@ -153,7 +154,7 @@ async function showList(ctx, query) {
     <span>${esc(h.snippet)}</span>${where(h.path) ? `<span class="ds-muted">${esc(where(h.path))}</span>` : ""}</span></li>`;
   const results = found
     ? `<section aria-labelledby="wiki-hits"><h2 id="wiki-hits">${esc(t("docs.search.results", { query }))}</h2>
-      ${found.hits.length ? `<ul class="mvd-routes">${found.hits.map(hit).join("")}</ul>` : `<p class="ds-muted">${esc(t("docs.search.none"))}</p>`}</section>`
+      ${found.hits.length ? longList(t, "hits", found.hits.map(hit)) : `<p class="ds-muted">${esc(t("docs.search.none"))}</p>`}</section>`
     : "";
   ctx.main.innerHTML = `<h1>${esc(t("domain.docs"))}</h1>${tabs(ctx, "")}<p>${esc(t("docs.intro"))}</p>
     <form class="mvd-run mvd-vault-search" role="search" data-wiki-search>
@@ -163,7 +164,7 @@ async function showList(ctx, query) {
     ${results}
     <section aria-labelledby="wiki-pages"><h2 id="wiki-pages">${esc(t("docs.pages"))}</h2>
     ${addPanel({ id: "wiki-new", label: t("docs.new"), body: editorHtml(ctx, { isNew: true }) })}
-    ${list.pages.length ? `<ul class="mvd-routes">${list.pages.map(row).join("")}</ul>` : `<p class="ds-muted">${esc(t("docs.none"))}</p>`}</section>`;
+    ${list.pages.length ? longList(t, "pages", list.pages.map(row)) : `<p class="ds-muted">${esc(t("docs.none"))}</p>`}</section>`;
   bindAddPanels(ctx.main);
   ctx.main.querySelector("form[data-wiki-search]").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -228,7 +229,7 @@ async function showHistory(ctx, path) {
   };
   ctx.main.innerHTML = `<p><a href="${pageHref(path)}">${esc(t("docs.back_page", { title: page.title }))}</a></p>
     <h1>${esc(t("docs.history.title", { title: page.title }))}</h1>
-    <ul class="mvd-routes">${versions.map(row).join("")}</ul><p role="status" id="wiki-status"></p>`;
+    ${longList(t, "versions", versions.map(row))}<p role="status" id="wiki-status"></p>`;
   const status = ctx.main.querySelector("#wiki-status");
   for (const details of ctx.main.querySelectorAll("details[data-diff]")) {
     details.addEventListener("toggle", async () => {
@@ -399,7 +400,7 @@ async function showLog(ctx, kind, before) {
       <label class="ds-field"><span class="ds-label">${esc(t("docs.log.kind"))}</span>
       <select class="ds-select" name="kind">${["", ...KINDS].map((k) => option(k, kind)).join("")}</select></label>
       <button class="ds-btn" type="submit">${esc(t("docs.log.filter"))}</button></form>
-    ${lines.length ? `<ul class="mvd-routes">${lines.map(line).join("")}</ul>` : `<p class="ds-muted">${esc(t("docs.log.none"))}</p>`}
+    ${lines.length ? longList(t, "lines", lines.map(line)) : `<p class="ds-muted">${esc(t("docs.log.none"))}</p>`}
     ${older}`;
   bindAddPanels(ctx.main);
   ctx.main.querySelector("form[data-log-filter]").addEventListener("submit", (event) => {

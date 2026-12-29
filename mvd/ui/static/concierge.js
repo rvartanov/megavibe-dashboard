@@ -4,6 +4,7 @@
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { conciergeText, madeBy } from "/static/message_text.js";
 import { esc } from "/static/ds/js/nav.js";
+import { longList } from "/static/long_list.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import { aiBlock, bindAi, loadAi, lookForAnswer } from "/static/concierge_ai.js";
 import { bindCaseClose, casesSection, loadCases } from "/static/cases.js";
@@ -114,10 +115,10 @@ async function showList(ctx) {
     // The Concierge's queue (unread first) above the caller's own threads and a new one.
     const sorted = (queue || []).slice().sort((a, b) => (b.unread_by_concierge > 0) - (a.unread_by_concierge > 0));
     const queueBlock = queue === null ? "" : `<section aria-labelledby="concierge-queue"><h2 id="concierge-queue">${esc(t("concierge.page.queue"))}</h2>
-      ${sorted.length ? `<ul class="mvd-routes">${sorted.map((th) => threadRow(ctx, th, { showWho: true })).join("")}</ul>` : `<p class="ds-muted">${esc(t("concierge.page.queue_empty"))}</p>`}</section>`;
+      ${sorted.length ? longList(t, "queue", sorted.map((th) => threadRow(ctx, th, { showWho: true }))) : `<p class="ds-muted">${esc(t("concierge.page.queue_empty"))}</p>`}</section>`;
     body = `<p>${esc(t("concierge.page.intro"))}</p>${queueBlock}
       ${mine === null ? "" : `<section aria-labelledby="concierge-mine"><h2 id="concierge-mine">${esc(t("concierge.page.mine"))}</h2>
-      ${mine.length ? `<ul class="mvd-routes">${mine.map((th) => threadRow(ctx, th, { showWho: false })).join("")}</ul>` : `<p class="ds-muted">${esc(t("concierge.page.mine_empty"))}</p>`}
+      ${mine.length ? longList(t, "mine", mine.map((th) => threadRow(ctx, th, { showWho: false }))) : `<p class="ds-muted">${esc(t("concierge.page.mine_empty"))}</p>`}
       <details class="mvd-concierge-new-wrap"${draftOf(DRAFT) ? " open" : ""}><summary class="ds-btn">${esc(t("concierge.page.new_button"))}</summary>
       <form class="mvd-concierge-new"><label class="ds-field"><span class="ds-label">${esc(t("concierge.page.new"))}</span>
       <textarea class="ds-textarea" name="text" rows="3" maxlength="16000" required></textarea></label>

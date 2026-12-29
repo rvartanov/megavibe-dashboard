@@ -4,6 +4,7 @@
 // every interpolation goes through esc(), every text through ctx.t.
 // Plain ES module, no build step.
 import { esc } from "/static/ds/js/nav.js";
+import { longList } from "/static/long_list.js";
 import { figurePage } from "/static/brand.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 import { firstWaiting, foldRuns, groupConversations } from "/static/conversations_view.js";
@@ -96,7 +97,7 @@ const attentionItems = (json) =>
 
 function listGroups(ctx, groups) {
   return groups.map(({ key, conversations }) => `<section aria-labelledby="conv-${key}"><h2 id="conv-${key}">${esc(ctx.t(`communication.group.${key}`))}</h2>
-    <ul class="mvd-routes">${conversations.map((c) => conversationRow(ctx, c)).join("")}</ul></section>`).join("");
+    ${longList(ctx.t, key, conversations.map((c) => conversationRow(ctx, c)))}</section>`).join("");
 }
 
 // One action at a time: while a request is on its way its form or button is busy.

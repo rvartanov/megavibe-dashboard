@@ -36,6 +36,7 @@ import { showReception } from "/static/reception.js";
 import { bindPageTools } from "/static/page_tools.js";
 import { inBackground, keepLive } from "/static/live.js";
 import { CONCIERGE_DRAFT, endSession, keepDraft, pageFor, personHeader, somebodyElse, startAgain } from "/static/page_person.js";
+import { bindLongLists } from "/static/long_list.js";
 import { bindLeaving, moveTo } from "/static/leave.js";
 import { keepRelease, pageLeft, stepTaken } from "/static/new_release.js";
 import { loadWaiting, waitingCount } from "/static/waiting.js";
@@ -1075,6 +1076,7 @@ const account = bindAccountMenu({
   onLanguage: (code) => { if (code !== picked) chooseLanguage(code); },
   onSignOut: signOut,
 });
+bindLongLists(main, t);
 // A page that could not load is read again, also after the start itself failed.
 main.addEventListener("click", async (event) => {
   const button = event.target.closest("[data-load-again]");
