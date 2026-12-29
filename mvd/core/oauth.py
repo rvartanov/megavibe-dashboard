@@ -60,6 +60,10 @@ FETCH_TIMEOUT = 5.0
 FAILED_FETCH_SECONDS = 60.0
 MAX_FAILED_FETCHES = 1000
 MCP_RESOURCE_PATH = "/mcp"
+# What every connection gets: MCP, and keys it renews itself. What it may do there is in its role.
+MCP_SCOPE = "mcp"
+SCOPES = (MCP_SCOPE, "offline_access")
+SCOPE_TEXT = re.compile(r"[A-Za-z0-9._:/+-]{1,100}")
 VERIFIER = re.compile(r"[A-Za-z0-9._~-]{43,128}")
 CHALLENGE = re.compile(r"[A-Za-z0-9_-]{43}")
 CUSTOM_SCHEME = re.compile(r"[a-z][a-z0-9+-]*(\.[a-z0-9+-]+)+")
@@ -197,6 +201,9 @@ class Tokens:
 
     def to_json(self) -> dict[str, object]:
         return {
+            # Always said (RFC 6749 section 5.1): what a client asked for beside it, such as
+            # ``openid``, it did not get.
+            "scope": " ".join(SCOPES),
             "access_token": self.access_token,
             "token_type": "Bearer",
             "expires_in": self.expires_in,
@@ -534,8 +541,12 @@ class OAuth:
         code_challenge_method: str | None,
         state: str | None,
         resource: str | None,
+        scope: str | None = None,
     ) -> PendingRequest:
         """Check an authorization request and keep it for the person's decision.
+
+        ``scope`` never decides anything: the person picks what the connection may do.
+        What is asked and not given is logged, because a client can stop over it.
 
         Raises :class:`RequestError` when the client or redirect address is not
         trustworthy (shown to the person, never redirected), and :class:`OAuthError`
@@ -569,6 +580,10 @@ class OAuth:
             canonical_resource(issuer),
             issuer,
         )
+        asked = [s for s in (scope or "").split() if s not in SCOPES]
+        if asked:
+            shown = " ".join(s if SCOPE_TEXT.fullmatch(s) else "?" for s in asked[:10])
+            log.warning("OAuth client %r asks for scopes it does not get: %s", client.host, shown)
         with self._store.transaction() as conn:
             conn.execute("DELETE FROM oauth_request WHERE expires_at <= ?", (utc_now(),))
             conn.execute(

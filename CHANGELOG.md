@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- An AI service that connects now hears which scopes it got (`mcp offline_access`), and an address of its own for AI services no longer offers the scopes of signing in. This is meant to help ChatGPT, which stopped right after it got its key. The log on the machine says which scopes a service asked for in vain.
+- Een AI-dienst die verbinding maakt, hoort nu welke scopes hij kreeg (`mcp offline_access`), en een eigen adres voor AI-diensten biedt de scopes voor aanmelden niet meer aan. Dit is bedoeld om ChatGPT te helpen, dat stopte zodra het zijn sleutel had. In het logboek op de machine staat welke scopes een dienst tevergeefs vroeg.
 - A role with a right that MVD no longer has can be handed out again. When a role, a group or a connection is refused, the page says in your language which rights you miss, or that the name is taken. The page to connect an AI service suggests a name that is free.
 - Een rol met een recht dat MVD niet meer kent, is weer uit te delen. Wordt een rol, groep of koppeling geweigerd, dan zegt de pagina in jouw taal welke rechten je mist of dat de naam bezet is. De pagina om een AI-dienst te koppelen stelt een naam voor die vrij is.
 - A sign-out message that MVD has to send to a service again keeps the same `jti`. So the service can tell a repeat from a new sign-out, and does not end a sign-in made in the meantime (ADR 0005).

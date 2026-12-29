@@ -27,6 +27,8 @@ from mvd.core.identity import DEFAULT_TOKEN_DAYS, MAX_TOKEN_DAYS, Principal
 from mvd.core.oauth import (
     ACCESS_SECONDS,
     MCP_RESOURCE_PATH,
+    MCP_SCOPE,
+    SCOPES,
     OAuthError,
     RequestError,
     canonical_resource,
@@ -75,7 +77,9 @@ def challenge(core: Core, request: Request) -> str:
     """The ``WWW-Authenticate`` value of a refused MCP request: where to find out how to
     sign in (RFC 9728 section 5.1), when OAuth is on for this address."""
     issuer = issuer_of(core, request)
-    return f'Bearer resource_metadata="{resource_metadata_url(issuer)}"' if issuer else "Bearer"
+    if issuer is None:
+        return "Bearer"
+    return f'Bearer resource_metadata="{resource_metadata_url(issuer)}", scope="{MCP_SCOPE}"'
 
 
 def _need_issuer(core: Core, request: Request) -> str:
@@ -114,6 +118,7 @@ def public_router(core: Core) -> APIRouter:
                 "resource": canonical_resource(issuer),
                 "authorization_servers": [issuer],
                 "bearer_methods_supported": ["header"],
+                "scopes_supported": [MCP_SCOPE],
                 "resource_name": "MegaVibe Dashboard",
             },
             headers=CORS,
@@ -132,6 +137,7 @@ def public_router(core: Core) -> APIRouter:
                 "token_endpoint": issuer + TOKEN,
                 "registration_endpoint": issuer + REGISTER,
                 "revocation_endpoint": issuer + REVOKE,
+                "scopes_supported": list(SCOPES),
                 "response_types_supported": ["code"],
                 "grant_types_supported": ["authorization_code", "refresh_token"],
                 "code_challenge_methods_supported": ["S256"],
@@ -180,6 +186,7 @@ def public_router(core: Core) -> APIRouter:
                 code_challenge_method=query.get("code_challenge_method"),
                 state=state,
                 resource=query.get("resource"),
+                scope=query.get("scope"),
             )
         except RequestError as exc:
             # Never redirect to an address we cannot trust: say it here instead.
