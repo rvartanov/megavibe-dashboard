@@ -34,6 +34,7 @@ from mvd.core.i18n import DEFAULT_LANGUAGE, LANGUAGES
 from mvd.core.identity import Principal
 from mvd.core.permissions import Mode
 from mvd.core.settings import Kind, Setting, TopicStatus
+from mvd.core.settings import Source as SettingSource
 from mvd.core.taskport import TaskTurn
 
 READ = "concierge.ai.read"
@@ -53,12 +54,15 @@ MONTH = "concierge.ai.dollars_per_month"
 PER_HOUR = "concierge.ai.answers_per_hour"
 ALONE = "concierge.ai.alone"
 LANGUAGE = "concierge.ai.note_language"
-LEVEL = "medium"  # how much it thinks
+LEVEL = "concierge.ai.level"  # how much it thinks
 OFF = "off"
 ASKS, UNDOABLE = "asks", "undoable"  # what it does by itself (ADR 0023 decision 5)
 ANTHROPIC = "anthropic"
-# The two that this setting offers; the list of the provider itself comes with ADR 0029 step 2.
-MODELS = ("claude-opus-5-6", "claude-sonnet-5-6")
+OPENAI, COMPATIBLE = "openai", "compatible"
+PROVIDERS = (ANTHROPIC, OPENAI, COMPATIBLE)
+FIRST_MODEL = "claude-opus-5-6"  # until somebody picks one: of Anthropic, as from the start
+OWN = "own"  # as much as the model thinks by itself
+LEVELS = (OWN, "low", "medium", "high", "xhigh", "max")
 
 SETTINGS = (
     Setting(
@@ -67,7 +71,7 @@ SETTINGS = (
         "settings.concierge.provider",
         TOPIC,
         default=OFF,
-        choices=(OFF, ANTHROPIC),
+        choices=(OFF, *PROVIDERS),
         hint="settings.concierge.provider.hint",
     ),
     Setting(
@@ -77,15 +81,24 @@ SETTINGS = (
         TOPIC,
         env=("MVD_CONCIERGE_AI_ANTHROPIC_KEY_FILE",),
         hint="settings.concierge.anthropic_key.hint",
+        only=ANTHROPIC,
     ),
     Setting(
         MODEL,
-        Kind.CHOICE,
+        Kind.MODEL,
         "settings.concierge.model",
         TOPIC,
-        default=MODELS[0],
-        choices=MODELS,
+        default=FIRST_MODEL,
         hint="settings.concierge.model.hint",
+    ),
+    Setting(
+        LEVEL,
+        Kind.CHOICE,
+        "settings.concierge.level",
+        TOPIC,
+        default="medium",
+        choices=LEVELS,
+        hint="settings.concierge.level.hint",
     ),
     Setting(
         MONTH,
@@ -244,12 +257,12 @@ class Ai:
         return self._core.ai.port
 
     def choice(self) -> Choice:
-        return Choice(self._core.settings.text(PROVIDER), self._core.settings.text(MODEL), LEVEL)
-
-    def _key(self) -> str:
-        """The setting with the key of the chosen provider; empty when it was just turned off."""
-        provider = self.choice().provider
-        return "" if provider == OFF else self.port.key_setting(provider)
+        settings = self._core.settings
+        provider, level = settings.text(PROVIDER), settings.text(LEVEL)
+        model = settings.resolved(MODEL)
+        # The first model is one of Anthropic: at another provider somebody picks one.
+        picked = provider == ANTHROPIC or model.source is not SettingSource.DEFAULT
+        return Choice(provider, str(model.value) if picked else "", "" if level == OWN else level)
 
     def alone(self) -> str:
         """What it does with cases and tasks by itself: ``off``, ``asks`` or ``undoable``."""
@@ -268,8 +281,10 @@ class Ai:
 
     def missing(self) -> tuple[str, ...]:
         """The settings that still need something before it can work."""
-        key = self._key()
-        return () if not key or self._core.settings.resolved(key).present else (key,)
+        choice = self.choice()
+        if choice.provider == OFF:  # just now
+            return ()
+        return self.port.missing(choice.provider) + (() if choice.model else (MODEL,))
 
     def ready(self) -> Ready | None:
         if not self.on() or self.stopped() is not None:
@@ -322,11 +337,8 @@ class Ai:
     # -- the key -----------------------------------------------------------------------
 
     def _about_key(self) -> str:
-        key = self._key()
-        if not key:
-            return ""
-        saved = self._core.settings.resolved(key).set_at or "server"
-        return f"{saved} {self._core.settings.text(MODEL)}"
+        choice = self.choice()
+        return "" if choice.provider == OFF else self.port.about(choice)
 
     def key_code(self) -> str:
         """What the provider said about this key and this model; empty when it takes them, or

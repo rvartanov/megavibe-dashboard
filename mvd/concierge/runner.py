@@ -1143,7 +1143,9 @@ class _Work:
                 self.ai.settle(cost, 0)
             self.ai.key_said(self.ready.about, exc.code)
             raise Ended("failed", f"concierge.ai.error.{exc.code}") from None
-        self.ai.settle(cost, answer.cost, answer.input_tokens, answer.output_tokens)
+        # Without a count of the provider the most it can have cost stays counted.
+        if answer.cost is not None:
+            self.ai.settle(cost, answer.cost, answer.input_tokens, answer.output_tokens)
         self.ai.key_said(self.ready.about, "")
         return answer
 

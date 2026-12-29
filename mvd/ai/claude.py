@@ -6,9 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import queue
 import threading
-import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -16,7 +14,8 @@ from typing import Any
 import anthropic
 import httpx2
 
-from mvd.core.aiport import Answer, ModelError, Stopped, as_given
+from mvd.ai.patience import patiently
+from mvd.core.aiport import Answer, Listed, ModelError, as_given
 
 # At DEBUG these write the whole request, so the conversation, to the log.
 for _name in ("anthropic", "httpx2"):
@@ -25,7 +24,6 @@ for _name in ("anthropic", "httpx2"):
 ADDRESS = "https://api.anthropic.com"
 OPUS = "claude-opus-5-6"
 SONNET = "claude-sonnet-5-6"
-MODELS = (OPUS, SONNET)
 # When the provider's safety check declines a request, the provider itself runs it on another
 # of its models; which one depends on why.
 BETAS = ("server-side-fallback-2026-07-01",)
@@ -33,6 +31,7 @@ MAX_TOKENS = 16_000
 SECONDS = 300.0  # for one request, start to end
 PATIENCE = 60.0  # without a word from the provider
 CHECK_PATIENCE = 5.0  # the server may have to stop meanwhile
+LIST_PATIENCE = 15.0
 LOOK_AGAIN = 1.0  # how often is looked whether a running request must stop
 
 # Replaced in tests; None is the real network.
@@ -42,7 +41,7 @@ TRANSPORT: httpx2.BaseTransport | None = None
 @dataclass(frozen=True)
 class Price:
     """Millionths of a dollar per token (so: dollars per million tokens). From the provider's
-    price list, checked on 22-12-2026."""
+    price list, checked on 29-12-2026."""
 
     input: float
     output: float
@@ -51,8 +50,17 @@ class Price:
 
 
 PRICES: Mapping[str, Price] = {
+    "claude-fable-5-2": Price(8, 40, 10, 0.2),
+    "claude-fable-5-1": Price(10, 50, 12.5, 0.25),
+    "claude-fable-5": Price(10, 50, 12.5, 1),
     OPUS: Price(4, 20, 5, 0.2),
+    "claude-opus-5-5": Price(4, 20, 5, 0.2),
+    "claude-opus-5": Price(5, 25, 6.25, 0.5),
     SONNET: Price(2, 10, 2.5, 0.1),
+    "claude-sonnet-5-5": Price(2, 10, 2.5, 0.1),
+    "claude-sonnet-5": Price(2, 10, 2.5, 0.2),
+    # Its price for a long request; a short one costs a fifth of it.
+    "claude-haiku-5-5": Price(0.5, 2.5, 0.625, 0.05),
 }
 # A model without a price here (a fallback): the highest price the provider asks for one.
 OTHER = Price(10, 50, 12.5, 1)
@@ -90,6 +98,8 @@ def _cost(usage: Any, model: str) -> tuple[int, int, int]:
 
 
 def _code(exc: anthropic.APIStatusError) -> str:
+    if exc.status_code == 400 and "effort" in str(exc.message):
+        return "level_refused"
     if exc.status_code in (401, 403):
         return "key_refused"
     if exc.status_code in (402, 429, 529):
@@ -112,46 +122,25 @@ def ask(
     """One answer of the model. ``last``: it may not ask for another tool. ``may_go_on`` is asked
     every second, also while the provider is silent; at a no nobody waits for the answer any more
     (:class:`Stopped`). The request runs in a thread of its own that only does the network."""
-    request = {
+    request: dict[str, Any] = {
         "model": model,
         "max_tokens": MAX_TOKENS,
         "betas": list(BETAS),
         "fallbacks": "default",
-        "output_config": {"effort": level},
         "cache_control": {"type": "ephemeral"},
         "system": list(system),
         "tools": list(tools),
         "tool_choice": {"type": "none"} if last else {"type": "auto"},
         "messages": as_given(messages, by),
     }
-    done: queue.Queue[Answer | ModelError] = queue.Queue(1)
-    given_up = threading.Event()
-
-    def run() -> None:
-        try:
-            done.put(_request(key, request, by, given_up))
-        except ModelError as exc:
-            done.put(exc)
-        except Exception:  # noqa: BLE001 (its text could hold the conversation)
-            done.put(ModelError("provider_failed"))
-
-    end = time.monotonic() + SECONDS
-    threading.Thread(target=run, name="ai-anthropic", daemon=True).start()
-    try:
-        while True:
-            try:
-                got = done.get(timeout=LOOK_AGAIN)
-            except queue.Empty:
-                if time.monotonic() > end:
-                    raise ModelError("provider_unreachable") from None
-                if not may_go_on():
-                    raise Stopped from None
-                continue
-            if isinstance(got, ModelError):
-                raise got
-            return got
-    finally:
-        given_up.set()
+    if level:  # else as much as the model does by itself
+        request["output_config"] = {"effort": level}
+    return patiently(
+        lambda given_up: _request(key, request, by, given_up),
+        may_go_on,
+        seconds=SECONDS,
+        look_again=LOOK_AGAIN,
+    )
 
 
 def check(key: str, model: str) -> str:
@@ -168,6 +157,29 @@ def check(key: str, model: str) -> str:
     except (ValueError, TypeError):
         return "key_refused"  # it cannot even be in a header
     return ""
+
+
+def models(key: str) -> list[Listed]:
+    """The models of the provider now, with how much each can be told to think."""
+    try:
+        with _client(key, httpx2.Timeout(LIST_PATIENCE)) as client:
+            found = list(client.models.list(limit=100))
+    except anthropic.APIStatusError as exc:
+        raise ModelError(_code(exc), free=True) from None
+    except (anthropic.AnthropicError, httpx2.HTTPError):
+        raise ModelError("provider_unreachable", free=True) from None
+    except (ValueError, TypeError):
+        raise ModelError("key_refused", free=True) from None
+    return [Listed(m.id, m.display_name or m.id, _levels(m)) for m in found]
+
+
+def _levels(model: Any) -> tuple[str, ...]:
+    effort = getattr(getattr(model, "capabilities", None), "effort", None)
+    return tuple(
+        level
+        for level in ("low", "medium", "high", "xhigh", "max")
+        if getattr(getattr(effort, level, None), "supported", False)
+    )
 
 
 @contextlib.contextmanager

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from mvd.ai import web
+from mvd.ai.layer import SETTINGS as LAYER_SETTINGS
 from mvd.ai.layer import Layer
 from mvd.ai.voice import ACTION as VOICE
 from mvd.ai.voice import SCHEMA, SETTINGS, Voice
@@ -41,7 +42,7 @@ DOMAIN = Domain(
     packages=PACKAGES,
     schemas=(SCHEMA,),
     router=web.router,
-    settings=SETTINGS,
+    settings=(*SETTINGS, *LAYER_SETTINGS),
     setup=setup,
     microphone=microphone,
     ai_port=lambda core: Layer(core.settings),

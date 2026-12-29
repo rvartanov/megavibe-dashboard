@@ -69,6 +69,7 @@ function sourceText(ctx, s) {
     return s.set_by ? t("settings.source.saved_by", { when, name: s.set_by }) : t("settings.source.saved", { when });
   }
   if (!s.editable) return t("settings.source.deploy");
+  if (s.kind === "model") return ""; // its default belongs to one provider
   // The default shown in words, also when the field is empty (a placeholder is easy to miss).
   const fallback = s.default;
   // A choice that stands on its default already shows it.
@@ -117,7 +118,7 @@ function shownValue(ctx, s) {
 
 function inputHtml(ctx, s, id, describedBy = "") {
   const { t } = ctx;
-  const value = s.source === "saved" ? s.value : "";
+  const value = s.source === "saved" || s.kind === "model" ? s.value : "";
   const placeholder = s.default !== null && s.default !== undefined ? String(s.default) : "";
   const described = describedBy ? ` aria-describedby="${describedBy}"` : "";
   if (s.kind === "choice") {
@@ -163,6 +164,68 @@ function invalidHtml(ctx, s) {
   return `<span class="ds-status ds-status--danger">${iconSvg("octagon-alert", { size: 16 })}${esc(ctx.t("settings.value.invalid"))}</span>`;
 }
 
+// A field that only counts with one provider shows once that one is chosen on the same card.
+const onlyFor = (s) => (s.only ? ` data-only="${esc(s.only)}"` : "");
+function showChosen(form) {
+  const chosen = new Set([...form.querySelectorAll('[data-kind="choice"] select')].map((select) => select.value));
+  for (const field of form.querySelectorAll("[data-only]")) {
+    field.hidden = !chosen.has(field.dataset.only);
+    // What is not shown is not asked for and not saved.
+    for (const input of field.querySelectorAll("input, select")) {
+      if (field.hidden && !input.disabled) { input.disabled = true; input.dataset.off = ""; }
+      else if (!field.hidden && input.dataset.off !== undefined) { input.disabled = false; delete input.dataset.off; }
+    }
+  }
+}
+
+// The models of the provider that is chosen, from its own list. Without a list the name is typed.
+async function fillModels(ctx, field) {
+  const { t, json } = ctx;
+  const form = field.closest("form");
+  const provider = form?.querySelector('[data-key$=".provider"] select')?.value;
+  const said = field.querySelector("[data-models]");
+  if (!provider || !said) return;
+  const goes = form.querySelector("[data-goes]");
+  goes.textContent = provider === "off" ? "" : t(`settings.goes.${provider}`);
+  field.dataset.asked = provider;
+  said.textContent = provider === "off" ? "" : t("settings.model.loading");
+  if (provider === "off") return;
+  let answer = { models: [], why: "no_list" };
+  try {
+    answer = await json(`/api/ai/models?provider=${encodeURIComponent(provider)}`);
+  } catch (error) {
+    if (error.signin) return void ctx.signin();
+  }
+  if (!field.isConnected || field.dataset.asked !== provider) return;
+  const input = field.querySelector('[name="value"]');
+  const was = input.dataset.was || "";
+  const now = input.value || was;
+  const fresh = document.createElement(answer.models.length ? "select" : "input");
+  fresh.className = answer.models.length ? "ds-select" : "ds-input";
+  Object.assign(fresh, { id: input.id, name: "value" });
+  fresh.dataset.was = was;
+  if (answer.models.length) {
+    const known = answer.models.some((m) => m.id === now);
+    const saved = form.querySelector('[data-key$=".provider"] select').dataset.was === provider;
+    // The model of another provider is no choice here.
+    const first = known ? "" : now && saved ? `<option value="${esc(now)}">${esc(t("settings.model.not_listed", { name: now }))}</option>` : `<option value="">${esc(t("settings.model.pick"))}</option>`;
+    fresh.innerHTML = first + answer.models.map((m) => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join("");
+    fresh.value = known || saved ? now : "";
+  } else {
+    Object.assign(fresh, { type: "text", maxLength: 200, autocomplete: "off", spellcheck: false, value: now });
+  }
+  const focused = input === document.activeElement;
+  input.replaceWith(fresh);
+  if (focused) fresh.focus({ preventScroll: true });
+  const levels = () => {
+    const can = answer.models.find((m) => m.id === fresh.value)?.levels || [];
+    for (const option of form.querySelectorAll('[data-key$=".level"] option')) option.disabled = can.length > 0 && option.value !== "own" && !can.includes(option.value);
+  };
+  levels();
+  fresh.addEventListener("change", levels);
+  said.textContent = answer.models.length ? "" : t(["no_key", "no_address"].includes(answer.why) ? "settings.model.save_first" : answer.why === "key_refused" ? "settings.status.concierge.key_refused" : "settings.model.no_list");
+}
+
 function fieldHtml(ctx, s, may, secrets, clears) {
   const { t } = ctx;
   const id = `setting-${s.key.replace(/[^a-z0-9]/g, "-")}`;
@@ -177,19 +240,19 @@ function fieldHtml(ctx, s, may, secrets, clears) {
     const value = s.invalid ? invalidHtml(ctx, s) : `<strong>${esc(shown)}</strong>`;
     // "Set on the server" once, not as the value and again as where it comes from.
     const where = !s.invalid && shown === from ? "" : ` ${source}`;
-    return `<div class="mvd-settings__field" data-key="${esc(s.key)}"><p><span class="ds-label">${esc(t(s.label))}</span><br>
+    return `<div class="mvd-settings__field" data-key="${esc(s.key)}"${onlyFor(s)}><p><span class="ds-label">${esc(t(s.label))}</span><br>
       ${value}${where}</p>${hint}</div>`;
   }
   if (s.kind === "secret") {
     if (!secrets) {
-      return `<div class="mvd-settings__field" data-key="${esc(s.key)}"><p><span class="ds-label">${esc(t(s.label))}</span><br>
+      return `<div class="mvd-settings__field" data-key="${esc(s.key)}"${onlyFor(s)}><p><span class="ds-label">${esc(t(s.label))}</span><br>
         <strong>${esc(shownValue(ctx, s))}</strong> <span class="ds-muted">${esc(t("settings.secret.needs_vault"))}</span></p></div>`;
     }
     // In the card's own form: type a new one and Save. Empty keeps what is there (the server
     // refuses one of only spaces). While something is typed over a saved one, the field says
     // that Save replaces it: the old one cannot be read back.
     const state = s.present ? `${t("settings.secret.is_set")} ${from}`.trim() : t("settings.secret.not_set");
-    return `<div class="mvd-settings__field" data-key="${esc(s.key)}" data-kind="secret">
+    return `<div class="mvd-settings__field" data-key="${esc(s.key)}"${onlyFor(s)} data-kind="secret">
       <label class="ds-field" for="${id}"><span class="ds-label" id="${id}-name">${esc(t(s.label))}</span>
       <input class="ds-input" id="${id}" name="value" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" maxlength="16384" data-was=""${s.present ? ` aria-describedby="${id}-replaces"` : ""}>
       ${hint}<span class="ds-hint">${esc(state)}</span></label>
@@ -202,7 +265,7 @@ function fieldHtml(ctx, s, may, secrets, clears) {
     ? `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-clear aria-describedby="${id}-name">${esc(t("settings.reset"))}</button></div>`
     : "";
   if (s.kind === "people") {
-    return `<div class="mvd-settings__field" data-key="${esc(s.key)}" data-kind="people">
+    return `<div class="mvd-settings__field" data-key="${esc(s.key)}"${onlyFor(s)} data-kind="people">
       ${peopleHtml(ctx, s, id)}${hint}
       <p><span class="ds-muted">${esc(shownValue(ctx, s))}</span>${s.source === "default" ? "" : ` ${source}`}</p>${reset}${said}</div>`;
   }
@@ -210,8 +273,9 @@ function fieldHtml(ctx, s, may, secrets, clears) {
   const preview = clears
     ? `<p class="ds-hint mvd-settings__clears" id="${id}-clears">${iconSvg("triangle-alert", { size: 16 })}<span>${esc(t("settings.secret.clears"))}</span></p>`
     : "";
-  return `<div class="mvd-settings__field" data-key="${esc(s.key)}" data-kind="${esc(s.kind)}">
+  return `<div class="mvd-settings__field" data-key="${esc(s.key)}"${onlyFor(s)} data-kind="${esc(s.kind)}">
     <label class="ds-field" for="${id}"><span class="ds-label" id="${id}-name">${esc(t(s.label))}</span>${inputHtml(ctx, s, id, clears ? `${id}-clears` : "")}${hint}</label>
+    ${s.key.endsWith(".provider") ? '<p class="ds-hint" data-goes role="status"></p>' : ""}${s.kind === "model" ? '<p class="ds-hint" data-models role="status"></p>' : ""}
     ${preview}${source ? `<p>${source}</p>` : ""}${reset}${said}</div>`;
 }
 
@@ -325,6 +389,11 @@ function cardHtml(ctx, topic, rows, line, byKey, may, secrets, mayDns, clearing,
     ? `<form class="mvd-settings__form" data-save>${html(list)}<div class="mvd-settings__save"><button class="ds-btn ds-btn--primary" type="submit" aria-describedby="settings-${topic}">${esc(t("settings.save"))}</button>
       <p class="mvd-settings__said" role="status" aria-live="polite"></p></div></form>`
     : html(list));
+  // Who does it first, then what only that one needs.
+  if (rows.some((s) => s.only)) {
+    const place = (s) => (s.key.endsWith(".provider") ? 0 : s.only ? 1 : 2);
+    rows = [...rows].sort((a, b) => place(a) - place(b));
+  }
   const rest = rows.filter((s) => s.more);
   const fields = `${form(rows.filter((s) => !s.more))}${rest.length
     ? `<details class="mvd-mon-more" data-more${more ? " open" : ""}><summary>${esc(t("settings.more"))}</summary>${form(rest)}</details>` : ""}`;
@@ -480,6 +549,21 @@ export async function showSettings(ctx) {
     say(near, key || problemKey(error));
   };
 
+  // Which fields count, and which models there are, follows from the provider that is chosen.
+  for (const form of root.querySelectorAll("form[data-save]")) showChosen(form);
+  const models = (form) => { for (const field of form.querySelectorAll('[data-kind="model"]')) fillModels(ctx, field); };
+  root.addEventListener("change", (event) => {
+    const form = event.target.closest("form[data-save]");
+    if (!form || !event.target.closest('[data-kind="choice"]')) return;
+    showChosen(form);
+    if (event.target.closest('[data-key$=".provider"]')) models(form);
+  });
+  for (const fold of root.querySelectorAll("[data-fold]")) {
+    const once = () => { if (fold.open) { fold.removeEventListener("toggle", once); fold.querySelectorAll("form[data-save]").forEach(models); } };
+    fold.addEventListener("toggle", once);
+    once();
+  }
+
   // A new edit, or a value the browser refuses, makes an earlier result stale.
   root.addEventListener("input", (event) => {
     hush(event.target);
@@ -496,7 +580,7 @@ export async function showSettings(ctx) {
   const saveCard = async (form) => {
     const { topic } = form.closest("[data-topic]").dataset;
     const part = form.closest("[data-more]") ? "[data-more] " : "";
-    const fields = [...form.querySelectorAll("[data-kind]")];
+    const fields = [...form.querySelectorAll("[data-kind]")].filter((field) => !field.hidden);
     const changes = {};
     const passwords = {};
     for (const field of fields) {
