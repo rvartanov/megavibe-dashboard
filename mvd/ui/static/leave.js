@@ -9,6 +9,7 @@ export const leaveFreely = () => { freely = true; };
 // Every entry of this tab's history gets a number, so that a step back or forward is known by it
 // and can be undone. An address put in the place of another keeps its number.
 let here = 0;
+let address = ""; // of the page that stands there
 let replacing = false;
 /** Goes to another address without leaving this one in the history. */
 export function moveTo(address) {
@@ -24,6 +25,7 @@ function number() {
     history.replaceState({ mvd: here }, "");
   }
   replacing = false;
+  address = location.hash;
 }
 
 function question(t) {
@@ -75,7 +77,8 @@ export function bindLeaving({ t, unsaved, goesOn }) {
       return;
     }
     // Left over from quick steps that are undone already: this page stands there as it was.
-    if (event.isTrusted && to === here) {
+    // (Another address with the same number was put in its place: Safari keeps the number then.)
+    if (event.isTrusted && to === here && location.hash === address) {
       event.stopImmediatePropagation();
       return;
     }
@@ -88,7 +91,7 @@ export function bindLeaving({ t, unsaved, goesOn }) {
     event.stopImmediatePropagation();
     const back = new Promise((resolve) => { undone = resolve; }).then(() => { undone = null; });
     const steps = known ? to - here : 1;
-    const address = location.hash;
+    const wanted = location.hash;
     history.go(-steps);
     if (asking) return;
     asking = true;
@@ -97,7 +100,7 @@ export function bindLeaving({ t, unsaved, goesOn }) {
       await back;
       if (!go) return;
       allowed = true;
-      if (known) history.go(steps); else location.hash = address;
+      if (known) history.go(steps); else location.hash = wanted;
     });
   }, { capture: true });
 
