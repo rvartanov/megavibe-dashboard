@@ -57,6 +57,7 @@ from mvd.communication.conversations import (
     OldPage,
     TooMany,
     check_space,
+    hub_keys,
     scope_of,
     snippet,
 )
@@ -1055,6 +1056,11 @@ def router(core: Core) -> APIRouter:
             require_person(who, http, fresh=True)
         with _errors():
             return {"rule": service.change_rule(who, rule_id, change)}
+
+    @api.get("/hub-keys")
+    def old_hub_keys(who: CallerDep) -> dict[str, Any]:
+        """Who still holds a working key of the old hub (``/v0``), and when it was last used."""
+        return web_perform(core, who, "core.principal.read", lambda: hub_keys(core.store))
 
     @api.get("/inbox")
     def inbox(who: CallerDep) -> dict[str, Any]:

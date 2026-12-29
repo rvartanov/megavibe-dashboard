@@ -330,6 +330,15 @@ class Seed:
             pattern = f"security.{right}"
             self.core.permissions.grant(admin, by=admin, bootstrap=True, pattern=pattern)
         program = self.core.identities.add("program-a", Kind.AGENT)
+        with self.core.store.unit() as conn:  # keys of the old hub: one used, one never
+            conn.executemany(
+                "INSERT INTO comm_hub_token (id, hash, principal, label, created_at, last_used_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    ("t_1", "made-up-1", program.id, "old key", self.at(days=-60), self.at()),
+                    ("t_2", "made-up-2", program.id, "spare", self.at(days=-60), None),
+                ],
+            )
         self.core.permissions.grant(
             program, by=admin, bootstrap=True, pattern="security.secret.read", scope="vault:old"
         )

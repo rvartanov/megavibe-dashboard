@@ -177,8 +177,32 @@ SCHEMA = Schema(
                 " CHECK (oversees IN (0, 1))",
             ),
         ),
+        Migration(
+            4,
+            "when a hub token was last used",
+            ("ALTER TABLE comm_hub_token ADD COLUMN last_used_at TEXT",),
+        ),
     ),
 )
+
+
+def hub_keys(store: Store) -> dict[str, Any]:
+    """The old hub tokens that still work (never the token or its hash), the last used first.
+    ``since``: from when MVD keeps when one is used; before that nothing is known."""
+    with store.reading() as conn:
+        since = conn.execute(
+            "SELECT applied_at FROM mvd_schema WHERE schema_name = ? AND version = 4",
+            (SCHEMA.name,),
+        ).fetchone()
+        rows = conn.execute(
+            "SELECT t.id, t.label, p.id, p.name, t.created_at, t.expires_at, t.last_used_at"
+            " FROM comm_hub_token t JOIN principal p ON p.id = t.principal"
+            " WHERE t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)"
+            " AND p.active = 1 ORDER BY t.last_used_at IS NULL, t.last_used_at DESC, p.name, t.id",
+            (utc_now(),),
+        ).fetchall()
+    names = ("id", "label", "principal", "name", "created_at", "expires_at", "last_used_at")
+    return {"since": str(since[0]), "keys": [dict(zip(names, r, strict=True)) for r in rows]}
 
 
 class ConversationError(ValueError):

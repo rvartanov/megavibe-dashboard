@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- The page Who shows who still holds a working key of the old hub, and when each was last used. So you know who still has to move before the old address can close (#52).
+- De pagina Wie toont wie nog een werkende sleutel van de oude hub heeft, en wanneer elke sleutel voor het laatst is gebruikt. Zo weet je wie nog over moet voordat het oude adres dicht kan (#52).
 - When somebody else signs in to MVD in another tab of the same browser, a page that was still open for you does nothing under their name: MVD refuses it and the page starts again. Text you typed but did not send is not shown to them.
 - Logt iemand anders in bij MVD in een ander tabblad van dezelfde browser, dan doet een pagina die nog voor jou openstond niets onder diens naam: MVD weigert het en de pagina begint opnieuw. Tekst die je typte maar niet verstuurde, krijgt die ander niet te zien.
 - ChatGPT can connect to MVD again: an AI service that prefers another way to prove itself, but also lists the one MVD uses, is no longer refused as an "unknown client". The log on the machine says why MVD does refuse one.
