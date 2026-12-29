@@ -66,14 +66,20 @@ export function bindLeaving({ t, unsaved, goesOn }) {
   let undone = null; // called when the step that was not wanted yet is undone
   let allowed = false;
 
+  // A step that ends at the same address changes no address, so undoing goes by the step itself.
+  window.addEventListener("popstate", () => {
+    if (!undone) return;
+    // More steps were on their way: back again until this page is the one in the history.
+    const to = history.state?.mvd;
+    if (to === here) undone(); else history.go(Number.isInteger(to) ? here - to : -1);
+  });
+
   // First of all listeners, so nothing on the page hears of a step that is undone.
   window.addEventListener("hashchange", (event) => {
     const to = history.state?.mvd;
     const known = Number.isInteger(to);
     if (undone) {
       event.stopImmediatePropagation();
-      // More steps were on their way: back again until this page is the one in the history.
-      if (to === here) undone(); else history.go(known ? here - to : -1);
       return;
     }
     // Left over from quick steps that are undone already: this page stands there as it was.
@@ -100,6 +106,9 @@ export function bindLeaving({ t, unsaved, goesOn }) {
       await back;
       if (!go) return;
       allowed = true;
+      // Several quick steps can end at the address where this page is: then nothing changes, and
+      // the yes does not count for a later step.
+      window.addEventListener("popstate", () => setTimeout(() => { allowed = false; }, 200), { once: true });
       if (known) history.go(steps); else location.hash = wanted;
     });
   }, { capture: true });

@@ -211,7 +211,7 @@ async function showConversation(ctx, id, again = false) {
   if (focus) main.querySelector(`[data-request="${focus}"]`)?.scrollIntoView({ block: "center" });
   // Opening a conversation on its newest messages marks what it showed as read.
   if (messages.length && !before) {
-    json(`${API}/conversations/${encodeURIComponent(id)}/read`, { method: "POST", body: JSON.stringify({ up_to: messages[messages.length - 1].seq }) }).catch(() => {});
+    json(`${API}/conversations/${encodeURIComponent(id)}/read`, { method: "POST", body: JSON.stringify({ up_to: messages[messages.length - 1].seq }), aside: true }).catch(() => {});
   }
   const act = async (el, work, done) => {
     try {

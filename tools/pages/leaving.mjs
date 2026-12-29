@@ -169,6 +169,27 @@ try {
   await heading("Reception");
   assert.equal(await question.count(), 0);
 
+  // Two quick steps back that end at this same address: a yes goes on, and is none for later.
+  await go(LOG);
+  await field.waitFor({ state: "attached" });
+  await go("#/push");
+  await heading("Notifications");
+  await go(LOG);
+  await field.waitFor({ state: "attached" });
+  await write("Still not saved");
+  await page.evaluate(() => { history.back(); history.back(); });
+  await question.locator("[data-leave]").click();
+  await heading("Notifications");
+  await go(LOG);
+  await field.waitFor({ state: "attached" });
+  await write("And again");
+  await go("#/push");
+  await question.locator("[data-stay]").click();
+  assert.equal(await field.inputValue(), "And again");
+  await go("#/push");
+  await question.locator("[data-leave]").click();
+  await heading("Notifications");
+
   assert.deepEqual(problems, []);
   console.log(`${name} leaving a page: 0 problems`);
 } finally {
