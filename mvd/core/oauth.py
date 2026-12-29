@@ -63,7 +63,7 @@ MCP_RESOURCE_PATH = "/mcp"
 # What every connection gets: MCP, and keys it renews itself. What it may do there is in its role.
 MCP_SCOPE = "mcp"
 SCOPES = (MCP_SCOPE, "offline_access")
-SCOPE_TEXT = re.compile(r"[A-Za-z0-9 ._:/-]{1,300}")
+SCOPE_TEXT = re.compile(r"[A-Za-z0-9._:/+-]{1,100}")
 VERIFIER = re.compile(r"[A-Za-z0-9._~-]{43,128}")
 CHALLENGE = re.compile(r"[A-Za-z0-9_-]{43}")
 CUSTOM_SCHEME = re.compile(r"[a-z][a-z0-9+-]*(\.[a-z0-9+-]+)+")
@@ -582,8 +582,8 @@ class OAuth:
         )
         asked = [s for s in (scope or "").split() if s not in SCOPES]
         if asked:
-            shown = " ".join(asked[:10]) if SCOPE_TEXT.fullmatch(" ".join(asked[:10])) else "?"
-            log.warning("OAuth client %s asks for scopes it does not get: %s", client.host, shown)
+            shown = " ".join(s if SCOPE_TEXT.fullmatch(s) else "?" for s in asked[:10])
+            log.warning("OAuth client %r asks for scopes it does not get: %s", client.host, shown)
         with self._store.transaction() as conn:
             conn.execute("DELETE FROM oauth_request WHERE expires_at <= ?", (utc_now(),))
             conn.execute(

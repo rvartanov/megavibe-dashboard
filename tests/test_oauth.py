@@ -544,9 +544,9 @@ def test_known_scopes_and_strange_ones_in_the_log(
 ) -> None:
     assert _authorize(client, scope="mcp offline_access").status_code == 303
     assert "asks for scopes" not in caplog.text
-    assert _authorize(client, scope="a\x1b[31m").status_code == 303
+    assert _authorize(client, scope="a\x1b[31m openid").status_code == 303
     assert "\x1b" not in caplog.text
-    assert "does not get: ?" in caplog.text
+    assert "does not get: ? openid" in caplog.text
 
 
 def test_registering_still_asks_for_a_client_without_a_secret(client: TestClient) -> None:

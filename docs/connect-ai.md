@@ -279,8 +279,8 @@ On the public address the proxy opens only what a client needs:
 
 `/oauth/authorize` sends the browser on to the consent page on the `--consent-origin`
 address, where your passkey works; the request keeps the public address as its issuer, so
-the codes and tokens are valid there and only there. When there is one such address, its
-`/.well-known/openid-configuration` leaves out `scopes_supported`: people do not sign in there, and an
+the codes and tokens are valid there and only there. An address
+that sends people on like this answers `/.well-known/openid-configuration` too, but leaves out `scopes_supported`: people do not sign in there, and an
 AI service that reads it would ask for `openid`.
 
 ## A public entrance (ADR 0013)
