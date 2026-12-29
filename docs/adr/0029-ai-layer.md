@@ -63,12 +63,20 @@ nobody answers. Whoever has a plan elsewhere or a model of their own cannot use 
      runs, with a fixed version, under a system user of its own: started per request by systemd, in a sandbox, with no access to MVD's data
      and a network that reaches only the provider. It is signed in once with a token for that user. The plan is for the maintainer alone.
      Installing it is a step at the machine that the maintainer approves separately.
-   - *Muse* only answers questions; it does nothing in MVD. Its tools belong to a paired device and not to a chat, so MVD could not see for
-     whom a call is, and could not keep it within the rights of the one who asks. MVD offers it no tools at all. The page says so, and that
-     Muse has its own memory and tools, that no model or level can be chosen, and that its use is unknown.
-     Each conversation in MVD gets a side chat of its own; MVD picks its number and begins it with a line that says what it is for. Whoever
-     prefers one existing side chat for a function can choose it. MVD never writes in the main chat unseen, and an answer counts only when it
-     belongs to the message MVD sent there. A message of which nobody knows whether it arrived is not sent again. Muse is never a fallback.
+   - *Muse* is a choice for the Concierge and other functions, also as the fallback. It takes no functions of MVD: its tools belong to a paired
+     device and not to a chat. So MVD writes the tools it offers in the question, and Muse answers in one fixed form which one it wants. MVD
+     checks that form strictly, runs the tool itself with exactly the rights and approvals of the Concierge, and sends the result back. What
+     does not fit exactly is not run. **This part waits for a trial** that shows whether Muse keeps to the form; if not, Muse only answers.
+     *The side chat* is a setting that the maintainer makes: a new one, with a name that MVD keeps (the Muse app does not show it), or one that
+     exists. MVD can list only the chats it knows; another is entered by its number. The choice never changes by itself, not after a restart,
+     an update or a fault. Without one Muse cannot be used, and MVD does not make one silently. MVD looks first whether the chat is still
+     there, because an unknown number would make a new one; if it is gone, nothing is sent and the maintainer is asked to choose. Never the main chat.
+     *One question at a time* goes to a side chat, for an answer does not say which question it belongs to. A message of which nobody knows
+     whether it arrived is not sent again to Muse. Another model may take the question over while MVD has not done anything for it yet.
+     *What the page says at the choice:* questions and what the Concierge found go to Meta and stay in the side chat; Muse can remember in one
+     conversation what was said in another; its use is unknown and it picks the model itself. MVD asks it to leave its own tools alone but
+     cannot enforce that, and text from outside in what was found could lead it to use them on the paired device. "Stop waiting" does not stop
+     the work there.
      The terms allow personal, non-commercial use.
 
 ### Choosing

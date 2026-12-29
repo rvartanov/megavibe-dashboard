@@ -64,12 +64,20 @@ Wie elders een abonnement heeft of een eigen model draait, kan dat niet gebruike
      machine waar MVD draait, met een vaste versie, onder een eigen systeemgebruiker: per vraag gestart door systemd, in een afgesloten omgeving,
      zonder toegang tot de gegevens van MVD en met een netwerk dat alleen bij de dienst komt. Het wordt één keer ingelogd met een token voor die
      gebruiker. Het abonnement is alleen voor de beheerder. Installeren is een stap op de machine die de beheerder apart goedkeurt.
-   - *Muse* beantwoordt alleen vragen en doet niets in MVD. Tools horen daar bij een gekoppeld apparaat en niet bij een chat. MVD kan dus niet zien
-     voor wie een aanroep is, en die niet binnen de rechten van de vrager houden. MVD biedt Muse daarom geen tools aan. De pagina zegt dat, en ook
-     dat Muse een eigen geheugen en eigen gereedschap heeft, dat er geen model of niveau te kiezen is en dat het verbruik onbekend is.
-     Elk gesprek in MVD krijgt een eigen zijchat; MVD kiest het nummer en begint met een regel die zegt waar de chat voor is. Wie voor een functie
-     liever één bestaande zijchat gebruikt, kan die kiezen. MVD schrijft nooit ongemerkt in de hoofdchat, en een antwoord telt alleen als het hoort
-     bij het bericht dat MVD daar stuurde. Een bericht waarvan niemand weet of het aankwam, gaat niet nog eens. Muse is nooit een terugval.
+   - *Muse* is te kiezen voor de Concierge en andere functies, ook als terugval. Het neemt geen functies van MVD aan: tools horen daar bij een
+     gekoppeld apparaat en niet bij een chat. MVD zet de tools die het aanbiedt daarom in de vraag, en Muse antwoordt in één vaste vorm welke het
+     wil. MVD controleert die vorm streng, voert de tool zelf uit met precies de rechten en goedkeuringen van de Concierge, en stuurt de uitkomst
+     terug. Wat niet exact past, wordt niet uitgevoerd. **Dit deel wacht op een proef** of Muse zich aan de vorm houdt; zo niet, dan antwoordt Muse alleen.
+     *De zijchat* is een instelling die de beheerder maakt: een nieuwe, met een naam die MVD bewaart (de Muse-app toont die niet), of een die al
+     bestaat. MVD kan alleen de chats noemen die het kent; een andere vul je in met het nummer. De keuze verandert nooit vanzelf, ook niet na een
+     herstart, een update of een fout. Zonder zijchat is Muse niet te gebruiken, en MVD maakt er niet stil een. MVD kijkt eerst of de chat nog
+     bestaat, want een onbekend nummer zou een nieuwe maken; is hij weg, dan gaat er niets heen en kiest de beheerder een andere. Nooit de hoofdchat.
+     *Eén vraag tegelijk* gaat naar een zijchat, want een antwoord zegt niet bij welke vraag het hoort. Een bericht waarvan niemand weet of het
+     aankwam, gaat niet nog eens naar Muse. Een ander model mag de vraag overnemen zolang MVD er nog niets voor heeft gedaan.
+     *Wat de pagina bij de keuze zegt:* vragen en wat de Concierge vond gaan naar Meta en blijven in de zijchat staan; Muse kan in het ene gesprek
+     nog weten wat in een ander is gezegd; het verbruik is onbekend en Muse kiest zelf het model. MVD vraagt het om eigen gereedschap niet te
+     gebruiken, maar kan dat niet afdwingen, en tekst van buiten in wat gevonden is kan het verleiden dat op het gekoppelde apparaat toch te doen.
+     "Niet meer wachten" stopt het werk daar niet.
      De voorwaarden staan persoonlijk, niet-commercieel gebruik toe.
 
 ### Kiezen
