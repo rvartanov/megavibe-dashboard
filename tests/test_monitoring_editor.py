@@ -796,7 +796,8 @@ def test_every_offered_setting_of_an_agent_type_is_one_its_rules_know() -> None:
         validate_check(Check("a", "a", name, 300, 2, needed, "server-a"))
         rules = inspect.getdoc(AGENT[name]) or ""
         for field in kind.fields:
-            if field.kind in ("int", "number"):
+            # Without a default it is a setting of MVD itself, not one of these rules.
+            if field.kind in ("int", "number") and field.default is not None:
                 assert re.search(rf"``{field.name}``\s+\({field.default}\)", rules), field.name
 
 

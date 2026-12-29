@@ -10,11 +10,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from mvd_agent import checks, cli, inventory, macos
+from mvd_agent import checks, cli, collect, inventory, macos
 from mvd_agent.checks import mac
 from mvd_agent.checks.result import Result
 
 NOW = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
+LOOKED = datetime(2026, 12, 28, 9, 0)
 GB = 1024**3
 VM_STAT = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
 Pages free:                               10000.
@@ -69,7 +70,15 @@ def test_a_missing_volume_is_failed(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("content", "status"),
     [
-        ({"LastRecommendedUpdatesAvailable": 0}, "healthy"),
+        ({"LastRecommendedUpdatesAvailable": 0, "LastSuccessfulDate": LOOKED}, "healthy"),
+        ({"LastRecommendedUpdatesAvailable": 0}, "unknown"),
+        (
+            {
+                "LastRecommendedUpdatesAvailable": 0,
+                "LastSuccessfulDate": LOOKED - timedelta(days=30),
+            },
+            "unknown",
+        ),
         (
             {
                 "LastRecommendedUpdatesAvailable": 1,
@@ -104,10 +113,21 @@ def test_protection_that_is_off_or_cannot_be_read() -> None:
         assert unread.status == "unknown"
     # Off outweighs unread, and an odd answer is not "on".
     assert measure("security", fake(**{**off, "spctl": None})).status == "degraded"
-    odd = {**ON, "csrutil": "System Integrity Protection status: unknown (Custom).\n"}
-    assert measure("security", fake(**odd)).status == "unknown"
+    for answer in (
+        "unknown (Custom).",
+        "enabled (Custom Configuration).\n\tKext Signing: disabled",
+    ):
+        odd = {**ON, "csrutil": f"System Integrity Protection status: {answer}\n"}
+        assert measure("security", fake(**odd)).status == "unknown"
     with pytest.raises(ValueError, match="accept_off"):
         measure("security", fake(**ON), accept_off=["Everything"])
+
+
+def test_an_answer_counts_whatever_the_exit_code() -> None:
+    script = "print('assessments disabled'); raise SystemExit(1)"
+    assert collect.said([sys.executable, "-c", script]) == "assessments disabled\n"
+    assert collect._run([sys.executable, "-c", script]) is None
+    assert mac.Checks().runner is collect.said
 
 
 def test_the_age_of_the_last_backup() -> None:

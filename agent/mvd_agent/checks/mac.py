@@ -9,16 +9,17 @@ import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from mvd_agent.checks.result import Fact, Previous, Result, only, rising
-from mvd_agent.collect import _run
+from mvd_agent.collect import said
 from mvd_agent.macos import Runner, read_plist
 
 DATA_VOLUME = "/System/Volumes/Data"
 UPDATES = Path("/Library/Preferences/com.apple.SoftwareUpdate.plist")
+LOOKED_WITHIN = timedelta(days=14)  # macOS looks for updates by itself every day or so
 VM_LINE = re.compile(r"^(.+?):\s+(\d+)\.?$", re.MULTILINE)
 
 # -- the machine ------------------------------------------------------------------------
@@ -48,7 +49,7 @@ def _judge(used: float, warn: float, fail: float) -> str:
     return "degraded" if used >= warn else "healthy"
 
 
-def updates(found: Mapping[str, Any] | None) -> Result:
+def updates(found: Mapping[str, Any] | None, now: datetime) -> Result:
     """Whether macOS found updates that are not installed yet; most of them need a restart."""
     count = None if found is None else found.get("LastRecommendedUpdatesAvailable")
     if found is None or type(count) is not int:
@@ -56,6 +57,14 @@ def updates(found: Mapping[str, Any] | None) -> Result:
             "unknown", "Waiting updates could not be read", "Wachtende updates zijn niet te lezen"
         )
     if count <= 0:
+        looked = found.get("LastSuccessfulDate")
+        # A plist holds its times in UTC, without saying so.
+        if type(looked) is not datetime or now - looked.replace(tzinfo=UTC) > LOOKED_WITHIN:
+            return Result(
+                "unknown",
+                "macOS has not looked for updates lately",
+                "macOS heeft de laatste tijd niet naar updates gezocht",
+            )
         return Result("healthy", "No update is waiting", "Er wacht geen update", {"waiting": 0.0})
     listed = found.get("RecommendedUpdates")
     names = [
@@ -89,7 +98,8 @@ SECURITY: dict[str, tuple[list[str], str, str]] = {
     ),
     "SIP": (
         ["/usr/bin/csrutil", "status"],
-        r"status: enabled\b",
+        # "enabled (Custom Configuration)" is partly off, so not this.
+        r"status: enabled\.?\s*$",
         r"status: disabled\b",
     ),
 }
@@ -122,7 +132,7 @@ def last_backup(answer: str | None) -> datetime | None:
 
 @dataclass(frozen=True)
 class Checks:
-    runner: Runner = _run
+    runner: Runner = said
     updates_file: Path = UPDATES
 
     def disk(self, raw: Mapping[str, Any], now: datetime, previous: Previous | None) -> Result:
@@ -165,7 +175,7 @@ class Checks:
 
     def reboot(self, raw: Mapping[str, Any], now: datetime, previous: Previous | None) -> Result:
         """Waiting updates, with the version and the time since the start as facts."""
-        result = updates(read_plist(self.updates_file))
+        result = updates(read_plist(self.updates_file), now)
         version = (self.runner(["/usr/bin/sw_vers", "-productVersion"]) or "").strip()
         if re.fullmatch(r"[0-9.]{1,20}", version):
             result.facts["macos"] = version

@@ -473,7 +473,9 @@ many addresses are blocked now and in 7 days (`monitoring.status.read`).
 - **A Mac** measures `disk`, `memory`, `load`, `ports`, `reboot`, `mac_security` and `time_machine`;
   another type is `unknown` there. `disk` with path `/` reads the data volume. `reboot` says that
   updates are waiting, with the version of macOS and the days since the start. macOS tells the time of
-  the last backup only to a program with Full Disk Access; without it `time_machine` is `unknown`.
+  the last backup only to a program with Full Disk Access, and maybe only while the backup disk is
+  connected; without that `time_machine` is `unknown`. `reboot` is `unknown` when macOS has not looked
+  for updates for 14 days.
 - **A machine that may be away.** Every check measured on a machine takes `away_days` (1 to 365), for
   a laptop that sleeps. Until that many days after the last result, silence is no problem and the last
   result still counts, with its own time. MVD does not send this setting to the agent. A problem in the last

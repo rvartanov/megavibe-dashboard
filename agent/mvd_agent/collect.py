@@ -27,13 +27,23 @@ TIMEOUT = 10
 
 
 def _run(argv: list[str]) -> str | None:
+    done = _done(argv)
+    return done.stdout if done is not None and done.returncode == 0 else None
+
+
+def said(argv: list[str]) -> str | None:
+    """What a program printed, also when its exit code only says what the answer was."""
+    done = _done(argv)
+    return None if done is None else done.stdout
+
+
+def _done(argv: list[str]) -> subprocess.CompletedProcess[str] | None:
     try:
-        done = subprocess.run(  # noqa: S603 - fixed argument lists, no shell
+        return subprocess.run(  # noqa: S603 - fixed argument lists, no shell
             argv, capture_output=True, text=True, timeout=TIMEOUT, check=False
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return done.stdout if done.returncode == 0 else None
 
 
 # -- Caddy ------------------------------------------------------------------------------

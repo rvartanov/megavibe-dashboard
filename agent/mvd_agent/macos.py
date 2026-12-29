@@ -76,7 +76,7 @@ def parse_lsof(text: str) -> dict[tuple[str, int], str]:
 def listeners(runner: Runner = _run) -> list[dict[str, Any]]:
     """Every listening port. Without root only the programs of the agent's own user are named,
     each by its own address: the same port on another address may be of somebody else."""
-    ports = parse_netstat(runner(["/usr/sbin/netstat", "-an", "-p", "tcp"]) or "")
+    ports = parse_netstat(runner(["/usr/sbin/netstat", "-anl", "-p", "tcp"]) or "")
     names = parse_lsof(runner(["/usr/sbin/lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-F", "cn"]) or "")
     return [
         {"bind": bind, "port": port, "process": names.get((bind, port))}
@@ -102,13 +102,12 @@ def parse_launchctl(text: str) -> dict[str, str]:
     """``launchctl list``: the process, the last exit code and the label. A program that is not
     running is only wrong when it ended with an error."""
     found = {}
+    fine = ("0", "-", "-15")  # -15: it was asked to stop
     for line in text.splitlines():
         words = line.split("\t")
         if len(words) == 3 and words[2] != "Label":
             pid, code, label = words
-            found[label] = (
-                "active" if pid.isdigit() else "inactive" if code in ("0", "-") else "failed"
-            )
+            found[label] = "active" if pid.isdigit() else "inactive" if code in fine else "failed"
     return found
 
 
