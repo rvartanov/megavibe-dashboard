@@ -77,8 +77,8 @@ keeps the formats replaceable.
    endpoint and asks for one audience, `service:<name>` or `role:<name>` for another agent.
    MVD checks, live: the assignment is active, the role (or entity) holds `core.service.use`
    on that audience (ADR 0005 decision 3), and the entity is not disabled. The answer is a
-   signed access token (RFC 9068 `at+jwt`) for that audience only, valid 5 minutes, carrying
-   only the service roles the maintainer mapped for it. The issue is audited (role, entity,
+   signed access token (RFC 9068 `at+jwt`) for that audience only, valid 5 minutes. It
+   says who comes, not what they may do there: the service decides that. The issue is audited (role, entity,
    audience); each use is the service's own business.
 4. **Services check offline; risky steps check live.** A service verifies the token with MVD's
    published keys (the key set of ADR 0005 decision 10, cached for at most 5 minutes), the

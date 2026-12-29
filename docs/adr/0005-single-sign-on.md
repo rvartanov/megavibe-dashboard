@@ -2,8 +2,7 @@
 
 - Status: proposed, 18-12-2026. Built: step 1 (OpenID Connect, service registry,
   `core.service.use`, back-channel sign-out) and step 2 (forward sign-in with the proxy
-  recipe), described in [docs/sso.md](../sso.md). Not built: service roles per service
-  (decision 3), the emergency door and runbook per service (decision 9), a post-quantum
+  recipe), described in [docs/sso.md](../sso.md). Not built: the emergency door and runbook per service (decision 9), a post-quantum
   signature (decision 10), and steps 3 and 4 (the pilot and the other services)
 - Builds on: [ADR 0001](0001-mvd-monorepo.md) decision 4 (one sign-in, owned by `core`),
   [ADR 0002](0002-connections.md) (connections), [ADR 0003](0003-roles-and-entities.md)
@@ -35,8 +34,10 @@ has its own login, its own passkeys and its own sign-out.
    `core.service.use` with scope `service:<name>`, granted like any other right: to a person, a
    group or a role (ADR 0003). Without it, MVD refuses at sign-in and the service never sees the
    person. A service learns only what it needs: a stable, per-service subject id (not the MVD
-   principal id), the display name, and the service roles the maintainer mapped for it. No
-   e-mail address unless the service cannot work without one.
+   principal id) and the display name. No e-mail address unless the service cannot work without
+   one. **What somebody may do inside a service is decided by the service itself** (changed
+   29-12-2026; before, MVD would pass on roles per service). MVD only says who it is and that
+   they may come in.
 4. **Forward sign-in for services without sign-in code.** For a web interface that has no
    OpenID Connect support, the estate proxy asks MVD before every request
    (`/api/core/forward-auth`, the proxy's forward-auth feature). MVD answers yes with an opaque
