@@ -651,6 +651,10 @@ class Ai:
             return True  # what costs nothing takes nobody's share
         if self.room_alone() < max(LOOK_ROOM, most):
             return False
+        return self.share_left()
+
+    def share_left(self) -> bool:
+        """Whether today's share of what it may spend by itself is not used up."""
         return self.spent(alone=True, today=True) < self.limit() // 2 // DAYS
 
     def end(self, job: Job, outcome: str) -> bool:

@@ -52,7 +52,7 @@ from mvd.concierge.ai import (
     Ai,
 )
 from mvd.concierge.threads import Threads
-from mvd.core.aiport import Choice, ModelError, Stopped
+from mvd.core.aiport import ModelError, Stopped
 from mvd.core.context import Core
 from mvd.core.i18n import translate
 from mvd.core.identity import Principal
@@ -447,17 +447,60 @@ def test_what_costs_nothing_takes_no_share_of_the_day(
 
 
 @pytest.mark.parametrize("content", [None, ""])
-def test_a_key_file_that_is_gone_is_no_key(
-    core: Core, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str | None
+def test_a_key_file_that_is_gone_is_said_and_asks_nobody(
+    core: Core,
+    maintainer: Principal,
+    fake: Callable[..., Fake],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    content: str | None,
 ) -> None:
     file = tmp_path / "gone.key"
     if content is not None:
         file.write_text(content)
         file.chmod(0o600)
-    for name in ("MVD_AI_OPENAI_KEY_FILE", "MVD_CONCIERGE_AI_ANTHROPIC_KEY_FILE"):
-        monkeypatch.setenv(name, str(file))
-    layer = Layer(core.settings)
-    for provider in ("openai", "anthropic"):
-        assert layer.source(Choice(provider, "any")) is None
-        with pytest.raises(ModelError, match="no_key"):
-            layer.models(provider)
+    monkeypatch.setenv("MVD_AI_OPENAI_KEY_FILE", str(file))
+    openai = OtherApi("openai")
+    monkeypatch.setattr(wire, "TRANSPORT", httpx.MockTransport(openai))
+    person = _with_fallback(core, maintainer, **{PROVIDER: "openai", MODEL: "gpt-6.2-sol"})
+    provider = fake(_answer("From the fallback."))
+    thread = _ask(core, person)
+    assert runner.run_once(core)
+    assert _said(core, thread) == ["From the fallback."]
+    assert len(provider.sent) == 1
+    assert Ai(core).status().reason == "settings.status.concierge.on_fallback"
+    core.settings.save(FALLBACK, "off", "person:maintainer")
+    thread = _ask(core, person)
+    assert runner.run_once(core)
+    assert _said(core, thread) == [translate("concierge.ai.error.key_refused", "en")]
+    ai = Ai(core)
+    assert ai.status().reason == "settings.status.concierge.key_refused"
+    ai.forget_key()
+    ai.check_key()
+    assert ai.state() == "key_refused"
+    with pytest.raises(ModelError, match="no_key"):
+        Layer(core.settings).models("openai")
+    assert openai.sent == []
+
+
+def test_the_paid_fallback_keeps_to_the_share_of_the_day(
+    core: Core,
+    maintainer: Principal,
+    free_first: tuple[Principal, OtherApi],
+    fake: Callable[..., Fake],
+) -> None:
+    for right in (CASES, "concierge.case.note"):
+        _on_role(core, maintainer, right)
+    _, own = free_first
+    for name, value in {ALONE: "asks", FALLBACK_PAID: "yes", MONTH: 100}.items():
+        core.settings.save(name, value, "person:maintainer")
+    provider = fake(_answer("Paid."))
+    ai = _later(core)
+    case = _case(core)
+    _spent(core, case, 20, ai.now())  # of five a day
+    own.refuses(500)
+    assert runner.run_once(core, ai)
+    assert (provider.sent, _notes(core, case)) == ([], [])
+    own.says("It is up again.")
+    assert runner.run_once(core, ai)
+    assert _notes(core, case) == ["It is up again."]

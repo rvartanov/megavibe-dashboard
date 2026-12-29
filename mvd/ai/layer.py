@@ -137,10 +137,11 @@ class Layer:
         if choice.provider not in KEYS or self.missing(choice.provider) or not choice.model:
             return None
         found = self._where(choice.provider)
-        # A key file on the server can be gone or empty.
-        if found is None or (KEYS[choice.provider] in NEEDS[choice.provider] and not found[1]):
-            return None
-        return Source(choice, found[1], found[0])
+        return None if found is None else Source(choice, found[1], found[0])
+
+    def _keyless(self, provider: str, key: str) -> bool:
+        """Whether a key is needed and there is none: its file on the server is gone or empty."""
+        return KEYS[provider] in NEEDS[provider] and not key
 
     def _where(self, provider: str) -> tuple[str, str] | None:
         """The address and its key, or None while somebody is just changing them: a key goes only
@@ -173,6 +174,8 @@ class Layer:
         may_go_on: Callable[[], bool],
     ) -> Answer:
         choice = source.choice
+        if self._keyless(choice.provider, source.key):
+            raise ModelError("key_refused", free=True)
         asked: dict[str, Any] = {
             "by": source.name,
             "system": system,
@@ -216,7 +219,7 @@ class Layer:
         if (found := self._where(provider)) is None:
             raise ModelError("no_address", free=True)
         address, key = found
-        if KEYS[provider] in NEEDS[provider] and not key:
+        if self._keyless(provider, key):
             raise ModelError("no_key", free=True)
         if provider == OPENAI:
             return openai_models.models(key)
@@ -226,6 +229,8 @@ class Layer:
 
     def check(self, source: Source) -> str:
         choice = source.choice
+        if self._keyless(choice.provider, source.key):
+            return "key_refused"
         if choice.provider == OPENAI:
             return openai_models.check(source.key, choice.model)
         if choice.provider == COMPATIBLE:

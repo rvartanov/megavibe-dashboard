@@ -1207,6 +1207,11 @@ class _Work:
         fallback = self.ai.fallback()
         if fallback is None or fallback.name == self.source.name:
             return False
+        # Work that began because the first choice costs nothing still keeps to the day's share.
+        costs = self.ai.port.most
+        turned = not costs(self.source.choice, 0) and costs(fallback.choice, 0)
+        if self.job.alone and turned and not self.ai.share_left():
+            raise Ended("stopped", "concierge.ai.limit")
         self.moved = f"{self.source.name} {exc.code}"
         self.source, self.waited = fallback, False
         log.info("the Concierge goes on with its fallback: %s", exc.code)
