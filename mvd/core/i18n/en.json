@@ -3233,6 +3233,7 @@
   "tasks.elsewhere.approvals": "To approve",
   "tasks.error.changed": "The task changed meanwhile, or this cannot be done now. You see it as it is now; what you typed is still here.",
   "tasks.error.forbidden": "You may not do this.",
+  "tasks.error.full": "This board is full. Close some open tasks first.",
   "tasks.error.generic": "That did not work. Try again.",
   "tasks.error.not_found": "This task does not exist, or you may not see it.",
   "tasks.error.refused": "MVD refused this. Check what you filled in.",

@@ -664,6 +664,13 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
         seen = counts(data)
         found: dict[str, dict[str, Any]] = {}
 
+        def alive() -> dict[str, Any]:
+            if not machines.only_alive(name, data):
+                return {**store(), "changed": False}
+            # Quiet, or every open page would read its lists again for each sign of life.
+            with core.store.unit(), core.store.quiet():
+                return {**store(), "changed": False}
+
         def store() -> dict[str, Any]:
             changed = machines.report(name, data)
             found.update(seen_before.update(name, data))
@@ -678,7 +685,7 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
                     core,
                     who,
                     actions.AGENT_POLL,
-                    lambda: {**store(), "changed": False},
+                    alive,
                     scope=scope(name),
                 )
             else:

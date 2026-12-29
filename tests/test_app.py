@@ -436,6 +436,23 @@ def test_every_script_of_the_page_has_the_address_of_the_release(client: TestCli
         assert not re.search(r"""["'`]/static/(?!v-)[^"'`]+\.(?:js|css)["'`]""", text), path
 
 
+def test_scripts_travel_packed_and_answers_of_the_api_never_do(client: TestClient) -> None:
+    path = next(p for p in _scripts(client) if p.endswith("/app.js"))
+    plain = client.get(path, headers={"Accept-Encoding": "identity"})
+    for address in (path, "/static/app.js"):
+        packed = client.get(address, headers={"Accept-Encoding": "br, gzip"})
+        assert packed.headers["content-encoding"] == "gzip"
+        assert packed.headers["vary"] == "Accept-Encoding"
+        assert packed.text == plain.text
+        assert int(packed.headers["content-length"]) * 2 < len(plain.content)
+    refused = client.get(path, headers={"Accept-Encoding": "gzip;q=0"})
+    assert "content-encoding" not in refused.headers
+    assert "content-encoding" not in plain.headers
+    # What an answer holds may be secret, and its packed size would tell about it.
+    texts = client.get("/api/ui/i18n/en", headers={"Accept-Encoding": "gzip"})
+    assert "content-encoding" not in texts.headers
+
+
 def test_another_release_has_other_addresses_and_never_answers_for_this_one(
     client: TestClient, tmp_path: Path
 ) -> None:
@@ -449,9 +466,12 @@ def test_another_release_has_other_addresses_and_never_answers_for_this_one(
     assert refused.headers["cache-control"] == "no-store"
     assert client.get(f"/static/v-{ours.version}/nothing.js").status_code == 404
     # New files on the disk while the old MVD still runs do not go out under its address.
-    before = bytes(other.file(other.version, "roles.js").body)
+    old = other.plain("roles.js", "")
     (tmp_path / "static/roles.js").write_text("export const newer = 1;\n", encoding="utf-8")
-    assert bytes(other.file(other.version, "roles.js").body) == before
+    now = other.plain("roles.js", "")
+    assert old is not None
+    assert now is not None
+    assert (bytes(now.body), now.status_code) == (bytes(old.body), 200)
 
 
 def test_the_page_says_in_both_languages_that_the_app_did_not_start(client: TestClient) -> None:

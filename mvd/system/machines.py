@@ -61,6 +61,14 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+# A machine heard of within this time is not back from a silence.
+JUST_NOW = timedelta(minutes=3)
+
+
+def _just_now(last_seen: object) -> bool:
+    return last_seen is not None and _now() - datetime.fromisoformat(str(last_seen)) < JUST_NOW
+
+
 _COLUMNS: tuple[str, ...] = (
     "name",
     "principal",
@@ -275,12 +283,18 @@ class Machines:
         return principal.id
 
     def seen(self, name: str, version: str | None) -> None:
-        with self._store.transaction() as conn:
-            conn.execute(
-                "UPDATE system_machine SET last_seen = ?,"
-                " agent_version = COALESCE(?, agent_version) WHERE name = ?",
-                (utc_now(), version, name),
-            )
+        """A sign of life. Quiet while it says nothing new, so open pages read nothing again."""
+        with self._store.unit() as conn:
+            row = conn.execute(
+                "SELECT last_seen, agent_version FROM system_machine WHERE name = ?", (name,)
+            ).fetchone()
+            news = row is None or not _just_now(row[0]) or version not in (None, row[1])
+            with self._store.transaction() if news else self._store.quiet():
+                conn.execute(
+                    "UPDATE system_machine SET last_seen = ?,"
+                    " agent_version = COALESCE(?, agent_version) WHERE name = ?",
+                    (utc_now(), version, name),
+                )
 
     def unchanged(self, name: str, report: dict[str, Any]) -> bool:
         """Whether nothing changed but the state of a service or container, which is not worth
@@ -296,6 +310,15 @@ class Machines:
                 for each in (json.loads(row[0]), report)
             )
         return _canonical(before) == _canonical(after)
+
+    def only_alive(self, name: str, report: dict[str, Any]) -> bool:
+        """Whether this report tells nothing at all: the same as the last one, from a machine
+        that was heard of just now. Then an open page has nothing to read again."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT report, last_seen FROM system_machine WHERE name = ?", (name,)
+            ).fetchone()
+        return row is not None and row[0] == _canonical(report) and _just_now(row[1])
 
     def report(self, name: str, report: dict[str, Any]) -> bool:
         """Keep the agent's report; True when it differs from the one kept before."""

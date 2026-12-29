@@ -1,6 +1,10 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- The scripts of the pages travel packed, about a third of the size. Lists of conversations and the state of monitoring are read with far less work, and a machine that only says it is alive no longer makes every open page read its lists again.
+- De scripts van de pagina's gaan ingepakt over de lijn, ongeveer een derde van de grootte. Lijsten van gesprekken en de stand van de monitoring kosten veel minder werk, en een machine die alleen laat weten dat hij er nog is, laat open pagina's niet meer al hun lijsten opnieuw lezen.
+- A check on an address that cannot exist is refused when you save it, a full task board says that it is full, and odd input (half an emoji, a far too large number) is refused instead of causing a fault.
+- Een controle op een adres dat niet kan bestaan, wordt bij het opslaan geweigerd, een vol takenbord zegt dat het vol is, en vreemde invoer (een halve emoji, een veel te groot getal) wordt geweigerd in plaats van dat het een storing geeft.
 - When your session ends while you are typing, the text is still there after you sign in again as the same person. Not on the pages of the vault and your account; the Concierge keeps your message by itself.
 - Loopt je sessie af terwijl je typt, dan staat de tekst er nog als je je weer aanmeldt als dezelfde persoon. Niet op de pagina's van de kluis en je account; de Concierge bewaart je bericht zelf.
 - A slow page no longer draws over the page you opened after it. "Skip to content" works again, every page has its own title in the tab, and saving a check or a wiki page is confirmed. The open Concierge panel keeps the keyboard on a narrow screen, and on a phone the number that waits and long names fit.

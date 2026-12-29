@@ -23,7 +23,7 @@ from mvd.core.tools import ToolError
 from mvd.monitoring import web
 from mvd.monitoring.agents import AgentChecks
 from mvd.monitoring.catalog import Catalog
-from mvd.monitoring.editor import EditError, Merge
+from mvd.monitoring.editor import EditError, Merge, _reachable
 from mvd.monitoring.model import Observation, Status
 from mvd.monitoring.monitors import AGENT_EDITABLE, PULL, PullType, validate_check
 from mvd.monitoring.monitors.agent import AGENT
@@ -87,6 +87,9 @@ def test_add_a_check_with_an_id_of_its_own(world: World, client: TestClient) -> 
         ("tls", {"host": "a.example.test", "port": 0}, "out_of_range"),
         ("tls", {"host": "a.example.test", "warn_days": 3, "fail_days": 9}, "invalid"),
         ("http", {"url": "ftp://a.example.test"}, "invalid"),
+        ("http", {"url": "https://not a url with spaces"}, "wrong_kind"),
+        ("http", {"url": "https://a..example.test"}, "wrong_kind"),
+        ("tls", {"host": "a host.example.test"}, "wrong_kind"),
         ("http", {"url": "https://a.example.test/\nx"}, "wrong_kind"),
         ("domain", {"name": "example.test", "rdap_base": "http://10.0.0.1"}, "server_only"),
         ("usage", {"provider": "elsewhere"}, "wrong_kind"),
@@ -909,3 +912,21 @@ def test_twins_look_at_the_list_as_it_becomes(world: World, tmp_path: Path) -> N
         "utf-8",
     )
     assert world.service.merge_file(file, "op", apply=True).twins == [("new.two", "web-app.http")]
+
+
+def test_addresses_that_can_exist() -> None:
+    for host in (
+        "localhost",
+        "a.example.test.",
+        "münchen.example",
+        "mu\u0308nchen.example",
+        "भारत.भारत",
+        "192.0.2.1",
+        "[2001:db8::1]",
+    ):
+        assert _reachable("host", host), host
+    for url in ("https://[2001:db8::1]:8443/x", "http://a_b.example.test/?q=1#x"):
+        assert _reachable("url", url), url
+    for url in ("https://", "https://a.example.test:port", "https://-a.example.test"):
+        assert not _reachable("url", url), url
+    assert _reachable("contains", "any words at all")

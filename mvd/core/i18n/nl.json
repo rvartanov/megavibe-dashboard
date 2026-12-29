@@ -3233,6 +3233,7 @@
   "tasks.elsewhere.approvals": "Goed te keuren",
   "tasks.error.changed": "De taak is intussen gewijzigd, of dit kan nu niet. Je ziet hem zoals hij nu is; wat je typte staat er nog.",
   "tasks.error.forbidden": "Dit mag je niet.",
+  "tasks.error.full": "Dit bord is vol. Rond eerst een paar open taken af.",
   "tasks.error.generic": "Dat lukte niet. Probeer het opnieuw.",
   "tasks.error.not_found": "Deze taak bestaat niet, of je mag hem niet zien.",
   "tasks.error.refused": "MVD weigerde dit. Kijk na wat je invulde.",

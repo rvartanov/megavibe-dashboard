@@ -15,14 +15,16 @@ rest by their address here. So such a page repairs itself.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import html
 import re
 from pathlib import Path
 
-from fastapi import HTTPException, Response
+from fastapi import HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
 from starlette.types import Scope
 
 from mvd.core import i18n
@@ -52,34 +54,54 @@ class Release:
         def own(text: str) -> str:
             return _NAMED.sub(lambda m: self.base + m[1] if m[1] in files else m[0], text)
 
-        self._files = {name: own(text) for name, text in files.items()}
+        self._files = {name: own(text).encode("utf-8") for name, text in files.items()}
+        # Packed once here. Only these public files: an answer with something secret in it is
+        # never packed, because its size could then tell about the secret.
+        self._packed = {name: gzip.compress(raw, 9, mtime=0) for name, raw in self._files.items()}
         self._page = _TEXT.sub(lambda m: html.escape(i18n.translate(m[1], m[2])), own(page))
 
     def index(self) -> HTMLResponse:
         """The page itself, never kept: it says which release is running."""
         return HTMLResponse(self._page, headers={"Cache-Control": "no-store"})
 
-    def plain(self, name: str, known: str) -> Response | None:
+    def _send(self, name: str, headers: dict[str, str], packed: bool) -> Response:
+        headers = {**headers, "Vary": "Accept-Encoding"}
+        body = self._files[name]
+        if packed:
+            headers["Content-Encoding"] = "gzip"
+            body = self._packed[name]
+        return Response(body, media_type=TYPES[Path(name).suffix], headers=headers)
+
+    def plain(self, name: str, known: str, packed: bool = False) -> Response | None:
         """A script or style by its plain name, for the browser to ask for every time;
         ``known`` is the ``If-None-Match`` it sent. None for any other file."""
-        text = self._files.get(name)
-        if text is None:
+        if name not in self._files:
             return None
-        headers = {"Cache-Control": "no-cache", "ETag": f'"{self.version}"'}
-        if headers["ETag"] in known:
+        # Weak: packed or not, it is the same file.
+        headers = {
+            "Cache-Control": "no-cache",
+            "ETag": f'W/"{self.version}"',
+            "Vary": "Accept-Encoding",
+        }
+        if f'"{self.version}"' in known:
             return Response(status_code=304, headers=headers)
-        return Response(text, media_type=TYPES[Path(name).suffix], headers=headers)
+        return self._send(name, headers, packed)
 
-    def file(self, version: str, name: str) -> Response:
-        text = self._files.get(name) if version == self.version else None
-        if text is None:
+    def file(self, version: str, name: str, request: Request) -> Response:
+        if version != self.version or name not in self._files:
             # Also for another release: better no file than one that does not fit.
             raise HTTPException(404, "not found", headers={"Cache-Control": "no-store"})
-        return Response(
-            text,
-            media_type=TYPES[Path(name).suffix],
-            headers={"Cache-Control": FOREVER},
-        )
+        packed = takes_gzip(request.headers.get("accept-encoding", ""))
+        return self._send(name, {"Cache-Control": FOREVER}, packed)
+
+
+def takes_gzip(accepted: str) -> bool:
+    """Whether an ``Accept-Encoding`` header allows gzip (``q=0`` refuses it)."""
+    for part in accepted.lower().split(","):
+        name, _, rest = part.partition(";")
+        if name.strip() == "gzip":
+            return not re.fullmatch(r"\s*q\s*=\s*0(\.0*)?\s*", rest)
+    return False
 
 
 class Static(StaticFiles):
@@ -91,8 +113,9 @@ class Static(StaticFiles):
 
     async def get_response(self, path: str, scope: Scope) -> Response:
         if scope["method"] in ("GET", "HEAD"):
-            sent = dict(scope["headers"]).get(b"if-none-match", b"").decode("latin-1")
-            found = self._release.plain(path, sent)
+            headers = Headers(scope=scope)
+            packed = takes_gzip(headers.get("accept-encoding", ""))
+            found = self._release.plain(path, headers.get("if-none-match", ""), packed)
             if found is not None:
                 return found
         return await super().get_response(path, scope)
