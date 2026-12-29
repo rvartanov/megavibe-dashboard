@@ -150,12 +150,20 @@ tcp6       0      0  fe80::1%lo0.99         *.*                    LISTEN
 tcp4       0      0  192.0.2.1.50000        192.0.2.2.443          ESTABLISHED
 """
     lsof = "p10\ncExample\nf5\nn127.0.0.1:8080\nf6\nn127.0.0.1:443\nf7\nn[fe80::1]:99\n"
-    assert macos.listeners(fake(netstat=netstat, lsof=lsof)) == [
+    whole = [
         {"bind": "fe80::1", "port": 99, "process": "Example"},
         {"bind": "*", "port": 443, "process": None},
         {"bind": "127.0.0.1", "port": 8080, "process": "Example"},
     ]
-    assert macos.listeners(fake()) == []
+    assert macos.listeners(fake(netstat=netstat, lsof=lsof)) == (whole, True)
+    # Without a word from netstat only what the user's own programs hold open.
+    own = [
+        {"bind": "fe80::1", "port": 99, "process": "Example"},
+        {"bind": "127.0.0.1", "port": 443, "process": "Example"},
+        {"bind": "127.0.0.1", "port": 8080, "process": "Example"},
+    ]
+    assert macos.listeners(fake(netstat="", lsof=lsof)) == (own, False)
+    assert macos.listeners(fake()) == (None, False)
 
 
 def test_services_are_what_somebody_installed(tmp_path: Path) -> None:
@@ -195,12 +203,18 @@ def test_a_mac_has_its_own_checks_and_report(monkeypatch: pytest.MonkeyPatch) ->
         "disk", "memory", "reboot", "mac_security", "time_machine", "load", "ports"
     }  # fmt: skip
     monkeypatch.setattr(macos, "services", lambda runner: [])
-    monkeypatch.setattr(macos, "listeners", lambda: [{"bind": "*", "port": 1, "process": None}])
+    monkeypatch.setattr(
+        macos, "listeners", lambda: ([{"bind": "*", "port": 1, "process": None}], False)
+    )
     assert inventory.collect(Path("/none"), {}, NOW) == {
         "services": [], "timers": None, "containers": None, "apps": []
     }  # fmt: skip
     report = cli.build_report("http://127.0.0.1:1", None, None, lambda hosts: [], Path("/none"))
     assert report["listeners"][0]["port"] == 1
+    assert report["listeners_own_only"] is True
+    old = cli.for_older_server({**report, "listeners": None})
+    assert old["listeners"] == []
+    assert "listeners_own_only" not in old
 
 
 @pytest.mark.parametrize("module", ["cli", "macos", "checks", "checks.mac", "inventory"])

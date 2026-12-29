@@ -3149,6 +3149,8 @@
   "system.order.status.timeout": "Duurde te lang",
   "system.order.status.waiting": "Wacht op de machine",
   "system.order.title": "Opdrachten",
+  "system.ports.own_only": "Alleen van de programma's van de gebruiker onder wie de agent draait; van de andere zegt deze machine niets tegen de agent.",
+  "system.ports.title": "Open poorten",
   "system.preview.apply": "Toepassen",
   "system.preview.details": "Details van de wijziging",
   "system.preview.discard": "Weggooien",

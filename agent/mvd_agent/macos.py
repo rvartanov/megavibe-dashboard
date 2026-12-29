@@ -73,15 +73,21 @@ def parse_lsof(text: str) -> dict[tuple[str, int], str]:
     return found
 
 
-def listeners(runner: Runner = _run) -> list[dict[str, Any]]:
-    """Every listening port. Without root only the programs of the agent's own user are named,
-    each by its own address: the same port on another address may be of somebody else."""
+def listeners(runner: Runner = _run) -> tuple[list[dict[str, Any]] | None, bool]:
+    """Every listening port, and whether the list is whole. Without root only the programs of the
+    agent's own user are named, each by its own address: the same port on another address may be
+    of somebody else.
+
+    On macOS 27 ``netstat`` gave the agent nothing, without an error, while a shell got it all.
+    Then only the ports of the agent's own user are known, from ``lsof``. None when both say
+    nothing: a Mac without a single open port is one that could not be read."""
     ports = parse_netstat(runner(["/usr/sbin/netstat", "-anl", "-p", "tcp"]) or "")
     names = parse_lsof(runner(["/usr/sbin/lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-F", "cn"]) or "")
-    return [
+    found = [
         {"bind": bind, "port": port, "process": names.get((bind, port))}
-        for bind, port in sorted(ports, key=lambda p: (p[1], p[0]))
+        for bind, port in sorted(ports or names, key=lambda p: (p[1], p[0]))
     ][:MAX_ITEMS]
+    return found or None, bool(ports)
 
 
 def labels(folder: Path) -> list[str]:

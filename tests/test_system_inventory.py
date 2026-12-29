@@ -338,6 +338,17 @@ def test_which_ports_count() -> None:
     # A program that gets another port every time is one thing, not a new one each time.
     assert ports(("*", 40001, "vpn"), ("*", 50001, "vpn")) == {"vpn (32768+)"}
     assert "port" not in names({"inventory": {}, "listeners": []})
+    assert "port" not in names({"inventory": {}, "listeners": None})
+
+
+def test_ports_that_could_not_be_read_change_nothing(world: World) -> None:
+    world.report(("*", 443))
+    body = {"version": "0.1", "listeners": None, "listeners_own_only": False}
+    answer = world.client.post(f"{BASE}/agent/report", json=body, headers=world.agent)
+    assert answer.status_code == 200, answer.text
+    assert world.new() == []
+    world.report(("*", 443), ("*", 8443))
+    assert world.new() == ["port 8443"]
 
 
 def test_removing_a_machine_forgets_what_ran_there(world: World) -> None:

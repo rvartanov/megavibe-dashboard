@@ -82,6 +82,17 @@ function healthHtml(ctx, checks) {
   return `<h2>${esc(t("system.machine.health"))}</h2><ul class="mvd-machine__list mvd-machine__health">${sorted.map(row).join("")}</ul>`;
 }
 
+// A machine without a single open port is one whose ports could not be read.
+function portsHtml(ctx, { listeners, listeners_own_only: ownOnly }) {
+  const t = ctx.t;
+  const items = listeners || [];
+  const row = (p) => `<li>${esc(p.bind.includes(":") ? `[${p.bind}]` : p.bind)}:${esc(p.port)}${p.process ? ` <span class="ds-muted">· ${esc(p.process)}</span>` : ""}</li>`;
+  const body = items.length
+    ? `${ownOnly ? `<p class="ds-muted">${esc(t("system.ports.own_only"))}</p>` : ""}<ul class="mvd-machine__list">${items.map(row).join("")}</ul>`
+    : `<p class="ds-muted">${esc(t("system.inventory.unread"))}</p>`;
+  return `<details ${groupAttr("machine-inventory", "machines")}><summary>${esc(t("system.ports.title"))}${items.length ? ` (${items.length})` : ""}</summary>${body}</details>`;
+}
+
 // Extra on this page, so a refusal or a fault leaves the rest of the machine as it is.
 async function ownChecks(ctx, name) {
   try {
@@ -98,7 +109,7 @@ async function ownChecks(ctx, name) {
 export async function renderReport(ctx, box, machine, has, fail) {
   const checks = has(CHECKS) ? await ownChecks(ctx, machine.name) : [];
   const { report } = machine;
-  box.innerHTML = healthHtml(ctx, checks) + newHtml(ctx, machine.new, has(EXPECT)) + errorsHtml(ctx, report.errors) + inventoryHtml(ctx, report.inventory);
+  box.innerHTML = healthHtml(ctx, checks) + newHtml(ctx, machine.new, has(EXPECT)) + errorsHtml(ctx, report.errors) + inventoryHtml(ctx, report.inventory) + portsHtml(ctx, report);
   box.addEventListener("click", async (event) => {
     const button = event.target.closest("button[data-expect-kind]");
     if (!button) return;

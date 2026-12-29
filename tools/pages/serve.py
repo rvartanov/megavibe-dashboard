@@ -188,7 +188,11 @@ class Seed:
                 {"host": "app.example.test", "issuer": "Example CA", "not_after": self.at(days=9)}
             ],
             "tailscale": [{"port": 443, "target": "127.0.0.1:8080"}],
-            "listeners": [],
+            "listeners": [
+                {"bind": "*", "port": 443, "process": "caddy"},
+                {"bind": "::1", "port": 9000, "process": None},
+            ],
+            "listeners_own_only": True,
             "inventory": {
                 "services": [{"name": "web.service", "state": "active"}],
                 "timers": [],

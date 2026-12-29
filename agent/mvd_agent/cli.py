@@ -60,11 +60,14 @@ def build_report(
     errors: Path = ERRORS_FILE,
 ) -> dict[str, Any]:
     found = collect.sites(collect.caddy_config(caddy_admin))
+    ports, whole = macos.listeners() if macos.ACTIVE else (collect.listeners(), True)
     return fit(
         {
             "version": __version__,
             "caddy": {"version": collect.caddy_version(caddy), "sites": found},
-            "listeners": macos.listeners() if macos.ACTIVE else collect.listeners(),
+            "listeners": ports,
+            # Only the ports of the agent's own user, because the rest was not told.
+            "listeners_own_only": ports is not None and not whole,
             "certificates": certificate([s["host"] for s in found]),
             "tailscale": collect.tailscale_entries(macos.tailscale(tailscale)),
             "inventory": inventory.collect(facts, versions or {}, datetime.now(UTC)),
@@ -93,10 +96,14 @@ def fit(report: dict[str, Any], budget: int = REPORT_BUDGET) -> dict[str, Any]:
         site["upstreams"] = site["upstreams"][:3]
     inventory = report.get("inventory") or {}
     lists = [
-        (report["caddy"], "sites"),
-        (report, "listeners"),
-        (report, "certificates"),
-        (report, "tailscale"),
+        (holder, key)
+        for holder, key in (
+            (report["caddy"], "sites"),
+            (report, "listeners"),
+            (report, "certificates"),
+            (report, "tailscale"),
+        )
+        if holder[key] is not None
     ]
     # Half a list here would look as if the rest went away. "Not read" says nothing.
     for holder, key in (
@@ -115,7 +122,8 @@ def fit(report: dict[str, Any], budget: int = REPORT_BUDGET) -> dict[str, Any]:
 
 def for_older_server(report: dict[str, Any]) -> dict[str, Any]:
     """The report in the shape of the first protocol: certificates without ``not_before`` and
-    ``verified``. There a date meant a verified certificate, so others are unknown again."""
+    ``verified``. There a date meant a verified certificate, so others are unknown again. Ports
+    that could not be read were an empty list."""
     certificates = [
         {
             "host": c["host"],
@@ -124,7 +132,8 @@ def for_older_server(report: dict[str, Any]) -> dict[str, Any]:
         }
         for c in report["certificates"]
     ]
-    return {**report, "certificates": certificates}
+    old = {key: value for key, value in report.items() if key != "listeners_own_only"}
+    return {**old, "listeners": report.get("listeners") or [], "certificates": certificates}
 
 
 def send_report(base: str, body: dict[str, Any], token: str) -> Any:
