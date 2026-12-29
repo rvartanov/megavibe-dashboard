@@ -598,8 +598,9 @@ export async function showSettings(ctx) {
     const submit = form.querySelector('[type="submit"]');
     if (submit.disabled) return null;
     submit.disabled = true;
-    for (let now; now !== filling.get(form);) await (now = filling.get(form));
-    submit.disabled = false;
+    try {
+      for (let now; now !== filling.get(form);) await (now = filling.get(form));
+    } finally { submit.disabled = false; }
     if (!form.isConnected) return null;
     const { topic } = form.closest("[data-topic]").dataset;
     const part = form.closest("[data-more]") ? "[data-more] " : "";

@@ -645,8 +645,11 @@ class Ai:
         ).fetchone()
         half = int(self._core.settings.value(PER_HOUR)) // 2
         most = self.port.most(self.choice(), 0)
-        need = max(LOOK_ROOM, most) if most else 0
-        if busy or hour >= half or max(self.room_alone(), 0) < need:
+        if busy or hour >= half:
+            return False
+        if not most:
+            return True  # what costs nothing takes nobody's share
+        if self.room_alone() < max(LOOK_ROOM, most):
             return False
         return self.spent(alone=True, today=True) < self.limit() // 2 // DAYS
 

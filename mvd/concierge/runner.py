@@ -1152,7 +1152,9 @@ class _Work:
         try:
             cost = self.ai.set_aside(self.job, most)
         except OverLimit:
-            raise Ended("limit", "concierge.ai.limit") from None
+            # Not the limit but the first choice is why it did not get to look: it looks again.
+            again = self.job.alone and self.moved
+            raise Ended("stopped" if again else "limit", "concierge.ai.limit") from None
         try:
             answer = self.ai.port.ask(
                 self.source,

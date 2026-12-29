@@ -14,16 +14,21 @@ import httpx2
 import pytest
 from test_ai_providers import Fake as OtherApi
 from test_concierge_ai import (
+    CASES,
     Fake,
     _agent,
     _answer,
     _ask,
     _audit,
+    _case,
+    _later,
+    _notes,
     _on,
     _on_role,
     _person,
     _said,
     _send,
+    _spent,
     _tasks,
     client,
     core,
@@ -36,7 +41,16 @@ from mvd.ai import wire
 from mvd.ai.layer import ADDRESS, CENTS_IN, CENTS_OUT
 from mvd.concierge import ai as ai_module
 from mvd.concierge import runner
-from mvd.concierge.ai import FALLBACK, FALLBACK_MODEL, FALLBACK_PAID, MODEL, MONTH, PROVIDER, Ai
+from mvd.concierge.ai import (
+    ALONE,
+    FALLBACK,
+    FALLBACK_MODEL,
+    FALLBACK_PAID,
+    MODEL,
+    MONTH,
+    PROVIDER,
+    Ai,
+)
 from mvd.concierge.threads import Threads
 from mvd.core.aiport import ModelError, Stopped
 from mvd.core.context import Core
@@ -390,3 +404,43 @@ def test_a_case_waits_when_not_even_one_request_fits(core: Core, maintainer: Pri
         core.settings.save(MODEL, name, "person:maintainer")
         with core.store.unit() as conn:
             assert ai._free(conn, ai.now()) is fits
+
+
+def test_a_case_is_looked_at_again_when_only_the_fallback_did_not_fit(
+    core: Core,
+    maintainer: Principal,
+    free_first: tuple[Principal, OtherApi],
+    fake: Callable[..., Fake],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The free model is down for a moment, and the paid one is too dear for this month."""
+    file = tmp_path / "openai-key"
+    file.write_text("made-up-key")
+    file.chmod(0o600)
+    monkeypatch.setenv("MVD_AI_OPENAI_KEY_FILE", str(file))
+    for right in (CASES, "concierge.case.note"):
+        _on_role(core, maintainer, right)
+    _, own = free_first
+    key = {ALONE: "asks", FALLBACK_PAID: "yes", MONTH: 5}
+    more = {FALLBACK: "openai", FALLBACK_MODEL: "made-up"}
+    for name, value in {**key, **more}.items():
+        core.settings.save(name, value, "person:maintainer")
+    provider = fake()
+    case = _case(core)
+    own.refuses(500)
+    assert runner.run_once(core, _later(core))
+    assert _notes(core, case) == []
+    own.says("It is up again.")
+    assert runner.run_once(core, _later(core))
+    assert _notes(core, case) == ["It is up again."]
+    assert provider.sent == []
+
+
+def test_what_costs_nothing_takes_no_share_of_the_day(
+    core: Core, free_first: tuple[Principal, OtherApi]
+) -> None:
+    ai = Ai(core)
+    _spent(core, _case(core), 50, ai.now())
+    with core.store.unit() as conn:
+        assert ai._free(conn, ai.now())
