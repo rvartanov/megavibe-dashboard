@@ -45,6 +45,11 @@ try {
   const read = [];
   here.on("request", (request) => { if (request.url().endsWith("/read") && request.postDataJSON().up_to > last) read.push(request.postDataJSON().up_to); });
 
+  // WebKit tells by itself of the pointer that lies where it clicked: that is what "still" is here.
+  await here.evaluate(() => {
+    window.lay = [];
+    window.addEventListener("pointermove", (event) => { if (event.isTrusted) window.lay.push([event.screenX, event.screenY]); }, { capture: true });
+  });
   const reply = here.locator(".mvd-conv-reply textarea");
   await reply.click();
   await reply.pressSequentially("Half an answer");
@@ -71,16 +76,19 @@ try {
   assert.ok(Math.abs(placeNow - place) < 3, `the answer stays in its place: ${place} and now ${placeNow}`);
   assert.equal(await here.locator("#conv-status").innerText(), "New from assistant-a");
   // A pointer that lies still is nobody either, also when the page moves under it.
-  const move = (screenX) => here.evaluate((x) => { window.dispatchEvent(new PointerEvent("pointermove", { screenX: x })); }, screenX);
-  await move(5);
-  await move(5);
-  assert.deepEqual(read, [], "nobody was here yet");
+  const move = (by) => here.evaluate((more) => {
+    const [x, y] = window.lay.at(-1) || [0, 0];
+    window.dispatchEvent(new PointerEvent("pointermove", { screenX: x + more, screenY: y }));
+  }, by);
+  await move(0);
+  await move(0);
+  assert.deepEqual(read, [], `nobody was here yet; the pointer lay at ${JSON.stringify(await here.evaluate(() => window.lay))}`);
   await Promise.all([here.waitForRequest(/\/read$/), here.keyboard.type("!")]);
   assert.equal(read.length, 1);
   await say(there, ".mvd-conv-reply", "And a line after that");
   await row(here, "And a line after that").waitFor({ timeout: 15_000 });
-  await move(5);
-  await Promise.all([here.waitForRequest(/\/read$/), move(6)]);
+  await move(0);
+  await Promise.all([here.waitForRequest(/\/read$/), move(1)]);
 
   // Once more: every message once, in its order.
   await say(there, ".mvd-conv-reply", "One more line");
