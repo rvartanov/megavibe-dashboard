@@ -49,6 +49,21 @@ try {
   assert.deepEqual(texts(), ["en.json", "nl.json"]);
   await page.locator('[data-lang="en"]').click();
   await heading(page, "Settings");
+  // Picked twice while the first one is slow: the last one counts, on the screen and on the account.
+  const quick = await open("#/settings");
+  let slowText;
+  const later = new Promise((resolve) => { slowText = resolve; });
+  await quick.route("**/i18n/nl.json", async (route) => { await later; await route.continue(); });
+  const saved = [];
+  quick.on("request", (request) => { if (request.url().endsWith("/account/language")) saved.push(request.postDataJSON().language); });
+  await quick.locator(".mvd-account__button").click();
+  await quick.locator('[data-lang="nl"]').click();
+  await Promise.all([quick.waitForResponse(/account\/language/), quick.locator('[data-lang="en"]').click()]);
+  slowText();
+  await quick.waitForLoadState("networkidle");
+  await heading(quick, "Settings");
+  assert.deepEqual(saved, ["en"]);
+  await quick.close();
   await page.keyboard.press("Escape");
 
   // "Skip to content" goes to the content of this page.

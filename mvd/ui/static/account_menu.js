@@ -63,7 +63,7 @@ export function bindAccountMenu({ i18n, onLanguage, onSignOut }) {
     const el = event.target.closest("a, button");
     if (!el) return;
     if (el.dataset.lang) {
-      if (el.dataset.lang !== i18n.locale) onLanguage(el.dataset.lang);
+      onLanguage(el.dataset.lang);
     } else if (el.dataset.themeMode) {
       setThemeMode(el.dataset.themeMode);
       store(THEME_KEY, el.dataset.themeMode);

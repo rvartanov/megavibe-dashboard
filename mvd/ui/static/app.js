@@ -65,7 +65,8 @@ async function json(url, options = {}) {
     throw Object.assign(new Error("signin"), { signin: true });
   }
   // Also what waits for an approval, and what is said to have failed, may have changed the lists.
-  if (options.method && options.method !== "GET") steppedAt = Date.now();
+  // Opening a thread with the Concierge marks its answers as read.
+  if ((options.method && options.method !== "GET") || url.startsWith("/api/concierge/threads/")) steppedAt = performance.now();
   if (response.status === 202) {
     // Accepted but not done: the change waits for a person's approval. Never treat it as
     // success, so pages keep their input and say that it waits.
@@ -521,28 +522,38 @@ async function showPasskeys() {
 
 // The language of a person (null: follow the browser), used by the shell and every page.
 let picks = 0;
+let picked = i18n.locale; // also while its texts are still on their way
 
+// False: another one was picked while the texts of this one were read.
 async function useLanguage(code) {
   picks += 1;
   const mine = picks;
   const lang = resolveLocale(code, code ? [] : navigator.languages);
-  await loadTexts(lang);
-  if (mine !== picks) return; // another one was picked meanwhile
+  picked = lang;
+  try {
+    await loadTexts(lang);
+  } catch (error) {
+    if (mine !== picks) return false;
+    picked = i18n.locale;
+    throw error;
+  }
+  if (mine !== picks) return false;
   i18n.setLocale(lang);
-  if (code) return;
+  if (code) return true;
   // The design system keeps every choice in this browser; following it means keeping none.
   try {
     localStorage.removeItem("lang");
   } catch {
     /* private mode */
   }
+  return true;
 }
 
 // Draws the shell and the page in the picked language at once, then keeps it on the account.
 async function chooseLanguage(code) {
   let said = "account.language.saved";
   try {
-    await useLanguage(code);
+    if (!await useLanguage(code)) return;
     account.draw();
     concierge.refresh();
     await json("/api/core/account/language", { method: "PUT", body: JSON.stringify({ language: code }) });
@@ -727,7 +738,7 @@ const COUNT_AGAIN_MS = 30_000;
 
 function showCount(count) {
   counted += 1;
-  countedAt = Date.now();
+  countedAt = performance.now();
   for (const link of document.querySelectorAll('.ds-domains a[data-page="reception"]')) {
     link.querySelector(".mvd-count")?.remove();
     if (count) link.insertAdjacentHTML("beforeend", `<span class="mvd-count"><span aria-hidden="true">${count > 99 ? "99+" : count}</span><span class="ds-visually-hidden">${esc(t("nav.waiting", { count }))}</span></span>`);
@@ -740,9 +751,13 @@ const live = keepLive({
   json,
   changed: () => {
     if (!me) return null; // before the sign-in there is nothing to keep up to date
-    if (waiting?.connected()) return waiting.refresh(inBackground(json));
+    if (waiting?.connected()) {
+      const list = waiting;
+      // Left while it was read: nothing was counted then, so that is done at the next look.
+      return list.refresh(inBackground(json)).then((done) => (list.connected() ? done : false));
+    }
     // On another page only the number is seen, so what others do is counted now and then.
-    if (steppedAt < countedAt && Date.now() - countedAt < COUNT_AGAIN_MS) return false;
+    if (steppedAt < countedAt && performance.now() - countedAt < COUNT_AGAIN_MS) return false;
     return countWaiting(inBackground(json));
   },
   state: (name) => { if (waiting?.connected()) waiting.state(name); },
@@ -752,7 +767,7 @@ const live = keepLive({
 async function countWaiting(read = json) {
   counted += 1;
   const mine = counted;
-  const from = Date.now(); // a step taken while it is read may not be in it
+  const from = performance.now(); // a step taken while it is read may not be in it
   const lists = await loadWaiting(read, await read("/api/core/me"));
   if (mine !== counted) return;
   showCount(waitingCount(lists));
@@ -985,7 +1000,8 @@ async function start() {
   me = person;
   signIns += 1;
   pageFor(person.id);
-  await useLanguage(person.language);
+  // Without them (MVD was updated meanwhile) the page goes on in the language it has.
+  await useLanguage(person.language).catch((error) => console.error(error));
   await renderNav(menu);
   setSignedIn(person, menu);
   i18n.apply(document);
@@ -1019,7 +1035,7 @@ const concierge = bindConcierge();
 const tools = bindPageTools({ box: document.getElementById("page-tools"), main, t, page: pageNow, redraw: route });
 const account = bindAccountMenu({
   i18n,
-  onLanguage: chooseLanguage,
+  onLanguage: (code) => { if (code !== picked) chooseLanguage(code); },
   onSignOut: signOut,
 });
 document.documentElement.dataset.started = "1"; // boot.js: from here the app reports by itself
