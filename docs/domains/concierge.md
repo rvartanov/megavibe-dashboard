@@ -136,6 +136,9 @@ you do. Its key and address stand with the first choice's, and what goes to it i
   done twice. It keeps that piece of work to the end; the next one begins with the first choice.
   Turning the fallback off ends what it is working on, after the request that runs.
 - The same model as the first choice does not count as a fallback, whatever its level.
+- When the first choice costs no dollars (a plan, or a machine of your own) and the fallback does,
+  it works only after a yes to that on the same card. Until then the card says that it waits.
+- What costs no dollars goes on when the limit of the month is reached.
 - Under an answer in a thread stands which provider and model gave it, and when it moved, why. The
   audit log says it for cases and tasks too.
 

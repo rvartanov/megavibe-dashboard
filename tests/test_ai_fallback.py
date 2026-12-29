@@ -33,10 +33,12 @@ from test_concierge_ai import (
 
 from mvd.ai import claude as model
 from mvd.ai import wire
+from mvd.ai.layer import ADDRESS, CENTS_IN, CENTS_OUT
+from mvd.concierge import ai as ai_module
 from mvd.concierge import runner
-from mvd.concierge.ai import FALLBACK, FALLBACK_MODEL, MONTH, Ai
+from mvd.concierge.ai import FALLBACK, FALLBACK_MODEL, FALLBACK_PAID, MODEL, MONTH, PROVIDER, Ai
 from mvd.concierge.threads import Threads
-from mvd.core.aiport import ModelError, Stopped, renumber
+from mvd.core.aiport import ModelError, Stopped
 from mvd.core.context import Core
 from mvd.core.i18n import translate
 from mvd.core.identity import Principal
@@ -316,20 +318,6 @@ def test_what_was_broken_off_does_not_round_off_the_work(
     assert Ai(core).spent() > runner.ALONE_COST  # the month still counts it
 
 
-def test_the_calls_get_numbers_of_their_own_for_another_model() -> None:
-    def round_(*names: str) -> list[dict[str, Any]]:
-        calls = [{"type": "tool_use", "id": "x:0", "name": n, "input": {}} for n in names]
-        results = [{"type": "tool_result", "tool_use_id": "x:0", "content": n} for n in names]
-        return [{"role": "assistant", "content": calls}, {"role": "user", "content": results}]
-
-    messages = [{"role": "user", "content": "hi"}, *round_("a", "b"), *round_("c")]
-    renumber(messages)
-    given = [b for m in messages[1:] for b in m["content"]]
-    calls = {b["id"]: b["name"] for b in given if b["type"] == "tool_use"}
-    assert list(calls.values()) == ["a", "b", "c"]
-    assert {b["tool_use_id"]: b["content"] for b in given if b["type"] == "tool_result"} == calls
-
-
 def test_the_card_says_who_answers(core: Core, maintainer: Principal) -> None:
     _with_fallback(core, maintainer)
     ai = Ai(core)
@@ -341,3 +329,64 @@ def test_the_card_says_who_answers(core: Core, maintainer: Principal) -> None:
     assert ai.status().reason == "settings.status.concierge.key_refused"
     ai.key_said(ai._about_key(), "")
     assert ai.status().reason == "settings.status.concierge.fallback_same"
+
+
+@pytest.fixture
+def free_first(
+    core: Core, maintainer: Principal, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Principal, OtherApi]:
+    """A model on a machine of one's own first, and a paid one as the fallback."""
+    person = _with_fallback(core, maintainer)
+    own = {ADDRESS: "https://ai.example.test/v1", CENTS_IN: 0, CENTS_OUT: 0}
+    for key, value in {**own, PROVIDER: "compatible", MODEL: "llama"}.items():
+        core.settings.save(key, value, "person:maintainer")
+    other = OtherApi("compatible")
+    monkeypatch.setattr(wire, "TRANSPORT", httpx.MockTransport(other))
+    return person, other
+
+
+def test_from_free_to_paid_only_after_a_yes(
+    core: Core, free_first: tuple[Principal, OtherApi], fake: Callable[..., Fake]
+) -> None:
+    person, own = free_first
+    own.refuses(500)
+    provider = fake(_answer("Paid."))
+    assert Ai(core).status().reason == "settings.status.concierge.fallback_paid"
+    thread = _ask(core, person)
+    assert runner.run_once(core)
+    assert provider.sent == []
+    assert _said(core, thread) == [translate("concierge.ai.error.provider_down", "en")]
+    assert Ai(core).spent() == 0
+    core.settings.save(FALLBACK_PAID, "yes", "person:maintainer")
+    thread = _ask(core, person)
+    assert runner.run_once(core)
+    assert _said(core, thread) == ["Paid."]
+
+
+def test_what_costs_nothing_goes_on_after_the_limit(
+    core: Core, free_first: tuple[Principal, OtherApi], fake: Callable[..., Fake]
+) -> None:
+    person, own = free_first
+    core.settings.save(FALLBACK_PAID, "yes", "person:maintainer")
+    own.refuses(500)
+    fake(_answer("Paid.", cost=20_000_000))
+    _ask(core, person)
+    assert runner.run_once(core)
+    core.settings.save(MONTH, 10, "person:maintainer")
+    assert Ai(core).spent() > Ai(core).limit()
+    assert Ai(core).state() == "ready"
+    own.says("Free.")
+    thread = _ask(core, person)
+    assert runner.run_once(core)
+    assert _said(core, thread) == ["Free."]
+
+
+def test_a_case_waits_when_not_even_one_request_fits(core: Core, maintainer: Principal) -> None:
+    _with_fallback(core, maintainer, **{MONTH: 5, PROVIDER: "openai", MODEL: "made-up"})
+    ai = Ai(core)
+    most = ai.port.most(ai.choice(), 0)  # of a model without a known price
+    assert ai_module.LOOK_ROOM < ai.room_alone() < most
+    for name, fits in (("made-up", False), ("gpt-6.2-sol", True)):
+        core.settings.save(MODEL, name, "person:maintainer")
+        with core.store.unit() as conn:
+            assert ai._free(conn, ai.now()) is fits

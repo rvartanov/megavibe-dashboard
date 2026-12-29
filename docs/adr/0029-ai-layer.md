@@ -86,7 +86,8 @@ nobody answers. Whoever has a plan elsewhere or a model of their own cannot use 
     no credit or room in its plan left. Busy for a moment is asked once more first, if that costs nothing.
 13. **It does not take over** for a request that is wrong or too long, a model that declines, the emergency stop, or the limit of the month.
 14. **Never unseen from a plan to paid use.** When the first choice is a plan and the fallback is paid per use, the choice can only be saved
-    with a separate yes to that. Without it there is no fallback.
+    with a separate yes to that. Without it there is no fallback. The yes is a setting of its own (`concierge.ai.fallback_paid`): it holds until it is taken back,
+    also for another paid fallback.
 15. **Nothing is done twice.** Tools run only after a complete answer, and what they did is in the conversation the fallback gets. A tool
     whose end nobody knows is told as such, as today. So the fallback goes on; it does not start again.
 16. **One piece of work stays with the model it moved to.** The next one begins with the first choice.

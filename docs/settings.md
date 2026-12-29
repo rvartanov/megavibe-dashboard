@@ -136,6 +136,7 @@ the mail test:
 | `concierge.ai.provider`, `.model`, `.level` | Concierge | none | `off`, none, `medium`; who runs the model, which one from its own list, and how much it thinks ([concierge](domains/concierge.md)) |
 | `concierge.ai.fallback_provider`, `.fallback_model`, `.fallback_level` | Concierge | none | `off`, none, `medium`; who goes on when the first choice cannot |
 | `concierge.ai.anthropic_key` (secret) | Concierge | `MVD_CONCIERGE_AI_ANTHROPIC_KEY_FILE` | none |
+| `concierge.ai.fallback_paid` | Concierge | none | `no`; whether the fallback may cost money when the first choice does not |
 | `ai.openai.key` (secret) | Concierge | `MVD_AI_OPENAI_KEY_FILE` | none |
 | `ai.compatible.address`, `.cents_in`, `.cents_out` | Concierge | `MVD_AI_COMPATIBLE_ADDRESS` (the address; needed when its key comes from the server) | none; an address with the OpenAI API and its price per million tokens, in dollar cents |
 | `ai.compatible.key` (secret) | Concierge | `MVD_AI_COMPATIBLE_KEY_FILE` | none; another address removes it |

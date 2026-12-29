@@ -151,7 +151,8 @@ Anthropic (`concierge.ai.anthropic_key`, `MVD_CONCIERGE_AI_ANTHROPIC_KEY_FILE`),
 (`ai.compatible.cents_in` en `ai.compatible.cents_out`) en zo nodig een sleutel (`ai.compatible.key`,
 `MVD_AI_COMPATIBLE_KEY_FILE`; een ander adres wist die). Het model (`concierge.ai.model`) komt uit de
 lijst van de dienst zelf, en `concierge.ai.level` zegt hoeveel het nadenkt. Met `concierge.ai.fallback_provider` (standaard uit),
-`.fallback_model` en `.fallback_level` kies je wie het overneemt als de eerste keuze niet kan. Zie
+`.fallback_model` en `.fallback_level` kies je wie het overneemt als de eerste keuze niet kan;
+`.fallback_paid` zegt of dat geld mag kosten als de eerste keuze dat niet doet (standaard nee). Zie
 [concierge](domains/concierge.md).
 
 ## Achtergrondwerk
