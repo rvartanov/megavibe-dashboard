@@ -698,6 +698,19 @@ try {
   await draft(whose);
   await tab.reload();
   await tab.waitForFunction(() => document.querySelector(".mvd-concierge-new textarea")?.value === "typed before");
+  // Signing out that fails says so. When it worked, or the session ended, nobody is known any more:
+  // signed in again elsewhere, the page comes back with its menu.
+  const account = tab.locator(".mvd-account__button");
+  const signOut = async () => { await account.click(); await tab.locator("[data-signout]").click(); };
+  await tab.route("**/api/core/session", (route) => route.abort(), { times: 1 });
+  await signOut();
+  await tab.locator("main [role=alert]").filter({ hasText: "still signed in" }).waitFor();
+  await early.clearCookies();
+  await tab.evaluate(() => { location.hash = "#/tasks"; });
+  await tab.locator(".mvd-signin").waitFor();
+  await early.addCookies((await context.storageState()).cookies);
+  await tab.evaluate(() => { location.hash = "#/settings"; });
+  await account.waitFor();
   await early.close();
   assert.deepEqual(problems, []);
   console.log(`${name} vault: cleared out, undone, erased and moved`);

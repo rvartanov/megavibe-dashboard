@@ -19,10 +19,11 @@ export function startAgain() {
   return new Promise(() => {});
 }
 
-/** Signs the person of this page out, and nobody else. */
+/** Signs the person of this page out, and nobody else. False: it did not work, the session is still there. */
 export async function endSession() {
   const response = await fetch("/api/core/session", { method: "DELETE", headers: personHeader() }).catch(() => null);
   if (response?.status === 409 && somebodyElse(409, (await response.json().catch(() => null))?.detail)) await startAgain();
+  return Boolean(response?.ok);
 }
 
 // What somebody typed stays in this tab when the page loads again, also as another person's. So a

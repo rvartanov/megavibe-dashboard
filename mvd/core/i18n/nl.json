@@ -2715,6 +2715,7 @@
   "signin.remember": "Onthoud dit apparaat",
   "signin.remember_hint": "Je blijft hier ingelogd met je passkey of wachtwoord. Alleen op een eigen apparaat, en niet in een privévenster.",
   "signin.second_title": "Tweede stap",
+  "signin.sign_out_failed": "Je bent nog ingelogd: uitloggen is niet gelukt. Probeer het opnieuw.",
   "signin.submit": "Inloggen",
   "signin.title": "Inloggen",
   "signin.token": "Token",

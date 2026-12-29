@@ -238,6 +238,7 @@ function setSignedIn(person, menu = []) {
 
 // problem: "token", "passkey", "password", "code", "link", "throttled" or "" (nothing failed yet)
 function showSignin(problem = "") {
+  me = null;
   setSignedIn(null);
   const message = {
     token: "signin.failed", passkey: "signin.passkey_failed", password: "signin.password_failed",
@@ -328,8 +329,12 @@ function showSecondStep(answer, problem = "", method = "") {
 }
 
 async function signOut() {
+  if (!await endSession()) {
+    // Still signed in: never show the sign-in page as if it worked.
+    main.innerHTML = figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t("signin.sign_out_failed"))}</p>`);
+    return;
+  }
   me = null;
-  await endSession();
   location.hash = "#/reception";
   showSignin();
 }
