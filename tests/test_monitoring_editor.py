@@ -915,7 +915,15 @@ def test_twins_look_at_the_list_as_it_becomes(world: World, tmp_path: Path) -> N
 
 
 def test_addresses_that_can_exist() -> None:
-    for host in ("localhost", "a.example.test.", "münchen.example", "192.0.2.1", "[2001:db8::1]"):
+    for host in (
+        "localhost",
+        "a.example.test.",
+        "münchen.example",
+        "mu\u0308nchen.example",
+        "भारत.भारत",
+        "192.0.2.1",
+        "[2001:db8::1]",
+    ):
         assert _reachable("host", host), host
     for url in ("https://[2001:db8::1]:8443/x", "http://a_b.example.test/?q=1#x"):
         assert _reachable("url", url), url

@@ -665,6 +665,8 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
         found: dict[str, dict[str, Any]] = {}
 
         def alive() -> dict[str, Any]:
+            if not machines.only_alive(name, data):
+                return {**store(), "changed": False}
             # Quiet, or every open page would read its lists again for each sign of life.
             with core.store.unit(), core.store.quiet():
                 return {**store(), "changed": False}

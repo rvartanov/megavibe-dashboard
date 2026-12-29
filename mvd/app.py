@@ -877,12 +877,14 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
     async def half_character(request: Request, exc: UnicodeEncodeError) -> Response:
         if not any("\ud800" <= c <= "\udfff" for c in exc.object[exc.start : exc.end]):
             raise exc
+        log.warning("refused: the text holds half a character", exc_info=exc)
         return JSONResponse({"detail": "the text holds half a character"}, status_code=400)
 
     @app.exception_handler(OverflowError)
     async def number_too_large(request: Request, exc: OverflowError) -> Response:
         if "SQLite INTEGER" not in str(exc):
             raise exc
+        log.warning("refused: a number is too large", exc_info=exc)
         return JSONResponse({"detail": "a number is too large"}, status_code=400)
 
     app.state.mcp = mcp

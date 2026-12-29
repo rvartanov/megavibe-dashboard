@@ -77,8 +77,13 @@ class Release:
         ``known`` is the ``If-None-Match`` it sent. None for any other file."""
         if name not in self._files:
             return None
-        headers = {"Cache-Control": "no-cache", "ETag": f'"{self.version}"'}
-        if headers["ETag"] in known:
+        # Weak: packed or not, it is the same file.
+        headers = {
+            "Cache-Control": "no-cache",
+            "ETag": f'W/"{self.version}"',
+            "Vary": "Accept-Encoding",
+        }
+        if f'"{self.version}"' in known:
             return Response(status_code=304, headers=headers)
         return self._send(name, headers, packed)
 

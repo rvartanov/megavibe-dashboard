@@ -158,8 +158,13 @@ def _reachable(name: str, value: object) -> bool:
         ipaddress.ip_address((host or "").strip("[]").split("%", 1)[0])
         return True
     except ValueError:
-        # Labels of letters (of any language), digits, - and _, with a dot between them.
-        return bool(re.fullmatch(r"(?!-)[\w-]{1,63}(\.(?!-)[\w-]{1,63})*\.?", host or ""))
+        pass
+    try:
+        # As it goes to the name server, so a name in any language counts.
+        asked = (host or "").encode("idna").decode("ascii")
+    except UnicodeError:
+        return False
+    return bool(re.fullmatch(r"(?!-)[\w-]{1,63}(\.(?!-)[\w-]{1,63})*\.?", asked, re.ASCII))
 
 
 def _plain(text: str) -> bool:
