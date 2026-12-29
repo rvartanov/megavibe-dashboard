@@ -159,7 +159,10 @@ def _add(
     function = part.get("function") or {}
     this, name = str(part.get("id") or ""), str(function.get("name") or "")
     call = places.get(place)
-    if call is None or (name and ((this and this != call["id"]) or name != call["name"])):
+    other = this and this != (call or {}).get("id")
+    if call is not None and name and not call["name"] and not other:
+        call["name"] = name  # some give the id first
+    elif call is None or (name and (other or name != call["name"])):
         if len(calls) >= MAX_CALLS:
             raise ModelError("provider_failed")
         call = places[place] = {"id": this, "name": name, "arguments": ""}

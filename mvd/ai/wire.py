@@ -59,6 +59,8 @@ def code_of(status: int, error: Any) -> str:
         return "key_refused"
     if words & BUSY or status in (429, 503, 529):
         return "provider_busy"
+    if status >= 500 or "server_error" in words:
+        return "provider_down"
     return "provider_failed"
 
 

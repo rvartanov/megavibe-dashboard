@@ -8,3 +8,12 @@ const PAGE = /(^|[\s(])(#\/[a-z][\w/-]*)(?![\w/?-])/g;
 export function conciergeText(text) {
   return esc(text).replace(PAGE, '$1<a href="$2">$2</a>');
 }
+
+// Which model gave an answer, and when that was the fallback, why (ADR 0029).
+export function madeBy(t, m) {
+  if (!m.made_by) return "";
+  const parts = (source) => { const at = source.indexOf("/"); return { provider: t(`settings.choice.${source.slice(0, at)}`), model: source.slice(at + 1) }; };
+  const [first, why] = (m.moved || "").split(" ");
+  const moved = why ? ` ${t("concierge.page.moved", { provider: parts(first).provider, why: t(`concierge.page.moved.${why}`) })}.` : "";
+  return `<br><small class="ds-muted">${esc(`${t("concierge.page.made_by", parts(m.made_by))}.${moved}`)}</small>`;
+}

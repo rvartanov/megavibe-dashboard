@@ -50,6 +50,10 @@ TOPIC = "concierge"
 PROVIDER = "concierge.ai.provider"
 KEY = "concierge.ai.anthropic_key"
 MODEL = "concierge.ai.model"
+FALLBACK = "concierge.ai.fallback_provider"
+FALLBACK_MODEL = "concierge.ai.fallback_model"
+FALLBACK_LEVEL = "concierge.ai.fallback_level"
+FALLBACK_PAID = "concierge.ai.fallback_paid"
 MONTH = "concierge.ai.dollars_per_month"
 PER_HOUR = "concierge.ai.answers_per_hour"
 ALONE = "concierge.ai.alone"
@@ -99,6 +103,42 @@ SETTINGS = (
         default="medium",
         choices=LEVELS,
         hint="settings.concierge.level.hint",
+    ),
+    Setting(
+        FALLBACK,
+        Kind.CHOICE,
+        "settings.concierge.fallback",
+        TOPIC,
+        default=OFF,
+        choices=(OFF, *PROVIDERS),
+        more=True,
+        hint="settings.concierge.fallback.hint",
+    ),
+    Setting(
+        FALLBACK_MODEL,
+        Kind.MODEL,
+        "settings.concierge.fallback_model",
+        TOPIC,
+        more=True,
+    ),
+    Setting(
+        FALLBACK_LEVEL,
+        Kind.CHOICE,
+        "settings.concierge.fallback_level",
+        TOPIC,
+        default="medium",
+        choices=LEVELS,
+        more=True,
+    ),
+    Setting(
+        FALLBACK_PAID,
+        Kind.CHOICE,
+        "settings.concierge.fallback_paid",
+        TOPIC,
+        default="no",
+        choices=("no", "yes"),
+        more=True,
+        hint="settings.concierge.fallback_paid.hint",
     ),
     Setting(
         MONTH,
@@ -264,6 +304,31 @@ class Ai:
         picked = provider == ANTHROPIC or model.source is not SettingSource.DEFAULT
         return Choice(provider, str(model.value) if picked else "", "" if level == OWN else level)
 
+    def _second(self) -> Choice | None:
+        settings = self._core.settings
+        provider, level = settings.text(FALLBACK), settings.text(FALLBACK_LEVEL)
+        if provider == OFF or self._same():
+            return None
+        return Choice(provider, settings.text(FALLBACK_MODEL), "" if level == OWN else level)
+
+    def fallback(self) -> Source | None:
+        """Who goes on when the first choice cannot, if somebody chose one that can be asked."""
+        second = self._second()
+        return None if second is None or self.waits_for_yes() else self.port.source(second)
+
+    def waits_for_yes(self) -> bool:
+        """Whether the fallback costs dollars and the first choice does not, and nobody said yes
+        to that (ADR 0029 decision 14)."""
+        second = self._second()
+        if second is None or not second.model or self._core.settings.text(FALLBACK_PAID) == "yes":
+            return False
+        return self.port.most(self.choice(), 0) == 0 < self.port.most(second, 0)
+
+    def _same(self) -> bool:
+        """Whether the fallback is the first choice itself, which cannot help."""
+        text, first = self._core.settings.text, self.choice()
+        return (text(FALLBACK), text(FALLBACK_MODEL)) == (first.provider, first.model)
+
     def alone(self) -> str:
         """What it does with cases and tasks by itself: ``off``, ``asks`` or ``undoable``."""
         return self._core.settings.text(ALONE)
@@ -312,7 +377,7 @@ class Ai:
             return "starting" if agent_id(self._core) is None else "no_role"
         # Not even the smallest request fits any more.
         room = self.limit() - self.spent()
-        return "limit" if room < self.port.most(self.choice(), 0) else "ready"
+        return "limit" if max(room, 0) < self.port.most(self.choice(), 0) else "ready"
 
     def status(self) -> TopicStatus:
         state = self.state()
@@ -324,8 +389,14 @@ class Ai:
             )
         if state in ("starting", "no_role", *KEY_CODES):
             how = "works" if state == "starting" else "problem"
+            if state == "key_refused" and self.fallback():
+                state = "on_fallback"
             return TopicStatus(TOPIC, how, f"settings.status.concierge.{state}")
         values = {"spent": dollars(self.spent()), "limit": dollars(self.limit())}
+        if state == "ready" and self._core.settings.text(FALLBACK) != OFF and not self.fallback():
+            why = "fallback_paid" if self.waits_for_yes() else "fallback"
+            why = "fallback_same" if self._same() else why
+            return TopicStatus(TOPIC, "works", f"settings.status.concierge.{why}", values=values)
         if state == "ready" and self.spent() >= WARN * self.limit():
             return TopicStatus(TOPIC, "works", "settings.status.concierge.nearly", values=values)
         if state == "ready":
@@ -446,7 +517,8 @@ class Ai:
         now = self.now()
         with self._core.store.unit() as conn:
             room = self.room_alone() if job.alone else self.limit() - self.spent()
-            if millionths > room:
+            # What costs nothing goes on when the month is used up.
+            if millionths > max(room, 0):
                 raise OverLimit
             conn.execute(
                 "UPDATE concierge_ai_job SET busy_until = ? WHERE id = ?",
@@ -572,8 +644,17 @@ class Ai:
             (_iso(now - HOUR),),
         ).fetchone()
         half = int(self._core.settings.value(PER_HOUR)) // 2
-        if busy or hour >= half or self.room_alone() < LOOK_ROOM:
+        most = self.port.most(self.choice(), 0)
+        if busy or hour >= half:
             return False
+        if not most:
+            return True  # what costs nothing takes nobody's share
+        if self.room_alone() < max(LOOK_ROOM, most):
+            return False
+        return self.share_left()
+
+    def share_left(self) -> bool:
+        """Whether today's share of what it may spend by itself is not used up."""
         return self.spent(alone=True, today=True) < self.limit() // 2 // DAYS
 
     def end(self, job: Job, outcome: str) -> bool:

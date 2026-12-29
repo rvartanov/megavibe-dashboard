@@ -158,6 +158,7 @@ def test_an_answer_and_what_it_cost(core: Core, fake: Fake) -> None:
     if fake.provider == "openai":
         assert str(request.url) == "https://api.openai.com/v1/responses"
         assert fake.body["store"] is False
+        assert fake.body["service_tier"] == "default"
         assert fake.body["instructions"] == "You help.\n\nBe short."
     else:
         assert str(request.url) == f"{WHERE}/chat/completions"
@@ -235,7 +236,7 @@ def test_what_it_cost_is_not_zero_when_nobody_says(core: Core, fake: Fake) -> No
         (429, "insufficient_quota", "provider_limit"),
         (429, "rate_limit_exceeded", "provider_busy"),
         (503, "server_is_overloaded", "provider_busy"),
-        (500, "", "provider_failed"),
+        (500, "", "provider_down"),
         (302, "", "provider_failed"),
     ],
 )
@@ -351,6 +352,9 @@ def test_the_list_comes_from_the_provider(core: Core, fake: Fake) -> None:
         ("http://localhost:11434/v1", "http://localhost:11434/v1"),
         ("http://[::1]:8080/v1", "http://[::1]:8080/v1"),
         ("http://10.0.0.5/v1", "http://10.0.0.5/v1"),
+        ("http://[2002:808:808::1]/v1", ""),  # 8.8.8.8 inside
+        ("http://[::ffff:8.8.8.8]/v1", ""),
+        ("http://[fd00::5]/v1", "http://[fd00::5]/v1"),
         ("http://box.lan:1/v1", "http://box.lan:1/v1"),
         ("http://ai.example.test/v1", ""),
         ("http://169.254.169.254/v1", ""),
@@ -511,6 +515,15 @@ def test_calls_without_a_number_stay_apart(core: Core, fake: Fake, more: dict[st
         _call("b", "task_close", "", **more),
     )
     assert got.calls == (("a", "task_get", {"task": "7"}), ("b", "task_close", {}))
+    # Some give the id first and then the name.
+    got = _parts(
+        core,
+        fake,
+        "tool_calls",
+        {"id": "a", "function": {}, **more},
+        {"function": {"name": "task_get", "arguments": "{}"}, **more},
+    )
+    assert got.calls == (("a", "task_get", {}),)
     # The same call in pieces, with its id and name each time, is still one.
     got = _parts(
         core,

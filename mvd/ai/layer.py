@@ -55,6 +55,8 @@ def _own(host: str) -> bool:
     except ValueError:
         # A number is an address too (134744072 is 8.8.8.8), and not one that shows what it is.
         return _HOME.fullmatch(host) is not None and not _NUMBER.fullmatch(host)
+    if isinstance(at, ipaddress.IPv6Address) and (at.sixtofour or at.teredo or at.ipv4_mapped):
+        return False  # it goes to the address inside
     return at.is_loopback or (at.is_private and not at.is_link_local and not at.is_unspecified)
 
 
@@ -137,6 +139,10 @@ class Layer:
         found = self._where(choice.provider)
         return None if found is None else Source(choice, found[1], found[0])
 
+    def _keyless(self, provider: str, key: str) -> bool:
+        """Whether a key is needed and there is none: its file on the server is gone or empty."""
+        return KEYS[provider] in NEEDS[provider] and not key
+
     def _where(self, provider: str) -> tuple[str, str] | None:
         """The address and its key, or None while somebody is just changing them: a key goes only
         to the address it was saved for."""
@@ -168,6 +174,8 @@ class Layer:
         may_go_on: Callable[[], bool],
     ) -> Answer:
         choice = source.choice
+        if self._keyless(choice.provider, source.key):
+            raise ModelError("key_refused", free=True)
         asked: dict[str, Any] = {
             "by": source.name,
             "system": system,
@@ -211,6 +219,8 @@ class Layer:
         if (found := self._where(provider)) is None:
             raise ModelError("no_address", free=True)
         address, key = found
+        if self._keyless(provider, key):
+            raise ModelError("no_key", free=True)
         if provider == OPENAI:
             return openai_models.models(key)
         if provider == COMPATIBLE:
@@ -219,6 +229,8 @@ class Layer:
 
     def check(self, source: Source) -> str:
         choice = source.choice
+        if self._keyless(choice.provider, source.key):
+            return "key_refused"
         if choice.provider == OPENAI:
             return openai_models.check(source.key, choice.model)
         if choice.provider == COMPATIBLE:

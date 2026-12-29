@@ -40,8 +40,8 @@ __all__ = ["client", "core", "fake", "maintainer"]
         (401, "key_refused"),
         (403, "key_refused"),
         (404, "model_missing"),
-        (429, "provider_limit"),
-        (500, "provider_failed"),
+        (429, "provider_busy"),
+        (500, "provider_down"),
     ],
 )
 def test_what_the_provider_says(monkeypatch: pytest.MonkeyPatch, status: int, code: str) -> None:

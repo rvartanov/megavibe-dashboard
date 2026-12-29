@@ -199,4 +199,13 @@ MIGRATIONS = (
         ) STRICT""",
         ),
     ),
+    Migration(
+        12,
+        "which model gave an answer",
+        (
+            # ``made_by``: provider/model; ``moved``: the one that could not, and the code why.
+            "ALTER TABLE concierge_message ADD COLUMN made_by TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE concierge_message ADD COLUMN moved TEXT NOT NULL DEFAULT ''",
+        ),
+    ),
 )

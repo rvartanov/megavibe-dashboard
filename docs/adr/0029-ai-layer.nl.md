@@ -87,7 +87,8 @@ Wie elders een abonnement heeft of een eigen model draait, kan dat niet gebruike
     tegoed of ruimte in het abonnement meer heeft. Is die alleen even druk, dan wordt het eerst nog één keer gevraagd, als dat niets kost.
 13. **Neemt het niet over** bij een vraag die fout of te lang is, een model dat weigert, de noodstop of de maandlimiet.
 14. **Nooit ongemerkt van een abonnement naar betaald gebruik.** Is de eerste keuze een abonnement en de terugval per gebruik betaald, dan is die keuze
-    alleen te bewaren met een apart ja daarop. Zonder dat ja is er geen terugval.
+    alleen te bewaren met een apart ja daarop. Zonder dat ja is er geen terugval. Het ja is een eigen instelling (`concierge.ai.fallback_paid`): het geldt
+    tot je het intrekt, ook voor een andere betaalde terugval.
 15. **Niets gebeurt dubbel.** Tools lopen pas na een volledig antwoord, en wat ze deden staat in het gesprek dat de terugval krijgt. Een tool waarvan
     niemand het einde kent, wordt zo gemeld, net als nu. De terugval gaat dus verder en begint niet opnieuw.
 16. **Eén stuk werk blijft bij het model waar het heen ging.** Het volgende begint weer bij de eerste keuze.

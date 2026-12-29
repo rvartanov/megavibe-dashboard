@@ -167,8 +167,9 @@ function invalidHtml(ctx, s) {
 // A field that only counts with one provider shows once that one is chosen on the same card.
 const onlyFor = (s) => (s.only ? ` data-only="${esc(s.only)}"` : "");
 function showChosen(form) {
-  const chosen = new Set([...form.querySelectorAll('[data-kind="choice"] select')].map((select) => select.value));
-  for (const field of form.querySelectorAll("[data-only]")) {
+  const card = form.closest("[data-topic]");
+  const chosen = new Set([...card.querySelectorAll('[data-kind="choice"] select')].map((select) => select.value));
+  for (const field of card.querySelectorAll("[data-only]")) {
     field.hidden = !chosen.has(field.dataset.only);
     // What is not shown is not asked for and not saved.
     for (const input of field.querySelectorAll("input, select")) {
@@ -182,7 +183,7 @@ function showChosen(form) {
 async function fillModels(ctx, field) {
   const { t, json } = ctx;
   const form = field.closest("form");
-  const provider = form?.querySelector('[data-key$=".provider"] select')?.value;
+  const provider = form?.querySelector('[data-key$="provider"] select')?.value;
   const said = field.querySelector("[data-models]");
   if (!provider || !said) return;
   const goes = form.querySelector("[data-goes]");
@@ -202,7 +203,7 @@ async function fillModels(ctx, field) {
   // one MVD begins with at its own provider only.
   const has = (field.dataset.has ??= input.dataset.was || "");
   const begins = input.dataset.first !== undefined;
-  const saved = form.querySelector('[data-key$=".provider"] select').dataset.was === provider;
+  const saved = form.querySelector('[data-key$="provider"] select').dataset.was === provider;
   const base = (begins ? (answer.first ?? has) === has : saved) ? has : "";
   // What was picked or typed at this same provider stays; at another one it is no choice.
   const picked = (field.dataset.of ?? provider) === provider && input.value !== input.dataset.was;
@@ -226,7 +227,7 @@ async function fillModels(ctx, field) {
   if (focused) fresh.focus({ preventScroll: true });
   const levels = () => {
     const can = answer.models.find((m) => m.id === fresh.value)?.levels || [];
-    for (const option of form.querySelectorAll('[data-key$=".level"] option')) option.disabled = can.length > 0 && option.value !== "own" && !can.includes(option.value);
+    for (const option of form.querySelectorAll('[data-key$="level"] option')) option.disabled = can.length > 0 && option.value !== "own" && !can.includes(option.value);
   };
   levels();
   fresh.addEventListener("change", levels);
@@ -282,7 +283,7 @@ function fieldHtml(ctx, s, may, secrets, clears) {
     : "";
   return `<div class="mvd-settings__field" data-key="${esc(s.key)}"${onlyFor(s)} data-kind="${esc(s.kind)}">
     <label class="ds-field" for="${id}"><span class="ds-label" id="${id}-name">${esc(t(s.label))}</span>${inputHtml(ctx, s, id, clears ? `${id}-clears` : "")}${hint}</label>
-    ${s.key.endsWith(".provider") ? '<p class="ds-hint" data-goes role="status"></p>' : ""}${s.kind === "model" ? '<p class="ds-hint" data-models role="status"></p>' : ""}
+    ${s.key.endsWith("provider") ? '<p class="ds-hint" data-goes role="status"></p>' : ""}${s.kind === "model" ? '<p class="ds-hint" data-models role="status"></p>' : ""}
     ${preview}${source ? `<p>${source}</p>` : ""}${reset}${said}</div>`;
 }
 
@@ -571,7 +572,7 @@ export async function showSettings(ctx) {
     const form = event.target.closest("form[data-save]");
     if (!form || !event.target.closest('[data-kind="choice"]')) return;
     showChosen(form);
-    if (event.target.closest('[data-key$=".provider"]')) models(form);
+    if (event.target.closest('[data-key$="provider"]')) models(form);
   });
   for (const fold of root.querySelectorAll("[data-fold]")) {
     const once = () => { if (fold.open) { fold.removeEventListener("toggle", once); fold.querySelectorAll("form[data-save]").forEach(models); } };
@@ -597,8 +598,9 @@ export async function showSettings(ctx) {
     const submit = form.querySelector('[type="submit"]');
     if (submit.disabled) return null;
     submit.disabled = true;
-    for (let now; now !== filling.get(form);) await (now = filling.get(form));
-    submit.disabled = false;
+    try {
+      for (let now; now !== filling.get(form);) await (now = filling.get(form));
+    } finally { submit.disabled = false; }
     if (!form.isConnected) return null;
     const { topic } = form.closest("[data-topic]").dataset;
     const part = form.closest("[data-more]") ? "[data-more] " : "";

@@ -139,6 +139,7 @@ def ask(
     request: dict[str, Any] = {
         "model": model,
         "store": False,
+        "service_tier": "default",  # the one the prices here are of
         "stream": True,
         "max_output_tokens": MAX_TOKENS,
         "instructions": "\n\n".join(part["text"] for part in system),

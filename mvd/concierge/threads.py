@@ -123,6 +123,10 @@ class Message:
     # Written by the person in their own browser session, also one that is only remembered on
     # the device: enough to look something up for them (ADR 0023), not to act for them.
     own: bool = False
+    # Of an answer by the AI in MVD: the provider and model that gave it, and when a fallback
+    # did, who could not and why (ADR 0029).
+    made_by: str = ""
+    moved: str = ""
 
     def ref(self, thread_id: str) -> str:
         return f"concierge:{thread_id}#{self.seq}"
@@ -136,6 +140,8 @@ class Message:
             "created_at": self.created_at,
             "text": self.body,
             "instruction": self.instruction,
+            "made_by": self.made_by,
+            "moved": self.moved,
         }
 
 
@@ -238,7 +244,8 @@ class Threads:
     def messages(self, thread_id: str, *, after: int = 0) -> list[Message]:
         with self._store.reading() as conn:
             rows = conn.execute(
-                "SELECT seq, author, role, concierge, created_at, body, instruction, own"
+                "SELECT seq, author, role, concierge, created_at, body, instruction, own,"
+                " made_by, moved"
                 " FROM concierge_message WHERE thread = ? AND seq > ? ORDER BY seq",
                 (thread_id, after),
             ).fetchall()
@@ -252,6 +259,8 @@ class Threads:
                 str(r[5]),
                 bool(r[6]),
                 bool(r[7]),
+                str(r[8]),
+                str(r[9]),
             )
             for r in rows
         ]
@@ -314,6 +323,8 @@ class Threads:
         concierge: bool,
         instruction: bool = False,
         own: bool = False,
+        made_by: str = "",
+        moved: str = "",
     ) -> Message:
         now = utc_now()
         seq = conn.execute(
@@ -322,7 +333,7 @@ class Threads:
         ).fetchone()[0]
         conn.execute(
             "INSERT INTO concierge_message (thread, seq, author, role, concierge, created_at,"
-            " body, instruction, own) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " body, instruction, own, made_by, moved) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 thread_id,
                 seq,
@@ -333,12 +344,16 @@ class Threads:
                 text,
                 int(instruction),
                 int(own or instruction),
+                made_by,
+                moved,
             ),
         )
         # A reply leaves the read mark alone: only a read moves it, to what was returned.
         conn.execute("UPDATE concierge_thread SET updated_at = ? WHERE id = ?", (now, thread_id))
         own = own or instruction
-        return Message(int(seq), who.id, who.role, concierge, now, text, instruction, own)
+        return Message(
+            int(seq), who.id, who.role, concierge, now, text, instruction, own, made_by, moved
+        )
 
     def open(
         self, who: Principal, text: str, *, instruction: bool = False, own: bool = False
@@ -446,7 +461,9 @@ class Threads:
             return None
         return str(row[0])
 
-    def reply(self, who: Principal, thread_id: str, text: str) -> Message:
+    def reply(
+        self, who: Principal, thread_id: str, text: str, *, made_by: str = "", moved: str = ""
+    ) -> Message:
         """A message by the Concierge; it does not move the read mark."""
         check_text(text)
         if not is_concierge(who):
@@ -460,7 +477,9 @@ class Threads:
             if row[0] is not None:
                 raise ThreadError("the thread is closed")
             self._rate(conn, who)
-            message = self._append(conn, thread_id, who, text, concierge=True)
+            message = self._append(
+                conn, thread_id, who, text, concierge=True, made_by=made_by, moved=moved
+            )
             principal = conn.execute(
                 "SELECT principal FROM concierge_thread WHERE id = ?", (thread_id,)
             ).fetchone()[0]
