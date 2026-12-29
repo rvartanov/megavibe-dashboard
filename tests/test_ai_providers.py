@@ -235,7 +235,7 @@ def test_what_it_cost_is_not_zero_when_nobody_says(core: Core, fake: Fake) -> No
         (429, "insufficient_quota", "provider_limit"),
         (429, "rate_limit_exceeded", "provider_busy"),
         (503, "server_is_overloaded", "provider_busy"),
-        (500, "", "provider_failed"),
+        (500, "", "provider_down"),
         (302, "", "provider_failed"),
     ],
 )

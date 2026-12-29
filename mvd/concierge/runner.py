@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 import traceback
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import replace
@@ -728,6 +729,8 @@ def _put(
     text: str,
     about: str = "",
     state: str | None = None,
+    made_by: str = "",
+    moved: str = "",
 ) -> None:
     """Put a text in the thread, as a note on the case or as a comment on the task, with what was
     changed under it."""
@@ -753,7 +756,7 @@ def _put(
         core.perform(
             who,
             THREAD_REPLY,
-            lambda: threads.reply(who, place, text),
+            lambda: threads.reply(who, place, text, made_by=made_by, moved=moved),
             detail=f"thread={place} {detail}",
         )
     _told(ai, told)
@@ -956,6 +959,17 @@ def _halfway(said: str) -> bool:
     return any(code in said for code in HALFWAY)
 
 
+# When the fallback takes over (ADR 0029 decisions 12 and 13): the provider cannot, not the request.
+TAKES_OVER = {
+    "provider_unreachable",
+    "provider_busy",
+    "provider_down",
+    "provider_limit",
+    "key_refused",
+}
+BUSY_WAIT = 3.0  # seconds, before a provider that was only busy is asked once more
+
+
 class _Work:
     """The work on one message, case or task: the conversation with the model and its tools."""
 
@@ -988,6 +1002,9 @@ class _Work:
         self.enough = False  # the next answer is the last
         self.may_change = False
         self.ending = ending
+        self.source = ready.source  # who is asked now
+        self.moved = ""  # who could not, and why, once the fallback took over
+        self.waited = False
         # Every action the model's tools are for, and no other.
         self.reads = _actions(core, self.given)
         self.changes = _actions(core, (*PREVIEWS, *self.offered))
@@ -1008,11 +1025,12 @@ class _Work:
         finally:
             cost = dollars(self.ai.cost_of(self.job))
             done = self.ai.end(self.job, outcome)
+            by = f"by={self.source.name}" + (f" moved={self.moved!r}" if self.moved else "")
             self.core.audit.append(
                 self.ready.who.actor,
                 self.action,
                 f"{note} requests={self.requests} tools={self.used} changes={self.changed}"
-                f" cost={cost}",
+                f" cost={cost} {by}",
                 outcome if outcome in ("ok", "failed") else "ended",
             )
             if done and (key := self._last_word(outcome, said)):
@@ -1020,7 +1038,16 @@ class _Work:
             # Without a word, as for a newer message: that answer tells what was changed.
 
     def _publish(self, text: str) -> None:
-        _put(self.core, self.ai, self.threads, self.ready.who, self.job.place, text)
+        _put(
+            self.core,
+            self.ai,
+            self.threads,
+            self.ready.who,
+            self.job.place,
+            text,
+            made_by=self.source.name,
+            moved=self.moved,
+        )
 
     def _last_word(self, outcome: str, said: str) -> str:
         """The key of the text when it did not end well, or nothing."""
@@ -1120,15 +1147,15 @@ class _Work:
             cost = self.ai.set_aside(
                 self.job,
                 self.ai.port.most(
-                    self.ready.source.choice,
-                    fixed + size(as_given(messages, self.ready.source.name)),
+                    self.source.choice,
+                    fixed + size(as_given(messages, self.source.name)),
                 ),
             )
         except OverLimit:
             raise Ended("limit", "concierge.ai.limit") from None
         try:
             answer = self.ai.port.ask(
-                self.ready.source,
+                self.source,
                 system=system,
                 tools=offered,
                 messages=messages,
@@ -1141,13 +1168,37 @@ class _Work:
         except ModelError as exc:
             if exc.free:
                 self.ai.settle(cost, 0)
-            self.ai.key_said(self.ready.about, exc.code)
+            if not self.moved:
+                self.ai.key_said(self.ready.about, exc.code)
+            if self._another_way(exc):
+                return self._ask(system, offered, messages, fixed, last=last)
             raise Ended("failed", f"concierge.ai.error.{exc.code}") from None
         # Without a count of the provider the most it can have cost stays counted.
         if answer.cost is not None:
             self.ai.settle(cost, answer.cost, answer.input_tokens, answer.output_tokens)
-        self.ai.key_said(self.ready.about, "")
+        if not self.moved:
+            self.ai.key_said(self.ready.about, "")
         return answer
+
+    def _another_way(self, exc: ModelError) -> bool:
+        """Whether to ask again: once the same model when it was only busy, and then the fallback,
+        with the conversation as it is. What a tool did is in there, so nothing is done twice."""
+        if exc.code == "provider_busy" and exc.free and not self.waited:
+            self.waited = True
+            end = time.monotonic() + BUSY_WAIT
+            while time.monotonic() < end:
+                self._go_on()
+                time.sleep(min(0.5, BUSY_WAIT))
+            return True
+        if self.moved or exc.code not in TAKES_OVER:
+            return False
+        fallback = self.ai.fallback()
+        if fallback is None or fallback.name == self.source.name:
+            return False
+        self.moved = f"{self.source.name} {exc.code}"
+        self.source, self.waited = fallback, False
+        log.info("the Concierge goes on with its fallback: %s", exc.code)
+        return True
 
     def _spent_enough(self) -> bool:
         return self.max_cost is not None and self.ai.cost_of(self.job) >= self.max_cost

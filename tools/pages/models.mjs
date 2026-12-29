@@ -46,7 +46,7 @@ try {
   await provider.selectOption("anthropic");
   await said.filter({ hasText: "Save first" }).waitFor();
   assert.equal(await field("concierge.ai.anthropic_key").isVisible(), true);
-  assert.match(await card.locator("[data-goes]").innerText(), /30 days/);
+  assert.match(await card.locator("[data-goes]").first().innerText(), /30 days/);
 
   // The model of another provider is no choice here: one is picked from the list.
   await provider.selectOption("openai");
@@ -111,7 +111,33 @@ try {
 
   await provider.selectOption("off");
   assert.equal(await field("ai.compatible.address").isVisible(), false);
-  assert.equal(await card.locator("[data-goes]").innerText(), "");
+  assert.equal(await card.locator("[data-goes]").first().innerText(), "");
+
+  // The fallback has its own three, and its key shows with the first choice's.
+  const second = card.locator("form").last();
+  await field("concierge.ai.fallback_provider").locator("select").selectOption("openai");
+  await second.locator('option[value="small"]').waitFor({ state: "attached" });
+  assert.match(await second.locator("[data-goes]").innerText(), /OpenAI/);
+  assert.equal(await field("ai.openai.key").isVisible(), true);
+  assert.equal(await provider.inputValue(), "off");
+
+  // Under an answer: who gave it, and why not the first choice. Names are text, never code.
+  const other = await context.newPage();
+  other.on("pageerror", (error) => problems.push(error.message));
+  await other.route("**/api/concierge/threads/*", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const of = body.messages.find((m) => m.from_concierge);
+    of.made_by = "openai/small<img src=x onerror=boom()>";
+    of.moved = "anthropic/claude-opus-5-6 provider_down";
+    await route.fulfill({ response, json: body });
+  });
+  const threads = await (await context.request.get(`${base}/api/concierge/threads`)).json();
+  const answered = threads.threads.find((x) => x.messages > 1) || threads.threads[0];
+  await other.goto(`${base}/#/concierge?thread=${answered.id}`);
+  const under = other.locator(".mvd-thread small").filter({ hasText: "Answered by small<img" });
+  await under.waitFor();
+  assert.match(await under.innerText(), /\(OpenAI.*Anthropic \(Claude\) could not: it had a fault\./);
 
   assert.deepEqual(problems, []);
   console.log(`${name} choosing a model: 0 problems`);

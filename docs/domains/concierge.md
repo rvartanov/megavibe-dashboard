@@ -123,6 +123,20 @@ After an update of MVD, `mvd init --top-up` gives the first administrator the ne
 
 Turning it off is choosing Off for the provider.
 
+### A fallback
+
+Under "More choices" you can choose a second provider with a model and level of its own; off until
+you do. Its key and address stand with the first choice's, and what goes to it is the same.
+
+- It takes over when the first one cannot be reached, is overloaded (after asking once more), has a
+  fault, refuses the key or has no room or credit left.
+- It does not for a request that is wrong or too long, a model that is not there or declines, the
+  stop, or the limit of the month. That limit counts for both together.
+- It goes on where the first one was: what a tool did is in the conversation it gets, so nothing is
+  done twice. It keeps that piece of work to the end; the next one begins with the first choice.
+- Under an answer in a thread stands which provider and model gave it, and when it moved, why. The
+  audit log says it for cases and tasks too.
+
 ### What it does
 
 - It answers a person's newest message in their own thread, when it was written in the browser. A
@@ -189,7 +203,7 @@ Turning it off is choosing Off for the provider.
 - An answer is plain text; only the address of a page of MVD in it is a link, without a query. The page and the panel show that it is working and then the answer.
 - For one question it gets at most 12 rounds, 8 tools per round and 200,000 characters.
 - When something goes wrong, the person gets a fixed text and can ask again. MVD does not try again
-  by itself.
+  by itself, except once when the provider was only busy, and with a fallback (above).
 
 ### Cases and tasks, by itself
 

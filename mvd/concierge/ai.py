@@ -50,6 +50,9 @@ TOPIC = "concierge"
 PROVIDER = "concierge.ai.provider"
 KEY = "concierge.ai.anthropic_key"
 MODEL = "concierge.ai.model"
+FALLBACK = "concierge.ai.fallback_provider"
+FALLBACK_MODEL = "concierge.ai.fallback_model"
+FALLBACK_LEVEL = "concierge.ai.fallback_level"
 MONTH = "concierge.ai.dollars_per_month"
 PER_HOUR = "concierge.ai.answers_per_hour"
 ALONE = "concierge.ai.alone"
@@ -99,6 +102,32 @@ SETTINGS = (
         default="medium",
         choices=LEVELS,
         hint="settings.concierge.level.hint",
+    ),
+    Setting(
+        FALLBACK,
+        Kind.CHOICE,
+        "settings.concierge.fallback",
+        TOPIC,
+        default=OFF,
+        choices=(OFF, *PROVIDERS),
+        more=True,
+        hint="settings.concierge.fallback.hint",
+    ),
+    Setting(
+        FALLBACK_MODEL,
+        Kind.MODEL,
+        "settings.concierge.fallback_model",
+        TOPIC,
+        more=True,
+    ),
+    Setting(
+        FALLBACK_LEVEL,
+        Kind.CHOICE,
+        "settings.concierge.fallback_level",
+        TOPIC,
+        default="medium",
+        choices=LEVELS,
+        more=True,
     ),
     Setting(
         MONTH,
@@ -264,6 +293,15 @@ class Ai:
         picked = provider == ANTHROPIC or model.source is not SettingSource.DEFAULT
         return Choice(provider, str(model.value) if picked else "", "" if level == OWN else level)
 
+    def fallback(self) -> Source | None:
+        """Who goes on when the first choice cannot, if somebody chose one that can be asked."""
+        settings = self._core.settings
+        provider, level = settings.text(FALLBACK), settings.text(FALLBACK_LEVEL)
+        if provider == OFF:
+            return None
+        chosen = Choice(provider, settings.text(FALLBACK_MODEL), "" if level == OWN else level)
+        return self.port.source(chosen)
+
     def alone(self) -> str:
         """What it does with cases and tasks by itself: ``off``, ``asks`` or ``undoable``."""
         return self._core.settings.text(ALONE)
@@ -326,6 +364,8 @@ class Ai:
             how = "works" if state == "starting" else "problem"
             return TopicStatus(TOPIC, how, f"settings.status.concierge.{state}")
         values = {"spent": dollars(self.spent()), "limit": dollars(self.limit())}
+        if state == "ready" and self._core.settings.text(FALLBACK) != OFF and not self.fallback():
+            return TopicStatus(TOPIC, "works", "settings.status.concierge.fallback", values=values)
         if state == "ready" and self.spent() >= WARN * self.limit():
             return TopicStatus(TOPIC, "works", "settings.status.concierge.nearly", values=values)
         if state == "ready":

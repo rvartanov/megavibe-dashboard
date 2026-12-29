@@ -102,8 +102,12 @@ def _code(exc: anthropic.APIStatusError) -> str:
         return "level_refused"
     if exc.status_code in (401, 403):
         return "key_refused"
-    if exc.status_code in (402, 429, 529):
+    if exc.status_code in (402, 429) or "credit balance" in str(exc.message):
         return "provider_limit"
+    if exc.status_code == 529:
+        return "provider_busy"
+    if exc.status_code >= 500:
+        return "provider_down"
     return "provider_failed"
 
 
