@@ -123,6 +123,15 @@ After an update of MVD, `mvd init --top-up` gives the first administrator the ne
 
 Turning it off is choosing Off for the provider.
 
+### OpenRouter
+
+One address and one key for the models of many providers. Its list says per model what it costs and how
+much it can be told to think; it shows only models that can use tools, and none that picks another
+model for each question. MVD asks only for providers that collect no data and that ask at most 40
+dollars per million tokens in and 200 out; with nobody left it says so, and the fallback goes on. A
+`:free` model has that soonest. That most is set aside until OpenRouter says what the answer cost, so with a limit per month below about
+four dollars it gives no answers. A model that ends in `:free` costs nothing.
+
 ### GatewaySynergy
 
 A gateway of your own in front of several providers can be the choice too; MVD works just as well

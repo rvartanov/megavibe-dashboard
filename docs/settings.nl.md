@@ -154,7 +154,8 @@ lijst van de dienst zelf, en `concierge.ai.level` zegt hoeveel het nadenkt. Met 
 `.fallback_model` en `.fallback_level` kies je wie het overneemt als de eerste keuze niet kan;
 `.fallback_paid` zegt of dat geld mag kosten als de eerste keuze dat niet doet (standaard nee).
 GatewaySynergy vraagt een adres (`ai.gateway.address`, `MVD_AI_GATEWAY_ADDRESS`) en een sleutel
-(`ai.gateway.key`, `MVD_AI_GATEWAY_KEY_FILE`). Zie
+(`ai.gateway.key`, `MVD_AI_GATEWAY_KEY_FILE`), OpenRouter alleen een sleutel
+(`ai.openrouter.key`, `MVD_AI_OPENROUTER_KEY_FILE`). Zie
 [concierge](domains/concierge.md).
 
 ## Achtergrondwerk

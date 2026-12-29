@@ -966,6 +966,7 @@ TAKES_OVER = {
     "provider_down",
     "provider_limit",
     "key_refused",
+    "no_provider",
 }
 BUSY_WAIT = 3.0  # seconds, before a provider that was only busy is asked once more
 

@@ -140,6 +140,7 @@ the mail test:
 | `ai.gateway.address` | Concierge | `MVD_AI_GATEWAY_ADDRESS` | none; the address of GatewaySynergy |
 | `ai.gateway.key` (secret) | Concierge | `MVD_AI_GATEWAY_KEY_FILE` | none; another address removes it |
 | `ai.openai.key` (secret) | Concierge | `MVD_AI_OPENAI_KEY_FILE` | none |
+| `ai.openrouter.key` (secret) | Concierge | `MVD_AI_OPENROUTER_KEY_FILE` | none |
 | `ai.compatible.address`, `.cents_in`, `.cents_out` | Concierge | `MVD_AI_COMPATIBLE_ADDRESS` (the address; needed when its key comes from the server) | none; an address with the OpenAI API and its price per million tokens, in dollar cents |
 | `ai.compatible.key` (secret) | Concierge | `MVD_AI_COMPATIBLE_KEY_FILE` | none; another address removes it |
 | `security.vault.bin_days` | Vault | none | 30; days that a removed secret can be restored ([security](domains/security.md#removing-an-item)) |
