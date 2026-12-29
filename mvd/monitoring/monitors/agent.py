@@ -103,6 +103,13 @@ def reboot(check: Check) -> None:
     _known(check, set())
 
 
+def device(check: Check) -> None:
+    """``device``: the id of a device at home. MVD tells the agent its addresses."""
+    _known(check, {"device"})
+    if not re.fullmatch(r"hd_[0-9a-f]{12}", str(check.settings.get("device"))):
+        raise ValueError(f"check {check.id}: device must be a device of the list")
+
+
 def snmp(check: Check) -> None:
     """``host``, ``port`` (161), ``interfaces``, ``credential`` (a vault item, never the secret),
     ``auth_protocol`` (``sha``), ``max_errors_per_minute`` (10), ``timeout_seconds`` (10).
@@ -168,5 +175,6 @@ AGENT: dict[str, Callable[[Check], None]] = {
     "units": units,
     "reboot": reboot,
     "snmp": snmp,
+    "device": device,
     **HEALTH,
 }

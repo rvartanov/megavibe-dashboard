@@ -366,4 +366,5 @@ def test_every_type_of_the_agent_is_known_to_mvd(monkeypatch: pytest.MonkeyPatch
     on_linux = set(TYPES)
     monkeypatch.setattr("mvd_agent.macos.ACTIVE", True)
     # snmp needs the vault, see cli.rounds_for
-    assert on_linux | set(types()) | {"snmp"} == set(AGENT)
+    # and device only with --devices
+    assert on_linux | set(types()) | {"snmp", "device"} == set(AGENT)

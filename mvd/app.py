@@ -370,6 +370,8 @@ def build_core(
             core.machine_checks = domain.machine_checks(core)
         if domain.visits is not None:
             core.visits = domain.visits(core)
+        if domain.home_devices is not None:
+            core.home_devices = domain.home_devices(core)
     for domain in domains:
         if domain.links is not None:
             core.links.register(domain.links(core))

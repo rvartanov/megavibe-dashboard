@@ -4,7 +4,8 @@
     mvd-agent report --url URL --token-file PATH [--caddy-admin URL] [--caddy PATH]
                      [--tailscale PATH] [--interval SECONDS] [--once]
                      [--managed-file PATH --caddyfile PATH] [--vault-token-file PATH]
-                     [--facts PATH] [--version-file NAME=PATH ...] [--backup-marker NAME=PATH ...]
+                     [--devices] [--facts PATH]
+                     [--version-file NAME=PATH ...] [--backup-marker NAME=PATH ...]
     mvd-agent orders --url URL --token-file PATH [--runner-socket PATH]
 
 ``enrol`` trades a one-time code from MVD for the machine's token and stores it in a private
@@ -29,7 +30,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from mvd_agent import __version__, collect, inventory, macos
+from mvd_agent import __version__, collect, devices, inventory, macos
 from mvd_agent.apply import Applier
 from mvd_agent.checks import Rounds, types
 from mvd_agent.checks.backup import markers
@@ -45,6 +46,7 @@ from mvd_agent.visits import for_mvd
 
 DEFAULT_ADMIN = "http://127.0.0.1:2019"
 MAX_VISIT_MARKS = 2000
+DEVICES_EVERY = 290  # seconds
 _sleep = time.sleep
 
 
@@ -173,7 +175,10 @@ def rounds_for(args: argparse.Namespace, marks: dict[str, Path]) -> Rounds:
             raise AgentError("error.vault_token_same")
         vault = VaultReader(args.url, args.vault_token_file)
         snmp = SnmpCheck(vault.read, vault.forget)
-    return Rounds({**types(args.facts, marks), "snmp": snmp.measure})
+    found = {**types(args.facts, marks), "snmp": snmp.measure}
+    if args.devices:
+        found["device"] = devices.measure
+    return Rounds(found)
 
 
 def send_late(base: str, token: str, rounds: Rounds) -> None:
@@ -211,6 +216,22 @@ def send_visits(base: str, token: str, path: Path, sent: dict[str, str]) -> None
         print(f"mvd-agent: {reason}", file=sys.stderr, flush=True)
 
 
+def send_devices(base: str, token: str, desired: object) -> None:
+    """What is on the machine's own network (:mod:`mvd_agent.devices`)."""
+    added = desired.get("devices") if isinstance(desired, dict) else None
+    found = devices.collect(added if isinstance(added, list) else [])
+    if found is None:
+        print(f"mvd-agent: {text('devices.unreadable')}", file=sys.stderr, flush=True)
+        return
+    try:
+        call(base, "POST", "/api/system/agent/devices", {"devices": found}, token=token)
+    except AgentError as exc:
+        if exc.away:
+            raise
+        # An older MVD keeps no such list.
+        print(f"mvd-agent: {exc}", file=sys.stderr, flush=True)
+
+
 def report(args: argparse.Namespace) -> int:
     base = check_url(args.url)
     applying = applier(args)
@@ -224,6 +245,7 @@ def report(args: argparse.Namespace) -> int:
         raise AgentError("error.backup_marker") from None
     rounds = rounds_for(args, marks)
     visits_sent: dict[str, str] = {}
+    looked: float | None = None
     while True:
         measured = False
         try:
@@ -264,6 +286,9 @@ def report(args: argparse.Namespace) -> int:
                 rounds.delivered(stored.get("answers") if isinstance(stored, dict) else None)
             send_late(base, token, rounds)
             send_visits(base, token, args.visits, visits_sent)
+            if args.devices and (looked is None or time.monotonic() - looked >= DEVICES_EVERY):
+                looked = time.monotonic()
+                send_devices(base, token, desired)
             if args.once:
                 print(text("cli.report.changed" if answer.get("changed") else "cli.report.done"))
                 return 0
@@ -329,6 +354,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         metavar="NAME=PATH",
         help=text("cli.backup_marker.help"),
     )
+    p_report.add_argument("--devices", action="store_true", help=text("cli.devices.help"))
     p_report.add_argument("--once", action="store_true", help=text("cli.once.help"))
     p_report.add_argument("--managed-file", type=Path, help=text("cli.managed_file.help"))
     p_report.add_argument(

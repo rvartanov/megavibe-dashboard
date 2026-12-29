@@ -734,7 +734,7 @@ def test_a_check_of_a_machine_that_reports_is_added_on_the_page(
     listed = client.get(f"{BASE}/checks").json()
     assert listed["machines"] == ["server-a"]
     offered = {t["type"] for t in listed["types"] if t.get("agent")}
-    assert offered == set(AGENT) - {"snmp"}
+    assert offered == set(AGENT) - {"snmp", "device"}
     made = client.post(f"{BASE}/checks", json=named)
     assert made.status_code == 201, made.text
     found = check(world, made.json()["id"])

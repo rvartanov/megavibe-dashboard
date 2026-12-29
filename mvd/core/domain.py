@@ -20,6 +20,7 @@ from fastapi import APIRouter
 from mvd.core.actions import Action
 from mvd.core.files import FileHost
 from mvd.core.heartbeat import Job
+from mvd.core.home_devices import HomeDevices
 from mvd.core.identity import Principal
 from mvd.core.links import LinkResolver
 from mvd.core.machine_checks import MachineChecks
@@ -122,6 +123,7 @@ class Domain:
     machine_checks: Callable[[Core], MachineChecks] | None = None
     # Where the totals of the public sites go that machine agents count (monitoring as well).
     visits: Callable[[Core], Visits] | None = None
+    home_devices: Callable[[Core], HomeDevices] | None = None
     # The background work this domain runs from a timer (Settings > Background work shows
     # the last run of each and says when one is late).
     jobs: Sequence[Job] = ()

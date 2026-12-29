@@ -11,7 +11,15 @@ from datetime import date, datetime
 from typing import Annotated, Any, Literal, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictInt, ValidationError
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    ValidationError,
+)
 
 from mvd.core import letter
 from mvd.core.context import Core
@@ -22,6 +30,7 @@ from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, bad_request, core_of, perform, strong_session
 from mvd.monitoring import actions
 from mvd.monitoring.catalog import AlreadyInDatabase, OtherList
+from mvd.monitoring.devices import DEVICE_ID, Devices
 from mvd.monitoring.editor import EditError
 from mvd.monitoring.model import MAX_BODY_BYTES, ObservationError
 from mvd.monitoring.monitors import repository
@@ -97,6 +106,21 @@ class TryBody(BaseModel):
     type: str = Field(max_length=40)
     settings: dict[str, Any] = Field(default_factory=dict, max_length=50)
     id: str | None = Field(default=None, max_length=63)
+
+
+class DeviceChange(BaseModel):
+    """What is not sent stays; an empty name goes back to the name the network gives, and an
+    empty kind to unknown."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = Field(default=None, max_length=80)
+    kind: str | None = Field(default=None, max_length=20)
+    alert: StrictBool | None = None
+
+
+class MergeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    into: str = Field(max_length=20)
 
 
 class PauseBody(BaseModel):
@@ -438,6 +462,52 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
             return perform(
                 core, who, actions.VISITORS_VIEW, lambda: found.site(site, start, end, days)
             )
+
+    # Devices at home. The log says which line changed, never its name, address or when it was seen.
+    def device_change(who: Principal, what: str, run: Callable[[Devices], Any]) -> dict[str, Any]:
+        with _errors():
+            done: dict[str, Any] = perform(
+                core, who, actions.DEVICE_MANAGE, lambda: run(service().devices()), detail=what
+            )
+        # Who may change but not look only hears that it worked.
+        return done if core.permissions.allowed(who, actions.DEVICE_READ) else {"id": done["id"]}
+
+    def known(device_id: str) -> str:
+        if not DEVICE_ID.fullmatch(device_id):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+        return device_id
+
+    @api.get("/devices")
+    def read_devices(who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            found: dict[str, Any] = perform(
+                core, who, actions.DEVICE_READ, service().devices().listing
+            )
+        return {**found, "can_manage": core.permissions.allowed(who, actions.DEVICE_MANAGE)}
+
+    @api.post("/devices/{device}/add")
+    def add_device(device: str, body: DeviceChange, who: CallerDep) -> dict[str, Any]:
+        found = known(device)
+        return device_change(
+            who, f"add {found}", lambda d: d.add(found, **body.model_dump(), by=who.actor)
+        )
+
+    @api.put("/devices/{device}")
+    def change_device(device: str, body: DeviceChange, who: CallerDep) -> dict[str, Any]:
+        found = known(device)
+        return device_change(
+            who, f"change {found}", lambda d: d.change(found, **body.model_dump(), by=who.actor)
+        )
+
+    @api.post("/devices/{device}/remove")
+    def remove_device(device: str, who: CallerDep) -> dict[str, Any]:
+        found = known(device)
+        return device_change(who, f"remove {found}", lambda d: d.take_out(found))
+
+    @api.post("/devices/{device}/merge")
+    def merge_device(device: str, body: MergeBody, who: CallerDep) -> dict[str, Any]:
+        found, into = known(device), known(body.into)
+        return device_change(who, f"merge {found} into {into}", lambda d: d.merge(found, into))
 
     @api.get("/incidents")
     def read_incidents(
@@ -898,6 +968,40 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
             "The visitors of one site: totals per day, pages, and where they came from. The last"
             " days, or from start up to and including end (YYYY-MM-DD).",
             action=actions.VISITORS_VIEW,
+        ),
+        route_tool(
+            api,
+            "read_devices",
+            "home_devices",
+            "The devices at home: added ones and those that were only found on the network, with"
+            " when each was last seen.",
+            action=actions.DEVICE_READ,
+        ),
+        route_tool(
+            api,
+            "add_device",
+            "home_device_add",
+            "Add a found device, so that it is watched. alert: whether a mail goes out when it does"
+            " not answer; left out, that is on for a router only. Never possible for a phone or"
+            " another personal device.",
+            action=actions.DEVICE_MANAGE,
+            read_only=False,
+        ),
+        route_tool(
+            api,
+            "change_device",
+            "home_device_change",
+            "Give a device a name or a kind of your own, or turn its mail on or off.",
+            action=actions.DEVICE_MANAGE,
+            read_only=False,
+        ),
+        route_tool(
+            api,
+            "remove_device",
+            "home_device_remove",
+            "Take a device out of what is watched; it stays in the list of found devices.",
+            action=actions.DEVICE_MANAGE,
+            read_only=False,
         ),
         route_tool(
             api,
