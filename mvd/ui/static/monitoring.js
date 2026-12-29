@@ -7,7 +7,7 @@
 import { esc } from "/static/ds/js/nav.js";
 import { moveTo } from "/static/leave.js";
 import { inBackground } from "/static/live.js";
-import { figurePage } from "/static/brand.js";
+import { figurePage, notLoaded } from "/static/brand.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 import { EDIT_VIEWS, bindChecksTab, checksTab, editView } from "/static/monitoring_edit.js";
 import {
@@ -535,7 +535,7 @@ async function draw(ctx, page, first, person = ctx) {
     if (error.signin) throw error;
     if (!onPage(page.shown)) return; // a form may be open by now
     const key = error.status === 503 ? "monitoring.registry_invalid" : "error.load";
-    ctx.main.innerHTML = `<h1>${esc(t("domain.monitoring"))}</h1>${figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t(key))}</p>`)}`;
+    ctx.main.innerHTML = `<h1>${esc(t("domain.monitoring"))}</h1>${notLoaded(t, t(key))}`;
     return;
   }
   if (!onPage(page.shown)) return;
@@ -549,14 +549,15 @@ async function draw(ctx, page, first, person = ctx) {
       body = await thingView(ctx, report, page.route.id, page.canManage);
     } catch (error) {
       if (error.signin) throw error;
-      body = `<p><a href="${PAGE}">${esc(t("monitoring.back"))}</a></p>${figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`)}`;
+      body = `<p><a href="${PAGE}">${esc(t("monitoring.back"))}</a></p>${notLoaded(t)}`;
     }
   } else if (view === "problem") {
     try {
       body = await problemView(ctx, page, page.route.id);
     } catch (error) {
       if (error.signin) throw error;
-      body = `<p><a href="${PAGE}">${esc(t("monitoring.back"))}</a></p>${figurePage(`<p class="ds-callout ds-callout--warning" role="alert">${esc(t(error.status === 404 ? "monitoring.unknown_problem" : "error.load"))}</p>`)}`;
+      body = `<p><a href="${PAGE}">${esc(t("monitoring.back"))}</a></p>${error.status === 404
+        ? figurePage(`<p class="ds-callout ds-callout--warning" role="alert">${esc(t("monitoring.unknown_problem"))}</p>`) : notLoaded(t)}`;
     }
   } else {
     let inner;
@@ -564,7 +565,7 @@ async function draw(ctx, page, first, person = ctx) {
       inner = view === "problems" ? await problemsTab(ctx, report, page) : view === "checks" ? await checksTab(ctx, report, page.canRegistry) : overview(ctx, report, page);
     } catch (error) {
       if (error.signin) throw error;
-      inner = figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`);
+      inner = notLoaded(t);
     }
     body = `<h1>${esc(t("domain.monitoring"))}</h1>${tabs(ctx, view)}${inner}`;
   }

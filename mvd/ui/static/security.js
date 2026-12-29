@@ -5,7 +5,7 @@
 // place and then repeats the step. Plain ES module, no build step; every text goes through ctx.t and esc().
 import { groupAttr } from "/static/ds/js/sections.js";
 import { esc } from "/static/ds/js/nav.js";
-import { figurePage } from "/static/brand.js";
+import { figurePage, notLoaded } from "/static/brand.js";
 import { API as CORE, optional, quietIcon, rights } from "/static/access.js";
 import { aliasPart, loadReach, reachPart } from "/static/vault_reach.js";
 import { bindBin, bindPicking, binPart, emptyFolderPart, loadBin, pickBar, pickBox } from "/static/vault_bin.js";
@@ -140,9 +140,11 @@ async function showVault(ctx, { view = "", folder: first = "", said = "" } = {})
   } catch (error) {
     if (error.signin) throw error;
     if (late()) return;
+    const settings = ` <a href="#/settings?card=vault">${esc(ctx.t("vault.to_settings"))}</a>`;
     ctx.main.innerHTML = `<h1>${esc(ctx.t("vault.title"))}</h1>
-      ${figurePage(`<p class="ds-callout ds-callout--${error.status === 409 ? "info" : "danger"}" role="alert"><span>${esc(ctx.t(error.status === 409 ? "vault.not_configured" : "vault.error.unavailable"))}
-      <a href="#/settings?card=vault">${esc(ctx.t("vault.to_settings"))}</a></span></p>`)}`;
+      ${error.status === 409
+    ? figurePage(`<p class="ds-callout ds-callout--info" role="alert"><span>${esc(ctx.t("vault.not_configured"))}${settings}</span></p>`)
+    : notLoaded(ctx.t, ctx.t("vault.error.unavailable"), settings)}`;
     return;
   }
   let known;
