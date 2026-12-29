@@ -1,0 +1,138 @@
+# ADR 0029: Eén AI-laag, met keuze van dienst en een terugval
+
+- Status: voorgesteld, 29-12-2026. De beheerder vroeg om de diensten, het inloggen met een abonnement, het gebruik door de Concierge en de
+  terugval; de uitwerking hieronder is een voorstel. Alles staat uit tot de beheerder het zelf verbindt
+- Wijzigt: [ADR 0023](0023-concierge-inside.nl.md) besluit 9 (de limiet), besluit 11 (één dienst) en het alternatief dat daar afviel
+  (inloggen met een abonnement)
+- Hoort bij: [ADR 0011](0011-one-product.nl.md) besluit 7 (instellingen), [ADR 0022](0022-voice.nl.md) (spraak houdt voorlopig een eigen keuze)
+- English: [0029-ai-layer.md](0029-ai-layer.md)
+
+## Aanleiding
+
+De Concierge werkt met één dienst en twee modellen die in de code staan. Ligt die dienst eruit of is het tegoed op, dan antwoordt niemand.
+Wie elders een abonnement heeft of een eigen model draait, kan dat niet gebruiken. Een volgende functie met AI zou dit allemaal opnieuw nodig hebben.
+
+## Besluit
+
+### Eén laag
+
+1. **Eén plek vraagt een model.** Het domein `ai` heeft de diensten, hun lijsten met modellen, de limiet en de terugval. Een functie (de
+   Concierge als eerste) komt erbij langs een poort in core, zoals taken dat doen (`mvd/core/aiport.py`), en noemt zelf geen dienst. De lus
+   blijft bij de functie: die voert de tools uit, met de rechten en goedkeuringen van ADR 0023. De laag maakt van een gesprek een antwoord, meer niet.
+2. **Eén vorm voor een gesprek.** Tekst, een aanroep van een tool en de uitkomst hebben in MVD één vorm. Elke dienst heeft een adapter die
+   vertaalt. Wat alleen het model dat het schreef kan teruglezen (ondertekend denkwerk) blijft ernaast staan en gaat alleen naar diezelfde dienst en dat model.
+3. **Wat een model niet kan, blijft weg** uit de vraag (denken, cache, een lijst met niveaus); er wordt niet omheen gewerkt.
+
+### Diensten
+
+4. **De lijst,** overal in dezelfde volgorde:
+
+   | Dienst | Hoe verbinden | Wat het kost | Gebouwd in stap |
+   | --- | --- | --- | --- |
+   | Anthropic | sleutel | per gebruik | 1 |
+   | OpenAI | sleutel | per gebruik | 2 |
+   | ChatGPT-abonnement | inloggen (besluit 7) | het abonnement | 3 |
+   | Google, xAI | sleutel | per gebruik | 6 |
+   | OpenRouter | sleutel | per gebruik | 6 |
+   | GatewaySynergy | adres en sleutel | wat die gateway zegt, anders onbekend | 5 |
+   | Een ander adres met de OpenAI-API (ook Ollama) | adres, en een sleutel als het erom vraagt | wat de beheerder invult | 2 |
+   | Claude Code op de machine | de eigen login daar | het abonnement | 5 |
+   | Muse | de eigen koppeling | het account daar | 5 |
+
+5. **Modellen komen van de dienst,** op het moment dat de pagina erom vraagt, en de denkniveaus ook als de dienst die noemt. Nooit een lijst in de
+   code. Een bewaard model dat van de lijst verdween, blijft gekozen, met een woord erbij. Alleen als er geen lijst is, is er een invulveld, met de
+   reden. De lijst van OpenAI noemt alleen modellen, niet wat ze kunnen: daar staat "het eigen niveau van de dienst" bovenaan, en een niveau dat
+   het model weigert blijft weg, met een woord erbij. Prijzen staan in geen lijst behalve die van OpenRouter: MVD bewaart de bekende prijzen met
+   de datum waarop ze zijn nagekeken, en rekent een onbekend model tegen de hoogste bekende prijs van die dienst, getoond als schatting.
+6. **Het adres van een genoemde dienst staat in de code.** Alleen de beheerder vult een eigen adres in. Dat is https, of over http deze machine of
+   het eigen netwerk. Een bewaarde sleutel gaat alleen naar het adres waarvoor die is ingevuld: een ander adres haalt de sleutel weg (zo werkt het
+   mailwachtwoord al). Doorverwijzingen worden niet gevolgd, en er komt geen proxy of sleutel uit de omgeving.
+7. **Inloggen met een ChatGPT-abonnement.** Er zijn twee manieren, gelezen op 29-12-2026:
+   - *De code van Codex:* MVD toont een korte code en de beheerder typt die op een willekeurig apparaat in bij OpenAI. Dat werkt goed voor een
+     server, maar is gemaakt voor het eigen programma van OpenAI: MVD zou bij OpenAI de naam van dat programma gebruiken. Een tekst die dat
+     toestaat is niet gevonden, en het kan stoppen.
+   - *Sign in with ChatGPT:* de eigen weg van OpenAI voor open-source gereedschap, met een naam voor MVD zelf. Die eindigt op een adres van de
+     eigen computer van de beheerder. Staat MVD op een server, dan kopieert de beheerder dat adres uit de browser naar MVD. Er wordt alleen
+     gevraagd om modellen te mogen gebruiken.
+
+   **De beheerder kiest** vóór stap 3; het advies is de tweede, waarbij de pagina het kopiëren zo licht mogelijk maakt. In beide gevallen staat het
+   token in de kluis, in de eigen map van MVD, en vernieuwt MVD het zelf. Een abonnement is voor eigen gebruik van de beheerder, nooit om anderen
+   te bedienen, en dat staat op de pagina. Alleen een persoon met een verse sterke aanmelding kan het beginnen of beëindigen.
+8. **Claude Code en Muse zijn programma's met eigen gereedschap en een eigen geheugen,** dus krijgen ze standaard minder:
+   - *Claude Code* draait zonder eigen tools, instellingen, geheugen en bestanden. Elke vraag is één keer draaien en eindigt na één antwoord; de
+     aanroepen van tools komen terug bij MVD, dat ze uitvoert. Rechten en goedkeuringen blijven dus zoals ze zijn. Het programma staat op de
+     machine waar MVD draait, met een vaste versie, onder een eigen systeemgebruiker: per vraag gestart door systemd, in een afgesloten omgeving,
+     zonder toegang tot de gegevens van MVD en met een netwerk dat alleen bij de dienst komt. Het wordt één keer ingelogd met een token voor die
+     gebruiker. Het abonnement is alleen voor de beheerder. Installeren is een stap op de machine die de beheerder apart goedkeurt.
+   - *Muse* beantwoordt alleen vragen en doet niets in MVD. Tools horen daar bij een gekoppeld apparaat en niet bij een chat. MVD kan dus niet zien
+     voor wie een aanroep is, en die niet binnen de rechten van de vrager houden. MVD biedt Muse daarom geen tools aan. De pagina zegt dat, en ook
+     dat Muse een eigen geheugen en eigen gereedschap heeft, dat er geen model of niveau te kiezen is en dat het verbruik onbekend is.
+     Elk gesprek in MVD krijgt een eigen zijchat; MVD kiest het nummer en begint met een regel die zegt waar de chat voor is. Wie voor een functie
+     liever één bestaande zijchat gebruikt, kan die kiezen. MVD schrijft nooit ongemerkt in de hoofdchat, en een antwoord telt alleen als het hoort
+     bij het bericht dat MVD daar stuurde. Een bericht waarvan niemand weet of het aankwam, gaat niet nog eens. Muse is nooit een terugval.
+     De voorwaarden staan persoonlijk, niet-commercieel gebruik toe.
+
+### Kiezen
+
+9. **Per functie: dienst, model en niveau,** en dezelfde drie nog eens voor de terugval. Het zijn gewone instellingen van MVD, met wie ze wanneer
+   wijzigde. De sleutels en de limiet staan samen op de kaart "AI".
+10. **Bij de keuze staat wat erheen gaat,** ook bij de terugval: wat de functie stuurt (ADR 0023 besluit 7), naar wie, en wat bekend is over hoe
+    lang het daar bewaard wordt. Een terugval kiezen is akkoord gaan dat dezelfde gegevens daarheen gaan.
+11. **De rechten zijn bij elke dienst gelijk.** De tools, de goedkeuringen en wat nooit bij een model komt (ADR 0023 besluiten 3 tot 6) hangen er
+    niet van af. Tekst van een model is data en geeft niets.
+
+### Terugval
+
+12. **Staat uit tot die gekozen is,** en neemt het over als de eerste keuze niet te bereiken is, overbelast is, de sleutel of login weigert, of geen
+    tegoed of ruimte in het abonnement meer heeft. Is die alleen even druk, dan wordt het eerst nog één keer gevraagd, als dat niets kost.
+13. **Neemt het niet over** bij een vraag die fout of te lang is, een model dat weigert, de noodstop of de maandlimiet.
+14. **Nooit ongemerkt van een abonnement naar betaald gebruik.** Is de eerste keuze een abonnement en de terugval per gebruik betaald, dan is die keuze
+    alleen te bewaren met een apart ja daarop. Zonder dat ja is er geen terugval.
+15. **Niets gebeurt dubbel.** Tools lopen pas na een volledig antwoord, en wat ze deden staat in het gesprek dat de terugval krijgt. Een tool waarvan
+    niemand het einde kent, wordt zo gemeld, net als nu. De terugval gaat dus verder en begint niet opnieuw.
+16. **Eén stuk werk blijft bij het model waar het heen ging.** Het volgende begint weer bij de eerste keuze.
+17. **Onder het antwoord staat** welke dienst en welk model het gaf, en na een wissel waarom, in vaste woorden van MVD. Zo ook in het logboek.
+
+### Limiet en geheimen
+
+18. **Eén limiet per maand voor alles samen,** in dollars, terugval inbegrepen: de limiet van ADR 0023. De Concierge is nu de enige functie, dus zijn
+    kasboek is het kasboek; een tweede functie verhuist het naar de laag. Eerst wordt opzijgezet wat een vraag hooguit kan kosten. Van twee diensten
+    in één antwoord tellen beide mee. Een abonnement kost geen dollars en staat er zo; de vragen tellen wel. Een adres zonder prijs telt als
+    onbekend, staat er als onbekend en nooit als nul, en heeft in plaats daarvan een grens op het aantal antwoorden nodig.
+19. **Sleutels en logins staan in de kluis,** nooit in een log, fout of antwoord. Een fout is een vast woord van MVD, nooit tekst van een dienst.
+20. **Geen nieuw recht.** Kiezen is `core.settings.manage`, een lijst met modellen bekijken `core.settings.read`. Beide bestaan al.
+
+## Wat blijft zoals het is
+
+Een MVD die al met Anthropic antwoordt, gaat door met dezelfde sleutel, hetzelfde model, dezelfde limiet en geschiedenis, zonder dat iemand iets
+hoeft te doen. De instellingen houden hun naam. Spraak (ADR 0022) houdt eigen keuzes en sleutels en verhuist later of helemaal niet.
+
+## Stappen
+
+Elk is een eigen wijziging, met nagemaakte diensten in de tests; geen test bereikt een echte.
+
+1. De poort en de ene vorm, met Anthropic erachter. Voor de gebruiker verandert er niets.
+2. OpenAI met een sleutel en een eigen adres, en de echte lijst met modellen en niveaus op de pagina.
+3. Inloggen met een ChatGPT-abonnement, na de keuze van besluit 7.
+4. De terugval, en wat er onder het antwoord staat.
+5. GatewaySynergy, Claude Code, Muse.
+6. Google, xAI en OpenRouter.
+
+Dezelfde gevallen lopen langs elke adapter: een antwoord, een tool, verbruik, onbekend verbruik, elke soort fout, een antwoord dat afbreekt, en
+halverwege stoppen. Voor de terugval is getest dat die het overneemt als het moet, niet als het niet mag, en dat niets dubbel gebeurt.
+
+## Bronnen
+
+Zie de [Engelse versie](0029-ai-layer.md#sources).
+
+## Alternatieven
+
+- **Alles langs een gateway.** Minder code hier, maar dan heeft MVD een ander product nodig om te kunnen antwoorden. Het blijft een van de keuzes.
+- **Een bibliotheek die met alle diensten praat.** Veel afhankelijkheden vlak bij sleutels en tools, en ze verbergt wat een vraag kost.
+- **Een terugval per dienst in plaats van per functie.** Korter, maar dan is waar gegevens heen gaan geen keuze voor die functie meer.
+
+## Gevolgen
+
+- Meer plekken waar iets over de omgeving kan staan: alleen die de beheerder koos, en genoemd bij de keuze.
+- Prijzen moeten af en toe worden nagekeken; een model zonder bekende prijs telt hoog, dus de limiet houdt.
+- Terug: kies Uit, of de oude dienst. In de database hoeft niets te veranderen.
