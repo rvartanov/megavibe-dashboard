@@ -156,10 +156,13 @@ check `events`, refuse one with a `nonce`, end the sessions with that `sid`, and
 would be signed out too. Without a `sid` in the token, end all sessions of `sub`; that happens
 for a sign-in from before MVD gave a `sid`, and for a forward service (it gets no ID token).
 
-**A repeat**: when MVD gets no answer it sends the message again, with the same `jti` and a new
-`iat` and `exp`. Remember the `jti` once the sessions have ended, and answer 200 without ending
-anything when it comes back: the person may have signed in again since. Keep it for a day, not
-just until `exp`: the tries are spread over half an hour, and longer when MVD itself was down.
+**A repeat**: when MVD gets no answer, or one that says to try later (see Delivery), it sends the
+message again, with the same `jti` and a new `iat` and `exp`. Remember the `jti` only once the
+sessions have ended, and answer 200 without ending anything when it comes back: the person may
+have signed in again since. A library that checks `jti` may answer 400 to a repeat; MVD then
+records the message as failed. If ending the sessions failed, answer 503, so that MVD tries
+again; a 400 is final. Keep a `jti` for a week, not just until `exp`: the tries are spread over
+half an hour, and longer when MVD itself was down.
 
 **When**: within about 20 seconds after
 
