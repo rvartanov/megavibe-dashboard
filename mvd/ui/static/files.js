@@ -58,7 +58,7 @@ export function bindFiles(ctx, root, say) {
       }
       button.disabled = true;
       try {
-        await ctx.json(fileAddress(button.dataset.fileRemove), { method: "DELETE" });
+        await ctx.json(fileAddress(button.dataset.fileRemove), { method: "DELETE", aside: true });
         const row = button.closest("li");
         row.className = "ds-muted";
         row.textContent = ctx.t("files.removed_now");
@@ -102,7 +102,7 @@ function uploadName(file) {
 export async function uploadFile(ctx, file, limits) {
   if (file.size > limits.max_mb * MB) throw Object.assign(new Error("413"), { status: 413, detail: { code: "file", limit: limits.max_mb } });
   const headers = { "Content-Type": "application/octet-stream", "MVD-File-Name": uploadName(file) };
-  return (await ctx.json(FILES, { method: "POST", body: file, headers })).file;
+  return (await ctx.json(FILES, { method: "POST", body: file, headers, aside: true })).file;
 }
 
 // Uploads what is picked, one after the other, and keeps the list. ``pasteInto`` is a text
@@ -125,7 +125,7 @@ export function bindPicker(ctx, root, limits, pasteInto = null, kept = null) {
       button.addEventListener("click", () => {
         const [gone] = picked.splice(Number(button.dataset.drop), 1);
         gone.dropped = true;
-        if (gone.id) ctx.json(fileAddress(gone.id), { method: "DELETE" }).catch(() => {});
+        if (gone.id) ctx.json(fileAddress(gone.id), { method: "DELETE", aside: true }).catch(() => {});
         state.draw();
         input.focus();
       });
@@ -141,7 +141,7 @@ export function bindPicker(ctx, root, limits, pasteInto = null, kept = null) {
         try {
           const made = await uploadFile(ctx, file, limits);
           // Taken off the list while it went up: the draft goes too.
-          if (entry.dropped) return void ctx.json(fileAddress(made.id), { method: "DELETE" }).catch(() => {});
+          if (entry.dropped) return void ctx.json(fileAddress(made.id), { method: "DELETE", aside: true }).catch(() => {});
           entry.id = made.id;
           entry.name = made.name;
         } catch (error) {

@@ -395,7 +395,7 @@ async function showLog(ctx, kind, before) {
   ctx.main.innerHTML = `<h1>${esc(t("domain.docs"))}</h1>${tabs(ctx, "log")}
     <p>${esc(t("docs.log.intro"))}</p><p role="status" id="wiki-log-status"></p>
     ${addPanel({ id: "wiki-log-new", label: t("docs.log.new"), body: logForm })}
-    <form class="mvd-run mvd-vault-search" data-log-filter>
+    <form class="mvd-run mvd-vault-search" data-log-filter data-nothing-lost>
       <label class="ds-field"><span class="ds-label">${esc(t("docs.log.kind"))}</span>
       <select class="ds-select" name="kind">${["", ...KINDS].map((k) => option(k, kind)).join("")}</select></label>
       <button class="ds-btn" type="submit">${esc(t("docs.log.filter"))}</button></form>

@@ -9,6 +9,7 @@ import { esc } from "/static/ds/js/nav.js";
 import { actorName, agentShown, roleShown } from "/static/actor.js";
 import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 import { CASE_ICONS, caseTitle, casesSection, loadCases } from "/static/cases.js";
+import { typeAgain } from "/static/leave.js";
 
 const API = "/api/tasks";
 const PAGE = "#/tasks";
@@ -165,7 +166,7 @@ function putBack(main, kept) {
     const el = found?.elements[name];
     if (!el) continue;
     if (box) el.checked = value;
-    else el.value = value;
+    else typeAgain(el, value);
     const fold = found.closest("details");
     if (fold) fold.open = true;
     if (found.hidden) main.querySelector("[data-add]").click();
@@ -364,7 +365,7 @@ async function showBoard(ctx, boards, route) {
   const current = route.status || "todo";
   const of = (status) => tasks.filter((task) => task.status === status);
   const chooser = boards.length > 1
-    ? `<form class="mvd-route-form" data-board>${field(t("tasks.field.board"), `<select class="ds-input" name="board">${options(boards.map((b) => [b.name, b.title]), board.name)}</select>`)}</form>`
+    ? `<form class="mvd-route-form" data-board data-nothing-lost>${field(t("tasks.field.board"), `<select class="ds-input" name="board">${options(boards.map((b) => [b.name, b.title]), board.name)}</select>`)}</form>`
     : "";
   const drag = board.may.includes("move");
   // On a phone one column at a time: these tabs choose it. Wide screens show all four.

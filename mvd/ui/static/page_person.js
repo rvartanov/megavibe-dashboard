@@ -3,6 +3,8 @@
 // when the session is another person's by then (mvd/core/web.py, page_person). Set once: another
 // person always gets a page of their own.
 // Plain ES module, no build step.
+import { leaveFreely } from "/static/leave.js";
+
 let person = null;
 
 export const pageFor = (id) => { person ||= id; };
@@ -15,6 +17,7 @@ export const somebodyElse = (status, detail) => status === 409 && detail?.code =
 
 /** Loads the page again, as the one who is signed in now. Never resolves: nothing of this page goes on. */
 export function startAgain() {
+  leaveFreely();
   location.reload();
   return new Promise(() => {});
 }

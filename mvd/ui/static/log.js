@@ -114,7 +114,7 @@ async function showAudit(ctx) {
   const filtered = filters.actor || filters.action || filters.day;
   main.innerHTML = `<h1>${esc(t("domain.log"))}</h1><div id="log-chain-first"></div>${tabs(t, "")}
     <details class="mvd-log-filters"${filtered ? " open" : ""}><summary>${esc(t("log.filter"))}</summary>
-    <form id="log-filter">
+    <form id="log-filter" data-nothing-lost>
       <label class="ds-field"><span class="ds-label">${esc(t("log.filter.actor"))}</span>
       <input class="ds-input" name="actor" maxlength="200" autocomplete="off" value="${esc(filters.actor)}"
         aria-describedby="log-actor-hint"><span class="ds-hint" id="log-actor-hint">${esc(t("log.filter.actor_hint"))}</span></label>

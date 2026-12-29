@@ -43,6 +43,7 @@ and update the row (`sha256sum`) and the date in the same pull request.
 | House style through tokens only, texts in NL and EN | `mvd/ui/static/ds/`, `mvd/core/i18n/` | `tests/test_raw_colours.py`, `tests/test_i18n.py` |
 | WCAG 2.2 AA, checked by a machine before merge (rule 29) | axe on every page, phone and desktop | `tools/pages/walk.mjs` |
 | One "Updated" control per page, and Compact or all open (rules 3 and 48) | `mvd/ui/static/page_tools.js` | `tools/pages/tools.mjs` |
+| Leaving with text that is not saved asks first; saving, searching and an empty field do not | `mvd/ui/static/leave.js`; a form that only looks something up carries `data-nothing-lost` | `tools/pages/leaving.mjs` |
 | Going from page to page: nothing typed is lost, a slow page stays away, the keyboard has a place | `mvd/ui/static/app.js` | `tools/pages/going.mjs` |
 | Versions, a changelog and release steps (6) | [releases.md](releases.md) | `tests/test_release.py` |
 | Own artwork, MegaVibe as umbrella (rule 46) | [brand/](../brand/README.md) | `tests/test_brand.py` |

@@ -36,6 +36,7 @@ import { showReception } from "/static/reception.js";
 import { bindPageTools } from "/static/page_tools.js";
 import { inBackground, keepLive } from "/static/live.js";
 import { CONCIERGE_DRAFT, endSession, keepDraft, pageFor, personHeader, somebodyElse, startAgain } from "/static/page_person.js";
+import { bindLeaving, moveTo } from "/static/leave.js";
 import { keepRelease, pageLeft, stepTaken } from "/static/new_release.js";
 import { loadWaiting, waitingCount } from "/static/waiting.js";
 
@@ -56,7 +57,10 @@ async function json(url, options = {}) {
   const from = moves;
   const session = signIns;
   const asker = me?.id;  // a confirmation later on is for whoever asked now
-  if (options.method && options.method !== "GET") stepTaken();
+  const step = options.method && options.method !== "GET";
+  if (step) stepTaken();
+  // The text of the form that sends this is saved once it worked; a file on its way has none.
+  const held = options.held || (step && !options.aside && !options.headers?.["MVD-Background"] ? tools.sending() : []);
   const headers = { "Content-Type": "application/json", ...personHeader(), ...(options.headers || {}) };
   const response = await fetch(url, { ...options, headers });
   if (response.status === 401 && !options.keepOn401) {
@@ -65,6 +69,7 @@ async function json(url, options = {}) {
     throw Object.assign(new Error("signin"), { signin: true });
   }
   // Also what waits for an approval, and what is said to have failed, may have changed the lists.
+  if (step && !options.aside && !options.headers?.["MVD-Background"] && response.ok && response.status !== 202) tools.saved(held);
   // Opening a thread with the Concierge marks its answers as read.
   if ((options.method && options.method !== "GET") || url.startsWith("/api/concierge/threads/")) steppedAt = performance.now();
   if (response.status === 202) {
@@ -86,7 +91,7 @@ async function json(url, options = {}) {
     if (somebodyElse(response.status, body?.detail)) return startAgain();
     // A step (not a page that only reads) that needs a new sign-in: ask here, then do it again.
     if (options.method && !options.confirmed && asker && asksForYou(response.status, body?.detail)) {
-      if (await confirmYou(undefined, asker) && moves === from) return json(url, { ...options, confirmed: true });
+      if (await confirmYou(undefined, asker) && moves === from) return json(url, { ...options, held, confirmed: true });
     }
     throw Object.assign(new Error(String(response.status)), { status: response.status, detail: body?.detail });
   }
@@ -551,6 +556,7 @@ async function useLanguage(code) {
 
 // Draws the shell and the page in the picked language at once, then keeps it on the account.
 async function chooseLanguage(code) {
+  if (!await mayLeave()) return void account.draw(); // the page is drawn again in that language
   let said = "account.language.saved";
   try {
     if (!await useLanguage(code)) return;
@@ -808,7 +814,7 @@ async function route() {
     ? location.hash.replace(/^#\/?(agents|people)/, "#/who") // also one agent, connecting and removing
     : { system: "#/machines", security: "#/vault" }[old];
   if (moved) {
-    location.replace(moved);
+    moveTo(moved);
     return false;
   }
   const page = pageNow();
@@ -1013,11 +1019,11 @@ async function start() {
 async function redeemLink() {
   const secret = new URLSearchParams(location.hash.slice(1)).get("link");
   if (!secret || !methods.link) return true;
-  history.replaceState(null, "", location.pathname + location.search);
+  history.replaceState(history.state, "", location.pathname + location.search);
   try {
     await json("/api/core/session/link", { method: "POST", keepOn401: true, body: JSON.stringify({ secret }) });
     // Replace, not assign: no hashchange, so the caller's start() draws the page once.
-    history.replaceState(null, "", `${location.pathname}${location.search}#/account`);
+    history.replaceState(history.state, "", `${location.pathname}${location.search}#/account`);
     return true;
   } catch (error) {
     showSignin(error.status === 429 ? "throttled" : "link");
@@ -1033,6 +1039,7 @@ document.querySelector(".ds-skip").addEventListener("click", (event) => {
 i18n.apply(document);
 const concierge = bindConcierge();
 const tools = bindPageTools({ box: document.getElementById("page-tools"), main, t, page: pageNow, redraw: route });
+const mayLeave = bindLeaving({ t, unsaved: () => Boolean(me) && tools.unsaved(), goesOn: () => tools.goesOn() });
 const account = bindAccountMenu({
   i18n,
   onLanguage: (code) => { if (code !== picked) chooseLanguage(code); },
