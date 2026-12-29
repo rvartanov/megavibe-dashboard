@@ -89,9 +89,9 @@ def containers(facts: Path, now: datetime) -> list[dict[str, str]] | None:
     if not isinstance(found, list):
         return None
     keys = ("name", "image", "state")
-    return [
-        {key: str(item.get(key, "")) for key in keys} for item in found if isinstance(item, dict)
-    ][:MAX_ITEMS]
+    # Two without a name of their own can share the name they are shown with.
+    shown = {str(c.get("name", "")): c for c in found if isinstance(c, dict)}
+    return [{key: str(c.get(key, "")) for key in keys} for c in shown.values()][:MAX_ITEMS]
 
 
 def version_files(pairs: list[str]) -> dict[str, Path]:

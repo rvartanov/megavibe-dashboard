@@ -111,6 +111,8 @@ def test_containers_come_from_the_facts(tmp_path: Path) -> None:
     assert inventory.containers(path, NOW) == [
         {"name": "app", "image": "example/app:1", "state": "running"}
     ]
+    path.write_text(json.dumps({**data, "containers": [{**item, "own": "a_b"}, item]}))
+    assert len(inventory.containers(path, NOW) or []) == 1
     path.write_text(json.dumps({**data, "containers": None}))
     assert inventory.containers(path, NOW) is None
 

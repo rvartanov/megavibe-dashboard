@@ -241,11 +241,11 @@ def containers(runner: Run = run) -> list[dict[str, Any]] | None:
             if MADE_UP.fullmatch(name):
                 # The next one gets another name, so the image counts, marked as nameless.
                 name = re.sub(r":[^:/]*$", "", image) + " (no name)"
-            found[name] = {"name": name, "image": image, "state": state.lower()}
+            found[own] = {"name": name, "image": image, "state": state.lower()}
             if own != name:  # it may be a real name after all, for the check that names it
-                found[name]["own"] = own
+                found[own]["own"] = own
             if "(unhealthy)" in status:
-                found[name]["unhealthy"] = True
+                found[own]["unhealthy"] = True
     return [found[name] for name in sorted(found)][:MAX_CONTAINERS] if answered else None
 
 

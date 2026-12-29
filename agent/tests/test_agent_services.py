@@ -34,7 +34,9 @@ def written(folder: Path, **found: Any) -> Path:
 # -- mirrored disks -----------------------------------------------------------------------
 
 
-def machine(root: Path, scrub: str | None = "", missing: str = "0", errors: int = 0) -> Path:
+def machine(
+    root: Path, scrub: str | None = "", missing: str = "0", errors: int = 0, silent: float = 9
+) -> Path:
     top = root / "sys/fs/btrfs" / UUID
     for disk, gone, count in (("1", "0", 0), ("2", missing, errors)):
         (top / "devinfo" / disk).mkdir(parents=True)
@@ -53,6 +55,8 @@ def machine(root: Path, scrub: str | None = "", missing: str = "0", errors: int 
             for disk in (1, 2)
         )
         (root / f"var/lib/btrfs/scrub.status.{UUID}").write_text("scrub status:1\n" + rows)
+        when = AT - silent * DAY
+        os.utime(root / f"var/lib/btrfs/scrub.status.{UUID}", (when, when))
     return top
 
 
@@ -71,7 +75,7 @@ def test_a_good_mirror(tmp_path: Path) -> None:
             "single": False,
             "scrub": {
                 "started": AT - 9 * DAY,
-                "resumed": 0,
+                "written": AT - 9 * DAY,
                 "finished": True,
                 "canceled": False,
                 "errors": 0,
@@ -93,9 +97,9 @@ def test_a_good_mirror(tmp_path: Path) -> None:
         ({"scrub": "|csum_errors:2"}, "degraded", "found errors (4)"),
         ({"scrub": "|canceled:1"}, "degraded", "did not finish"),
         ({"scrub": "|finished:0"}, "degraded", "did not finish"),
-        ({"scrub": f"|finished:0|t_start:{AT - DAY}"}, "healthy", "complete"),
-        ({"scrub": f"|finished:0|t_resumed:{AT - DAY}"}, "healthy", "complete"),
-        ({"scrub": "|finished:0|t_start:0"}, "healthy", "complete"),
+        ({"scrub": "|finished:0", "silent": 0}, "healthy", "complete"),
+        ({"scrub": "|finished:0|t_start:0"}, "degraded", "did not finish"),
+        ({"scrub": "|finished:0|t_start:0", "silent": 0}, "healthy", "complete"),
     ],
 )
 def test_a_mirror_with_a_problem(

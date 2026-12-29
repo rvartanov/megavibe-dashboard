@@ -42,10 +42,10 @@ def _errors(text: str | None) -> int | None:
     return sum(int(row[1]) for row in rows)
 
 
-def _scrub(text: str | None, uuid: str, disks: set[str]) -> dict[str, Any] | None:
+def _scrub(path: Path, uuid: str, disks: set[str]) -> dict[str, Any] | None:
     """The last check of all data; None when not every disk had one."""
     found: dict[str, dict[str, int]] = {}
-    for line in (text or "").splitlines():
+    for line in (_read(path) or "").splitlines():
         head, _, rest = line.partition("|")
         filesystem, _, disk = head.partition(":")
         if filesystem == uuid and disk in disks:
@@ -53,11 +53,13 @@ def _scrub(text: str | None, uuid: str, disks: set[str]) -> dict[str, Any] | Non
             found[disk] = {key: int(value) for key, _, value in pairs if value.isdecimal()}
     if not disks or set(found) != disks or not all("t_start" in row for row in found.values()):
         return None
-    # Right after the start the program writes a zero for a few seconds.
-    fresh = any(row["t_start"] == 0 for row in found.values())
+    try:
+        written = int(path.stat().st_mtime)  # every few seconds while it runs
+    except OSError:
+        return None
     return {
         "started": min(row["t_start"] for row in found.values()),
-        "resumed": 0 if fresh else max(row.get("t_resumed", 0) for row in found.values()),
+        "written": written,
         "finished": all(row.get("finished") == 1 for row in found.values()),
         "canceled": any(row.get("canceled") == 1 for row in found.values()),
         "errors": sum(row.get(key, 0) for row in found.values() for key in SCRUB_ERRORS),
@@ -96,7 +98,7 @@ def mirrors(root: Path = Path("/")) -> list[dict[str, Any]]:
                 "errors": None if None in counts else sum(c for c in counts if c is not None),
                 "single": _single(entry / "allocation"),
                 "scrub": _scrub(
-                    _read(root / "var/lib/btrfs" / f"scrub.status.{entry.name}"),
+                    root / "var/lib/btrfs" / f"scrub.status.{entry.name}",
                     entry.name,
                     present,
                 ),

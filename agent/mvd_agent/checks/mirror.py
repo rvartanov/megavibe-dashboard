@@ -19,8 +19,8 @@ from mvd_agent.checks.result import Fact, Previous, Result, only, positive
 from mvd_agent.facts import DEFAULT_OUT
 
 MAX_DISKS = 16
-# A check of all data that still runs after this long has stopped without saying so.
-MAX_RUN_DAYS = 3
+# A check of all data whose file was not written for this long has stopped without saying so.
+MAX_SILENT_DAYS = 0.25
 
 
 def _count(value: Any) -> int | None:
@@ -113,12 +113,10 @@ class MirrorCheck:
                 "All data of the mirror was never checked",
                 "Alle gegevens van de spiegel zijn nog nooit nagekeken",
             )
-        resumed = _count(scrub.get("resumed")) or 0
-        running = scrub.get("finished") is not True
-        if running and not started:  # it started a moment ago
-            started = int(now.timestamp())
-        age = max(now.timestamp() - started, 0) / 86400
-        ran = max(now.timestamp() - max(started, resumed), 0) / 86400
+        # While it runs its file is written every few seconds, and at first it says zero.
+        written = _count(scrub.get("written")) or 0
+        silent = max(now.timestamp() - written, 0) / 86400
+        age = max(now.timestamp() - (started or written), 0) / 86400
         metrics["scrub_age_days"] = round(age, 1)
         wrong = _count(scrub.get("errors"))
         if wrong:
@@ -129,7 +127,9 @@ class MirrorCheck:
                 f"De laatste controle van alle gegevens vond fouten ({wrong})",
             )
         # One that was broken off calls itself finished too.
-        if scrub.get("canceled") is True or (running and ran > MAX_RUN_DAYS):
+        if scrub.get("canceled") is True or (
+            scrub.get("finished") is not True and silent > MAX_SILENT_DAYS
+        ):
             return told(
                 "degraded",
                 "The last check of all data did not finish",
