@@ -264,6 +264,7 @@ LATER: Mapping[str, str] = {
 # Changes it never makes, each with the reason.
 IN_NAME = "it would speak or decide in a person's own name"
 FILES = "files stay away from an AI provider"
+AT_HOME = "what is in somebody's house stays away from an AI provider"
 STAYS: Mapping[str, str] = {
     "vault_write": "the value of a secret never goes to an AI provider",
     "core_role_tell": "it would tell other agents how to work",
@@ -275,6 +276,9 @@ STAYS: Mapping[str, str] = {
     "file_add": FILES,
     "file_remove": FILES,
     "task_add_files": FILES,
+    "home_device_add": AT_HOME,
+    "home_device_change": AT_HOME,
+    "home_device_remove": AT_HOME,
     "concierge_ask": "its own work: MVD writes the answer",
     "concierge_reply": "its own work: MVD writes the answer",
     "hb_decide": IN_NAME,
@@ -322,6 +326,7 @@ WITHHELD: Mapping[str, str] = {
     "machine_output": "the raw output of an order can hold a secret",
     "monitoring_incident_alerts": "open weak spots; comes with fixing them",
     "file_read": "a file can belong to a private conversation",
+    "home_devices": AT_HOME,
     "mvd_search": "searches conversations too",
     "dropbox_list": "who sent what to whom",
     "hub_attention": CONVERSATIONS,

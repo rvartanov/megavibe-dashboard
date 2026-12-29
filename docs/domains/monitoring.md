@@ -550,7 +550,7 @@ is started with `mvd-agent report --devices` (Linux only; it needs `ip`, `ping` 
 | `POST /api/monitoring/devices/{id}/add` `{name?, kind?, alert?}`, `PUT /api/monitoring/devices/{id}` with the same, `POST …/{id}/remove`, `POST …/{id}/merge` `{into}` | `monitoring.device.manage` |
 
 An agent has the tools `home_devices`, `home_device_add`, `home_device_change` and
-`home_device_remove`.
+`home_device_remove`. The Concierge does not get them: this list goes to no AI provider.
 
 ## Visitors of the public sites
 
