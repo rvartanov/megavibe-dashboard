@@ -290,7 +290,7 @@ def test_no_message_without_an_address_or_a_finished_sign_in(
     assert _audit(core) == []
 
 
-def test_a_failure_is_tried_again_with_growing_pauses_and_a_fresh_token(
+def test_a_failure_is_tried_again_with_growing_pauses_as_the_same_message(
     core: Core, client: TestClient, service: Service
 ) -> None:
     _, _, sid, _, _ = _ready(core, client)
@@ -310,7 +310,8 @@ def test_a_failure_is_tried_again_with_growing_pauses_and_a_fresh_token(
         if len(seen) > before:
             tried.append(minute)
     assert tried == [0, 1, 3, 7, 15, 31]
-    assert len(set(seen)) == MAX_TRIES
+    assert len(seen) == MAX_TRIES
+    assert len(set(seen)) == 1
     [entry] = _audit(core)  # one line when MVD gives up, not one per try
     assert entry.outcome == "failed"
     assert f"tries={MAX_TRIES}" in entry.target
@@ -327,6 +328,43 @@ def test_it_arrives_after_a_short_outage(core: Core, client: TestClient, service
     assert core.signouts.run(now=now + timedelta(seconds=20)) == 0
     assert core.signouts.run(now=now + timedelta(minutes=2)) == 1
     assert _audit(core)[0].outcome == "ok"
+
+
+def test_a_repeat_keeps_its_id_in_a_newly_signed_token(
+    core: Core, client: TestClient, service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    svc, who, sid, _, _ = _ready(core, client)
+    core.sessions.end(sid)
+    seen: list[dict[str, Any]] = []
+
+    def answer_lost(url: str, token: str) -> None:
+        seen.append(_verified(client, token))
+        if len(seen) == 1:
+            raise httpx.ReadTimeout("it arrived, the answer did not")
+
+    core.signouts.send = answer_lost
+    now = datetime.now(UTC)
+    assert core.signouts.run(now=now) == 0
+
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> Any:
+            return now + timedelta(seconds=90)
+
+    with monkeypatch.context() as patched:
+        patched.setattr("mvd.core.oidc.datetime", Later)
+        assert core.signouts.run(now=now + timedelta(seconds=90)) == 1
+    first, again = seen
+    assert again["jti"] == first["jti"]
+    assert again["iat"] > first["iat"]
+    assert again["exp"] > first["exp"]
+    # The same person signs in and out again: another message, another id.
+    fresh = _passkey_session(core, who.id)
+    _sign_in(client, svc, fresh)
+    core.sessions.end(fresh)
+    assert core.signouts.run(now=now + timedelta(minutes=3)) == 1
+    assert len(seen) == 3
+    assert seen[2]["jti"] != first["jti"]
 
 
 def test_a_refusal_is_not_repeated(core: Core, client: TestClient, service: Service) -> None:

@@ -156,6 +156,14 @@ check `events`, refuse one with a `nonce`, end the sessions with that `sid`, and
 would be signed out too. Without a `sid` in the token, end all sessions of `sub`; that happens
 for a sign-in from before MVD gave a `sid`, and for a forward service (it gets no ID token).
 
+**A repeat**: when MVD gets no answer, or one that says to try later (see Delivery), it sends the
+message again, with the same `jti` and a new `iat` and `exp`. Remember the `jti` only once the
+sessions have ended, and answer 200 without ending anything when it comes back: the person may
+have signed in again since. A library that checks `jti` may answer 400 to a repeat; MVD then
+records the message as failed. If ending the sessions failed, answer 503, so that MVD tries
+again; a 400 is final. Keep a `jti` for a week, not just until `exp`: the tries are spread over
+half an hour, and longer when MVD itself was down.
+
 **When**: within about 20 seconds after
 
 - the person signs out of MVD, or signs in again in the same browser (the new session
@@ -184,7 +192,7 @@ not announced. Those that still stand keep working and are announced when they e
 message, with at most 5 seconds for the whole exchange, and follows no redirects. A round
 starts no new posts after 30 seconds; the rest follows in the next one, 20 seconds later. When the service cannot be reached, is too slow or answers
 408, 425, 429 or 5xx, MVD tries again after 1, 2, 4, 8 and 16 minutes, each time with a new
-token, and then gives up; any other answer than 2xx is final. The audit log has one
+token for the same message (the same `jti`), and then gives up; any other answer than 2xx is final. The audit log has one
 `core.service.sign_out` line per message, `ok` or `failed` with the reason, without the token
 or the address. The address may be a private one of the estate; its certificate must be one the
 MVD machine trusts (for an own authority, set `SSL_CERT_FILE` for the server). The server must

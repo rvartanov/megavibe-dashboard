@@ -48,7 +48,9 @@ login, eigen passkeys en een eigen afmelding.
    verlengd zolang de MVD-sessie loopt. Afmelden bij MVD (of de beheerder die een sessie
    beëindigt of een recht intrekt) beëindigt ze: OpenID Connect-clients krijgen een afmelding
    via het achterkanaal, en doorgestuurde aanmelding controleert de MVD-sessie minstens eens per
-   minuut opnieuw.
+   minuut opnieuw. Een afmeldbericht houdt dezelfde `jti` als MVD het opnieuw stuurt, zodat een
+   dienst een herhaling kan overslaan (gewijzigd 29-12-2026; eerder had elke poging een eigen
+   `jti`).
 6. **De sterkte reist mee met de aanmelding.** Het ID-token zegt hoe iemand zich aanmeldde
    (`amr`, `acr`: passkey of tweede stap) en wanneer (`auth_time`). Een dienst die voor een
    riskante stap een verse passkey nodig heeft, vraagt dat met `max_age`; MVD vraagt dan om de

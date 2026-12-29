@@ -47,7 +47,9 @@ has its own login, its own passkeys and its own sign-out.
 5. **One session, one sign-out.** Service sessions last at most one hour and are renewed
    silently while the MVD session lives. Signing out of MVD (or the maintainer ending a
    session or revoking a grant) ends them: OpenID Connect clients get a back-channel
-   sign-out, and forward sign-in checks the MVD session again at least once a minute.
+   sign-out, and forward sign-in checks the MVD session again at least once a minute. A
+   sign-out message keeps the same `jti` when MVD sends it again, so a service can ignore a
+   repeat (changed 29-12-2026; before, every try had its own `jti`).
 6. **Strength travels with the sign-in.** The ID token says how the person signed in (`amr`,
    `acr`: passkey or second step) and when (`auth_time`). A service that needs a fresh passkey
    for a risky step asks with `max_age`; MVD then asks for the passkey, not the service.
