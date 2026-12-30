@@ -214,7 +214,7 @@ it is out of reach at once, and the hourly round of the server erases it. Saving
 - **An agent can only ask for it**, with `vault_erase_earlier {folder,name}` and `mvd_propose`, and only for an item whose value
   it may replace. That needs no right to erase and gives none: a person with that right approves it under "Waiting for you" with
   a passkey, and then the agent sends the same call again with `mvd_proposal`. No agent can approve it, the Concierge neither.
-  It is for all earlier values of the item that were replaced before the agent asked; the answer says how many went and how
+  It is for all earlier values of the item that were replaced before the agent asked (one replaced in that very second stays too); the answer says how many went and how
   many stay. The audit log has who asked, the reason, who said yes and what went. Someone's words in a chat do not count.
 - `POST /secrets/versions` (the right to see the name) lists when each was replaced and until when it is kept;
   `.../read` takes the right to read the value and counts against the values a person may see in a minute; `.../restore`

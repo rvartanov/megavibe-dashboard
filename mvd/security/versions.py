@@ -62,9 +62,9 @@ def _iso(moment: int) -> str:
 
 
 def _asked_at(core: Core, who: Principal, scope: str) -> int:
-    """When the question that a person said yes to was asked. What is replaced after that was not
-    part of it. ``perform`` has checked that one: a proposal of who lacks the right, the approval of
-    who has it. The other id a call may name says nothing."""
+    """The second in which the question was asked that a person said yes to. What is replaced from
+    then on was not part of it. ``perform`` has checked that question: a proposal of who lacks the
+    right, the approval of who has it. The other id a call may name says nothing."""
     context = current()
     asked: Approval | Proposal | None = None
     if context is not None and core.permissions.allowed(who, actions.SECRET_ERASE, scope):

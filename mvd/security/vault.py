@@ -796,17 +796,17 @@ class Vault:
         if not gone:
             raise VaultNotFound("version")
 
-    def erase_versions(self, folder: str, name: str, until: int) -> tuple[int, int]:
-        """Erase the earlier values that were replaced at ``until`` or before; how many went and
-        how many stay."""
+    def erase_versions(self, folder: str, name: str, before: int) -> tuple[int, int]:
+        """Erase the earlier values that were replaced before that second; how many went and how
+        many stay."""
         with self._connection(write=True) as conn:
             scope, index, _ = self._noted(conn, folder, name)
             if not self._versioned(conn):
                 return 0, 0
             gone = conn.execute(
                 "DELETE FROM versions WHERE folder_idx = ? AND idx = ?"
-                " AND (typeof(replaced_at) != 'integer' OR replaced_at <= ?)",
-                (scope, index, until),
+                " AND (typeof(replaced_at) != 'integer' OR replaced_at < ?)",
+                (scope, index, before),
             ).rowcount
             left = conn.execute(
                 "SELECT COUNT(*) FROM versions WHERE folder_idx = ? AND idx = ?", (scope, index)

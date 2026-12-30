@@ -386,8 +386,8 @@ def entity(core: Core, name: str) -> Principal:
     return found
 
 
-def tool(core: Core, name: str, **more: Any) -> dict[str, Any]:
-    answer = run_tool(core, entity(core, name), tools_of(core)[TOOL], {**ITEM, **more})
+def tool(core: Core, asker: str, /, **more: Any) -> dict[str, Any]:
+    answer = run_tool(core, entity(core, asker), tools_of(core)[TOOL], {**ITEM, **more})
     return {"error": answer.is_error, **(answer.structured_content or {})}
 
 
@@ -432,7 +432,7 @@ def test_only_with_a_recent_passkey_and_not_with_a_token(
     own = ask(client, {"Authorization": f"Bearer {token}"}, "erase", id=item)
     assert own.json()["detail"]["code"] == "person_only"
     with core.store.transaction() as conn:
-        conn.execute("UPDATE session SET created_at = '2026-01-01T00:00:00+00:00'")
+        conn.execute("UPDATE web_session SET created_at = '2026-01-01T00:00:00+00:00'")
     assert ask(client, auth, "erase", id=item).status_code in (401, 403)
     assert len(vault.versions(*WHERE)) == 1
 
@@ -441,6 +441,7 @@ def test_an_agent_asks_and_a_person_approves(core: Core, client: TestClient, vau
     first = vault.get(*WHERE)
     put(vault, "one")
     put(vault, "two")
+    time.sleep(1.1)
     agent(core, "a", (WRITE, None))
     assert tool(core, "a")["error"]  # no right, and it did not ask
     asked = tool(core, "a", mvd_propose=True, mvd_reason="it leaked")
@@ -507,6 +508,7 @@ def test_an_agent_with_the_right_still_waits_for_a_person(
 ) -> None:
     put(vault, "one")
     agent(core, "a", (WRITE, None), (ERASE, None))
+    time.sleep(1.1)
     ident = tool(core, "a")["approval"]
     assert tool(core, "a", mvd_approval=ident)["error"]
     person(core, client, READ, WRITE, LIST)
@@ -542,3 +544,10 @@ def test_the_bin_is_not_erased_by_a_proposal(core: Core, client: TestClient, vau
     asked = client.delete(f"{API}/bin/{ident}", headers={**auth, "MVD-Propose": "1"})
     assert asked.status_code == 403
     assert core.proposals.filed_by(entity(core, "a")) == []
+
+
+def test_what_is_replaced_in_the_second_of_the_question_stays(vault: Vault) -> None:
+    put(vault, "one")
+    (one,) = vault.versions(*WHERE)
+    assert vault.erase_versions(*WHERE, one.replaced_at) == (0, 1)
+    assert vault.erase_versions(*WHERE, one.replaced_at + 1) == (1, 0)
