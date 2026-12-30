@@ -176,9 +176,10 @@ def test_a_remembered_session_does_not_count_there(core: Core, outbox: Outbox) -
     usual = browser(core, MVD)
     assert password_sign_in(usual, MVD, phone) == 200
     assert usual.get("/api/core/me").json()["session"]["remembered"] is True
-    cookie = "; ".join(f"{c.name}={c.value}" for c in usual.cookies.jar)
     local = browser(core, ADDRESS)
-    assert local.get("/api/core/me", headers={"Cookie": cookie}).status_code == 401
+    for equals in ("=", " ="):
+        cookie = "; ".join(f"{c.name}{equals}{c.value}" for c in usual.cookies.jar)
+        assert local.get("/api/core/me", headers={"Cookie": cookie}).status_code == 401
 
 
 def test_a_public_listener_stays_public_whatever_the_host(core: Core) -> None:

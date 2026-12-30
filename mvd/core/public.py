@@ -30,6 +30,8 @@ from __future__ import annotations
 from collections.abc import Mapping, MutableMapping
 from typing import Any
 
+from starlette.requests import cookie_parser
+
 # The key in the ASGI scope that marks a request as one through a public entrance.
 SCOPE_KEY = "mvd.public"
 LOCAL_KEY = "mvd.local"  # and one through a local entrance
@@ -68,12 +70,13 @@ API_DESCRIPTION = "/openapi.json"  # what the API offers; follows the rules of `
 
 
 def drop_cookie(scope: MutableMapping[str, Any], name: str) -> None:
-    """Take one cookie out of a request, as if the browser had not sent it."""
-    prefix = name.encode() + b"="
+    """Take one cookie out of a request, as if the browser had not sent it. A part is read by the
+    parser that reads the request later, so it cannot stay in under another spelling of the name."""
     headers = []
     for key, value in scope["headers"]:
         if key == b"cookie":
-            kept = [part for part in value.split(b";") if not part.strip().startswith(prefix)]
+            parts = value.split(b";")
+            kept = [part for part in parts if name not in cookie_parser(part.decode("latin-1"))]
             value = b";".join(kept).strip()
             if not value:
                 continue
