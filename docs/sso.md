@@ -29,6 +29,18 @@ mvd operator service --data <dir> --admin <name> --name svc \
   --redirect-uri https://svc.example.test/callback --secret-file /path/to/new-secret
 ```
 
+For a service that exists the same command makes a new secret, or switches it off and on:
+
+```bash
+mvd operator service --data <dir> --admin <name> --name svc \
+  --new-secret --secret-file /path/to/newer-secret --grace-hours 24
+mvd operator service --data <dir> --admin <name> --name svc --off
+mvd operator service --data <dir> --admin <name> --name svc --on
+```
+
+It only says what would happen; add `--apply` to do it. Without `--grace-hours` the old secret stops
+at once. The new one goes to the file only, which must not exist yet.
+
 The API behind it is `POST /api/core/services`. A person uses it, and `/secret`, in a fresh
 browser session after a [strong sign-in](sign-in.md); their own bearer token gets 403
 `strong_sign_in`. An agent or role with the grant may use its token. The body:

@@ -330,3 +330,193 @@ def test_renew_issues_a_fresh_token_when_only_a_grace_period_token_is_left(
         assert core.identities.authenticate(private(third)) is not None
     finally:
         core.store.close()
+
+
+# -- a service that exists: a new secret, off and on -------------------------------
+
+
+@pytest.fixture
+def hub(data: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> str:
+    """The first secret of a service named hub."""
+    path = tmp_path / "first"
+    assert op(data, "service", "--name", "hub", "--redirect-uri", HUB,
+              "--secret-file", str(path)) == 0  # fmt: skip
+    capsys.readouterr()
+    return private(path)
+
+
+def working(data: Path, *tried: str) -> list[bool]:
+    from mvd.app import build_core
+    from mvd.core.oauth import OAuthError
+
+    core = build_core(data)
+    try:
+        service = core.oidc.service("hub")
+        assert service is not None
+        answers = []
+        for secret in tried:
+            try:
+                core.oidc.authenticate_client(service.client_id, secret)
+                answers.append(True)
+            except OAuthError:
+                answers.append(False)
+        return answers
+    finally:
+        core.store.close()
+
+
+def last_audit(data: Path) -> tuple[str, str, str]:
+    from mvd.app import build_core
+
+    core = build_core(data)
+    try:
+        entry = core.audit.recent(1)[0]
+        return entry.action, entry.target, entry.outcome
+    finally:
+        core.store.close()
+
+
+def test_a_new_secret_for_a_service(
+    data: Path, tmp_path: Path, hub: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "second"
+    args = ("service", "--name", "hub", "--new-secret", "--secret-file", str(path))
+    before = last_audit(data)
+    assert op(data, *args) == 0
+    out = capsys.readouterr().out
+    assert "stops working at once" in out
+    assert "--apply" in out
+    assert not path.exists()
+    assert working(data, hub) == [True]
+    assert last_audit(data) == before
+
+    assert op(data, *args, "--apply") == 0
+    said = capsys.readouterr()
+    second = private(path)
+    assert "stops working at once" in said.out
+    assert second not in said.out + said.err
+    assert working(data, hub, second) == [False, True]
+    action, target, outcome = last_audit(data)
+    assert (action, outcome) == ("core.service.manage", "ok")
+    assert "service:hub" in target
+    assert "rotate-secret via=cli" in target
+    assert second not in target
+
+    # The same file is not written over, and then nothing changes.
+    assert op(data, *args, "--apply") == 1
+    assert private(path) == second
+    assert working(data, second) == [True]
+
+
+def test_the_old_secret_works_for_the_time_you_choose(
+    data: Path, tmp_path: Path, hub: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def new(name: str, *more: str) -> str:
+        path = tmp_path / name
+        assert op(data, "service", "--name", "hub", "--new-secret", "--secret-file", str(path),
+                  "--apply", *more) == 0  # fmt: skip
+        return private(path)
+
+    second = new("second", "--grace-hours", "24")
+    assert "works for 24 hours" in capsys.readouterr().out
+    assert working(data, hub, second) == [True, True]
+    assert "grace_hours=24" in last_audit(data)[1]
+    third = new("third", "--grace-hours", "1")
+    assert "from before that" in capsys.readouterr().out
+    assert working(data, hub, second, third) == [False, True, True]
+
+
+def test_a_service_goes_off_and_on(
+    data: Path, tmp_path: Path, hub: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def switch(*args: str) -> str:
+        assert op(data, "service", "--name", "hub", *args) == 0
+        return capsys.readouterr().out
+
+    assert "--apply" in switch("--off")
+    assert working(data, hub) == [True]
+    assert "is off now" in switch("--off", "--apply")
+    assert "disable via=cli" in last_audit(data)[1]
+    assert working(data, hub) == [False]
+    # Whatever is asked of a service that is off, it says so.
+    assert "nobody can sign in" in switch("--off", "--apply")
+    assert "nobody can sign in" in switch(
+        "--redirect-uri", HUB, "--secret-file", str(tmp_path / "x")
+    )
+    second = tmp_path / "second"
+    assert "nobody can sign in" in switch("--new-secret", "--secret-file", str(second), "--apply")
+    late = ("service", "--name", "hub", "--new-secret", "--secret-file", str(tmp_path / "y"),
+            "--grace-hours", "1", "--apply")  # fmt: skip
+    assert op(data, *late) == 1
+    assert "nobody can sign in" in capsys.readouterr().err
+    assert not (tmp_path / "y").exists()
+
+    assert "--apply" in switch("--on")
+    assert working(data, private(second)) == [False]
+    assert "is on now" in switch("--on", "--apply")
+    assert "enable via=cli" in last_audit(data)[1]
+    assert working(data, hub, private(second)) == [False, True]
+    assert "already" in switch("--on", "--apply")
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("--new-secret", "--apply"),
+        ("--new-secret", "--secret-file", "F", "--grace-hours", "169", "--apply"),
+        ("--new-secret", "--secret-file", "F", "--grace-hours", "-1", "--apply"),
+        ("--new-secret", "--secret-file", "F", "--redirect-uri", HUB, "--apply"),
+        ("--off", "--secret-file", "F", "--apply"),
+        ("--on", "--grace-hours", "0", "--apply"),
+        ("--secret-file", "F"),
+        ("--secret-file", "F", "--redirect-uri", HUB, "--apply"),
+    ],
+)
+def test_what_does_not_go_together_changes_nothing(
+    data: Path, tmp_path: Path, hub: str, args: tuple[str, ...]
+) -> None:
+    file = tmp_path / "F"
+    given = [str(file) if a == "F" else a for a in args]
+    assert op(data, "service", "--name", "hub", *given) == 1
+    assert not file.exists()
+    assert working(data, hub) == [True]
+
+
+def test_only_a_service_that_can_hold_a_secret_gets_one(
+    data: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    file = tmp_path / "F"
+    new = ("--new-secret", "--secret-file", str(file), "--apply")
+    assert op(data, "service", "--name", "nowhere", *new) == 1
+    assert op(data, "service", "--name", "fwd", "--forward", "--redirect-uri",
+              "https://f.example.test/_mvd/callback") == 0  # fmt: skip
+    assert op(data, "service", "--name", "fwd", *new) == 1
+    assert "proxy" in capsys.readouterr().err
+    assert op(data, "service", "--name", "hub", "--no-secret", "--redirect-uri", HUB) == 0
+    assert op(data, "service", "--name", "hub", *new, "--grace-hours", "2") == 1
+    assert not file.exists()
+    assert op(data, "service", "--name", "hub", *new) == 0
+    assert "first secret" in capsys.readouterr().out
+    assert working(data, private(file)) == [True]
+
+
+def test_changing_a_service_needs_the_right(
+    data: Path, tmp_path: Path, hub: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from mvd.app import build_core
+    from mvd.core.identity import Kind
+
+    core = build_core(data)
+    try:
+        core.identities.add("person-b", Kind.PERSON)
+    finally:
+        core.store.close()
+    file = tmp_path / "F"
+    for args in (("--off",), ("--new-secret", "--secret-file", str(file))):
+        for more in ((), ("--apply",)):
+            assert op(data, "service", "--name", "hub", *args, *more, admin="person-b") == 1
+            said = capsys.readouterr()
+            assert "not allowed" in said.err
+            assert said.out == ""
+    assert not file.exists()
+    assert working(data, hub) == [True]
