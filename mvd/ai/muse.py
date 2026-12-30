@@ -6,6 +6,7 @@ code of its own, and only an answer with that code belongs to it. Nothing is eve
 from __future__ import annotations
 
 import json
+import logging
 import re
 import secrets
 import threading
@@ -32,6 +33,8 @@ MAX_ANSWER = 8 * 1024 * 1024  # as of every other provider
 LOOK_AGAIN = 5.0
 HISTORY = 12  # messages
 CHATS = 500
+# On an answer it cannot read this library logs the answer itself: names of chats, or what was said.
+logging.getLogger("mcp.client").setLevel(logging.CRITICAL + 1)
 # Replaced in tests; None is the real network.
 TRANSPORT: httpx2.AsyncBaseTransport | None = None
 
@@ -395,6 +398,8 @@ class _Server:
             if refused:
                 raise _Refused from None  # nothing was done
             raise ModelError("provider_unreachable", free=not sent) from None
+        if refused:
+            raise _Refused
         if result is None:
             raise ModelError("provider_failed", free=not sent)
         found = result.structured_content

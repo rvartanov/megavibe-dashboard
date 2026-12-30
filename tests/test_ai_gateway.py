@@ -280,5 +280,24 @@ def test_a_free_name_with_a_bill_counts(core: Core, gateway: Gateway) -> None:
     dearest = cost()
     assert dearest is not None
     assert dearest > 1_000_000
-    # From now on it is no plan any more: the limit of the month and the yes hold for it.
-    assert layer.most(choice, 0) > 0
+    # Until it is free again: the limit of the month holds for it.
+    assert layer.most(choice, 1) > 0
+    gateway.says("Hello.", {"payment": "plan", "cost": None})
+    assert cost() == 0
+    assert layer.most(choice, 1) == 0
+
+
+def test_a_bill_for_a_plan_is_no_yes_to_paid_credit(
+    core: Core, maintainer: Principal, fake: Callable[..., Fake], gateway: Gateway
+) -> None:
+    person = _plan_first(core, maintainer)
+    gateway.says("Hello.", {"payment": "paid", "cost": 0.01, "currency": "USD"})
+    _ask(core, person)
+    assert runner.run_once(core)
+    assert Ai(core).spent() == 10_001
+    gateway.refuses(429, "limit")
+    provider = fake(_answer("Paid."))
+    thread = _ask(core, person)
+    assert runner.run_once(core)
+    assert provider.sent == []
+    assert _said(core, thread) == [translate("concierge.ai.error.provider_limit", "en")]

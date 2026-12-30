@@ -344,7 +344,7 @@ class Ai:
         picked = provider == ANTHROPIC or model.source is not SettingSource.DEFAULT
         return Choice(provider, str(model.value) if picked else "", "" if level == OWN else level)
 
-    def _second(self) -> Choice | None:
+    def second(self) -> Choice | None:
         settings = self._core.settings
         provider, level = settings.text(FALLBACK), settings.text(FALLBACK_LEVEL)
         if provider == OFF or self._same():
@@ -356,23 +356,23 @@ class Ai:
     def fallback(self, began: Choice | None = None) -> Source | None:
         """Who goes on when the first choice cannot, if somebody chose one that can be asked.
         ``began``: with whom the work began, when the choice can be another one by now."""
-        second = self._second()
+        second = self.second()
         found = None if second is None or self.waits_for_yes(began) else self.port.source(second)
         return None if found is None or found.over else found
 
     def _fallback_over(self) -> bool:
-        second = self._second()
+        second = self.second()
         found = None if second is None else self.port.source(second)
         return found is not None and found.over
 
     def waits_for_yes(self, began: Choice | None = None) -> bool:
         """Whether the fallback costs dollars and the first choice does not, and nobody said yes
         to that (ADR 0029 decision 14)."""
-        second = self._second()
+        second = self.second()
         if second is None or not second.model or self._core.settings.text(FALLBACK_PAID) == "yes":
             return False
         first = [self.choice(), *([] if began is None else [began])]
-        return min(self.port.most(one, 0) for one in first) == 0 < self.port.most(second, 0)
+        return min(self.port.most(one, 0) for one in first) == 0 < self.port.most(second, 1)
 
     def still_first(self, ready: Ready) -> bool:
         """Whether that first choice, with its key, is still what somebody chose."""

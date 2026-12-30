@@ -36,6 +36,7 @@ ADDRESS = "ai.muse.address"
 SIGN_IN = "ai.muse.sign_in"
 LOCK_FILE = "ai-muse.lock"
 PATIENCE = 20.0
+LATE = 300.0  # for a new pair that comes after whoever asked stopped waiting
 LOCK_WAIT = 45.0  # above what a renewal of somebody else takes
 SOON = 180  # an access that ends within this is renewed first: longer than a call can take
 DAILY = 86_400  # also when nobody asks anything: an old pair ends after a while
@@ -149,6 +150,14 @@ class SignIn:
                 log.warning("the sign-in at Muse was not renewed: %s", exc.code)
 
     def _renew(self, needed: Callable[[Pair], bool]) -> Pair | None:
+        """Nobody waits long for it, but it goes on by itself and keeps the lock: a new pair that
+        comes late is the only one that works then, so it may not get lost."""
+        try:
+            return patiently(lambda _: self._renewed(needed), _always, seconds=PATIENCE)
+        except ModelError as exc:
+            raise ModelError(exc.code, free=True) from None  # no question was in it
+
+    def _renewed(self, needed: Callable[[Pair], bool]) -> Pair | None:
         with self._alone():
             pair = self.pair()  # somebody else can have done it meanwhile
             if pair is not None and pair is self._unkept:
@@ -166,6 +175,7 @@ class SignIn:
                         "client_id": pair.client,
                         "resource": pair.address,
                     },
+                    LATE,
                 )
             except ModelError as exc:
                 if exc.code == "signed_out":
@@ -399,8 +409,8 @@ def _here(place: str, home: str) -> bool:
     return re.fullmatch(re.escape(home) + r"/[A-Za-z0-9._~/-]*", place) is not None
 
 
-def _tokens(place: str, form: Mapping[str, str]) -> dict[str, Any]:
-    said = _post(place, form=form)
+def _tokens(place: str, form: Mapping[str, str], seconds: float | None = None) -> dict[str, Any]:
+    said = _post(place, form=form, seconds=seconds)
     access, refresh = said.get("access_token"), said.get("refresh_token")
     lasts = said.get("expires_in")
     if not isinstance(lasts, int) or isinstance(lasts, bool) or not 0 < lasts <= 366 * DAILY:
@@ -412,13 +422,19 @@ def _tokens(place: str, form: Mapping[str, str]) -> dict[str, Any]:
 
 
 def _post(
-    place: str, *, form: Mapping[str, str] | None = None, body: Mapping[str, Any] | None = None
+    place: str,
+    *,
+    form: Mapping[str, str] | None = None,
+    body: Mapping[str, Any] | None = None,
+    seconds: float | None = None,
 ) -> dict[str, Any]:
-    """What the server answers, within ``PATIENCE`` also when it sends a little at a time; its
-    words never go further than this."""
+    """What the server answers, within ``PATIENCE`` (or ``seconds``) also when it sends a little at
+    a time; its words never go further than this."""
     try:
         return patiently(
-            lambda given_up: _posted(place, form, body, given_up), _always, seconds=PATIENCE
+            lambda given_up: _posted(place, form, body, given_up),
+            _always,
+            seconds=seconds or PATIENCE,
         )
     except ModelError as exc:
         raise ModelError(exc.code, free=True) from None  # no question was in it

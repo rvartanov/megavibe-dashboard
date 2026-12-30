@@ -319,8 +319,8 @@ class Layer:
         if choice.provider == GATEWAY:
             # What it cost is known afterwards. Until then: the price of the model behind the
             # name, and of one that is not known here as much as the dearest.
-            if gateway.free(choice.model) and choice.model not in self._charged:
-                return 0
+            if gateway.free(choice.model) and (not size or choice.model not in self._charged):
+                return 0  # without a size: what kind it is, and that stays a plan
             model = gateway.behind(choice.model)
             if model in claude.PRICES:
                 return claude.most(model, size)
@@ -350,7 +350,10 @@ class Layer:
 
         def billed(_: Any, bill: Any) -> int | None:
             cost = gateway.cost(bill)
-            if not gateway.free(choice.model) or bill is None or cost == 0:
+            if not gateway.free(choice.model) or bill is None:
+                return cost
+            if cost == 0:
+                self._charged.discard(choice.model)
                 return cost
             # Not what the name says. Of a bill that cannot be read: as much as the dearest.
             self._charged.add(choice.model)

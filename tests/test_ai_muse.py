@@ -5,6 +5,7 @@ Muse is a made-up one with the same tools; no test reaches the real one."""
 from __future__ import annotations
 
 import base64
+import gzip
 import hashlib
 import json
 import re
@@ -1196,6 +1197,84 @@ def test_a_sign_in_that_drips_does_not_hold_everything_up(
     pair = there.pair()
     assert pair is not None
     assert not pair.over
+
+
+def test_a_new_pair_that_comes_late_is_kept(
+    core: Core, gate: Gate, maintainer: Principal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    there = signed_in(core, gate, maintainer)
+    before = there.pair()
+    assert before is not None
+
+    class Slow(httpx.SyncByteStream):
+        def __init__(self, content: bytes) -> None:
+            self.content = content
+
+        def __iter__(self) -> Iterator[bytes]:
+            time.sleep(1.5)
+            yield self.content
+
+    def late(request: httpx.Request) -> httpx.Response:
+        made = gate(request)
+        return httpx.Response(made.status_code, stream=Slow(made.read()))
+
+    monkeypatch.setattr(muse_sign_in, "PATIENCE", 0.5)
+    monkeypatch.setattr(wire, "TRANSPORT", httpx.MockTransport(late))
+    with pytest.raises(ModelError) as caught:
+        there.fresh(maintainer.id, used=before.access)
+    assert (caught.value.code, caught.value.free) == ("provider_unreachable", True)
+    end = time.monotonic() + 10
+    while there.pair() == before and time.monotonic() < end:
+        time.sleep(0.05)
+    after = there.pair()
+    assert after is not None
+    assert not after.over
+    assert ask(core).text == "Hello."
+
+
+def test_a_packed_refusal_is_a_refusal(
+    core: Core, gate: Gate, maintainer: Principal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Packs(Way):
+        async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+            answer = await super().handle_async_request(request)
+            if answer.status_code != 401:
+                return answer
+            packed = httpx2.ByteStream(gzip.compress(b"{}"))
+            kind = {"content-encoding": "gzip", "content-type": "application/json"}
+            return httpx2.Response(401, headers=kind, stream=packed, request=request)
+
+    signed_in(core, gate, maintainer)
+    assert isinstance(muse.TRANSPORT, Way)
+    monkeypatch.setattr(muse, "TRANSPORT", Packs(gate, muse.TRANSPORT.port))
+    gate.access = {"other": next(iter(gate.access.values()))}
+    assert ask(core).text == "Hello."
+    assert len(gate.asked) == 1
+
+
+def test_what_cannot_be_read_is_not_logged(
+    core: Core,
+    gate: Gate,
+    maintainer: Principal,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class Odd(Way):
+        async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+            answer = await super().handle_async_request(request)
+            if b"tools/call" not in await request.aread():
+                return answer
+            odd = httpx2.ByteStream(json.dumps({"chats": [{"name": CHAT}]}).encode())
+            kind = {"content-type": "application/json"}
+            return httpx2.Response(200, headers=kind, stream=odd, request=request)
+
+    signed_in(core, gate, maintainer)
+    assert isinstance(muse.TRANSPORT, Way)
+    monkeypatch.setattr(muse, "TRANSPORT", Odd(gate, muse.TRANSPORT.port))
+    monkeypatch.setattr(muse, "CALL", 3.0)
+    with pytest.raises(ModelError):
+        ask(core)
+    assert CHAT not in caplog.text
 
 
 def test_another_chat_ends_the_work_that_began_with_this_one(

@@ -522,3 +522,41 @@ def test_another_first_choice_ends_the_work_that_began(
     assert runner.run_once(core)
     assert len(provider.sent) == 1
     assert _said(core, thread) == [translate("concierge.ai.was_stopped", "en")]
+
+
+def test_another_choice_while_the_first_one_fails_ends_the_work(
+    core: Core, maintainer: Principal, fake: Callable[..., Fake]
+) -> None:
+    person = _with_fallback(core, maintainer)
+
+    def changed() -> Any:
+        core.settings.save(MODEL, "claude-opus-5-5", "person:maintainer")
+        raise ModelError("provider_down", free=True)
+
+    provider = fake(changed, _answer("Never."))
+    thread = _ask(core, person)
+    assert runner.run_once(core)
+    assert len(provider.sent) == 1
+    assert _said(core, thread) == [translate("concierge.ai.was_stopped", "en")]
+
+
+def test_a_fallback_with_another_key_is_another_one(
+    core: Core, maintainer: Principal, fake: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    person = _with_fallback(core, maintainer)
+    about, new = Layer.about, ["old"]
+    monkeypatch.setattr(
+        Layer,
+        "about",
+        lambda self, c: about(self, c) + (new[0] if c.model == model.SONNET else ""),
+    )
+
+    def changed() -> Any:
+        new[0] = "new"
+        return _answer("", (CASES, {}))
+
+    provider = fake(ModelError("provider_down", free=True), changed, _answer("Never."))
+    thread = _ask(core, person)
+    assert runner.run_once(core)
+    assert len(provider.sent) == 2
+    assert _said(core, thread) == [translate("concierge.ai.was_stopped", "en")]

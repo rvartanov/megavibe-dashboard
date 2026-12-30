@@ -1023,6 +1023,8 @@ class _Work:
         self.ending = ending
         self.source = ready.source  # who is asked now
         self.moved = ready.moved  # who could not, and why, once the fallback took over
+        # Which key and model the fallback was when it took over.
+        self.about = ai.port.about(ready.source.choice) if ready.moved else ""
         self.waited = False  # for a provider that was busy, on this request
         self.lost = 0  # set aside for the request that the first choice broke off
         # Every action the model's tools are for, and no other.
@@ -1213,7 +1215,11 @@ class _Work:
     def _still_wanted(self) -> bool:
         """Whether the fallback it moved to is still the one that is chosen."""
         fallback = self.ai.fallback(self.ready.source.choice)
-        return fallback is not None and fallback.name == self.source.name
+        return (
+            fallback is not None
+            and fallback.name == self.source.name
+            and self.ai.port.about(fallback.choice) == self.about
+        )
 
     def _another_way(self, exc: ModelError) -> bool:
         """Whether to ask again: once the same model when it was only busy, and then the fallback,
@@ -1227,18 +1233,22 @@ class _Work:
             return True
         if self.moved or exc.code not in TAKES_OVER:
             return False
-        fallback = self.ai.fallback(self.ready.source.choice)
+        began = self.ready.source.choice
+        about = self.ai.port.about(second) if (second := self.ai.second()) else ""
+        fallback = self.ai.fallback(began)
         if fallback is None or fallback.name == self.source.name:
             return False
         if fallback.person not in ("", self._person()):
             return False
+        if not self.ai.still_first(self.ready):
+            raise Ended("stopped", "concierge.ai.was_stopped")
         # Work that began because the first choice costs nothing still keeps to the day's share.
         costs = self.ai.port.most
         turned = not costs(self.source.choice, 0) and costs(fallback.choice, 0)
         if self.job.alone and turned and not self.ai.share_left():
             raise Ended("stopped", "concierge.ai.limit")
         self.moved = f"{self.source.name} {exc.code}"
-        self.source, self.waited = fallback, False
+        self.source, self.waited, self.about = fallback, False, about
         log.info("the Concierge goes on with its fallback: %s", exc.code)
         return True
 
