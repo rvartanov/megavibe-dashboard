@@ -63,17 +63,25 @@ def _iso(moment: int) -> str:
 
 def _asked_at(core: Core, who: Principal, scope: str) -> int:
     """The second in which the question was asked that a person said yes to. What is replaced from
-    then on was not part of it. ``perform`` has checked that question: a proposal of who lacks the
-    right, the approval of who has it. The other id a call may name says nothing."""
+    then on was not part of it. ``perform`` has just used that question up; a call may name another
+    one next to it, so of those that fit the oldest counts."""
     context = current()
-    asked: Approval | Proposal | None = None
-    if context is not None and core.permissions.allowed(who, actions.SECRET_ERASE, scope):
-        asked = core.approvals.get(context.approval or "")
-    elif context is not None:
-        asked = core.proposals.get(context.proposal or "")
-    if asked is None:
+    named: list[Approval | Proposal | None] = []
+    if context is not None:
+        named = [
+            core.approvals.get(context.approval or ""),
+            core.proposals.get(context.proposal or ""),
+        ]
+    asked = [
+        datetime.fromisoformat(one.created_at)
+        for one in named
+        if one is not None
+        and (one.status, one.principal, one.action, one.scope)
+        == ("used", who.id, actions.SECRET_ERASE, scope)
+    ]
+    if not asked:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "a person approves this in MVD first")
-    return int(datetime.fromisoformat(asked.created_at).timestamp())
+    return int(min(asked).timestamp())
 
 
 def erase_earlier(
@@ -194,6 +202,13 @@ def routes(
             _open(core, request, who, actions.SECRET_ERASE, body.folder)
             person_strong(request, who, actions.SECRET_ERASE, "earlier values")
             confirm(request, who)
+            place = places().find(body.folder, body.name)
+            if not core.permissions.allowed(who, actions.SECRET_ERASE, place.scope):
+                # Never as a proposal: it could not show which value it is about.
+                audit_refusal(core, who, actions.SECRET_ERASE, "earlier values")
+                raise HTTPException(
+                    status.HTTP_403_FORBIDDEN, f"not allowed: {actions.SECRET_ERASE}"
+                )
             at(
                 who,
                 body,

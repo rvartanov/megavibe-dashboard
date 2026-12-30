@@ -401,7 +401,9 @@ def test_a_person_erases_one(core: Core, client: TestClient, vault: Vault) -> No
         put(vault, value)
     middle = vault.versions(*WHERE)[0]
     auth = person(core, client, READ, WRITE, LIST)
-    assert ask(client, auth, "erase", id=middle.id).status_code == 403  # a right of its own
+    for more in ({}, {"MVD-Propose": "1"}):  # a right of its own, and not to be proposed here
+        assert ask(client, {**auth, **more}, "erase", id=middle.id).status_code == 403
+    assert core.proposals.filed_by(entity(core, "boss")) == []
     assert len(vault.versions(*WHERE)) == 3
     auth = person_again(core, client)
     kept = [v for v in values(vault) if v != "two"]
