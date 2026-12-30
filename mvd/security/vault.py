@@ -781,6 +781,38 @@ class Vault:
             )
             self._keep(conn, at, before[0], raw, start=True)
 
+    def erase_version(self, folder: str, name: str, item: str) -> None:
+        """Erase one earlier value now. The value itself is not one of them and stays."""
+        with self._connection(write=True) as conn:
+            scope, index, _ = self._noted(conn, folder, name)
+            gone = (
+                conn.execute(
+                    "DELETE FROM versions WHERE id = ? AND folder_idx = ? AND idx = ?",
+                    (item, scope, index),
+                ).rowcount
+                if self._versioned(conn)
+                else 0
+            )
+        if not gone:
+            raise VaultNotFound("version")
+
+    def erase_versions(self, folder: str, name: str, before: int) -> tuple[int, int]:
+        """Erase the earlier values that were replaced before that second; how many went and how
+        many stay."""
+        with self._connection(write=True) as conn:
+            scope, index, _ = self._noted(conn, folder, name)
+            if not self._versioned(conn):
+                return 0, 0
+            gone = conn.execute(
+                "DELETE FROM versions WHERE folder_idx = ? AND idx = ?"
+                " AND (typeof(replaced_at) != 'integer' OR replaced_at < ?)",
+                (scope, index, before),
+            ).rowcount
+            left = conn.execute(
+                "SELECT COUNT(*) FROM versions WHERE folder_idx = ? AND idx = ?", (scope, index)
+            ).fetchone()[0]
+        return gone, left
+
     def forget_versions(self) -> int:
         """Erase the earlier values that are past their time, or whose time is damaged; how many.
         One that a wrong clock dated in the future counts from now on."""

@@ -284,13 +284,20 @@ try {
   await earlier.locator("textarea").waitFor();
   assert.equal(await earlier.locator("textarea").inputValue(), made);
   await picture("versions");
-  await earlier.locator(".mvd-confirm-step summary").click();
+  await earlier.locator(".mvd-confirm-step:has([data-restore]) summary").click();
   await earlier.locator("[data-restore]").click();
   await said("The earlier value is back.");
   await item.locator("[data-versions] summary").first().click();
   await earlier.locator("[data-show]").click();
   await earlier.locator("textarea").waitFor();
   assert.equal(await earlier.locator("textarea").inputValue(), latest);
+  // Erased at once; the value itself stays.
+  await earlier.locator(".mvd-confirm-step:has([data-erase-version]) summary").click();
+  await picture("erase-version");
+  await earlier.locator("[data-erase-version]").click();
+  await said("The earlier value is erased for good.");
+  await item.locator("[data-versions] summary").first().click();
+  await item.getByText("There is no earlier value.").waitFor();
 
   // Details that cannot be read leave the value within reach.
   await page.route("**/api/security/secrets/details", (route) => route.fulfill({ status: 503, json: { detail: "made up" } }), { times: 1 });

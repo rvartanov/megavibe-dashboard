@@ -149,6 +149,10 @@ def restore_item(core: Core, who: Principal, places: Places, item: str) -> dict[
 
 def erase_item(core: Core, who: Principal, places: Places, item: str) -> dict[str, bool]:
     one = _held(who, places, item)
+    if not core.permissions.allowed(who, actions.SECRET_ERASE, one.scope):
+        # Never as a proposal: it could not show which item it is about.
+        core.audit.append(who.actor, actions.SECRET_ERASE, f"{one.scope} bin={item}", "denied")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"not allowed: {actions.SECRET_ERASE}")
     perform(
         core,
         who,

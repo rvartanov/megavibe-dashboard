@@ -260,6 +260,7 @@ LATER: Mapping[str, str] = {
     "machine_run": "a free command says nothing without its output, which can hold a secret",
     "machine_session_open": "only for free commands",
     "vault_describe": "goes with vault_details, which it does not see",
+    "vault_erase_earlier": "taking secrets away is not given to an AI yet",
     "vault_folder_remove": "taking secrets away is not given to an AI yet",
     "vault_remove": "taking secrets away is not given to an AI yet",
     "vault_restore": "taking secrets away is not given to an AI yet",

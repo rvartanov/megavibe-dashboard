@@ -52,7 +52,7 @@ covers its items; a grant or an exception can also be for one item. `GET /places
 | `security.secret.write` | risky | store or change a value or the details of an item |
 | `security.secret.move` | risky | move an item to another place; needed at the old and the new one ([below](#moving-an-item)) |
 | `security.secret.remove` | risky | move an item to the bin, restore it, and remove an empty folder ([below](#removing-an-item)) |
-| `security.secret.erase` | risky | erase an item in the bin for good; only a person decides |
+| `security.secret.erase` | risky | erase an item in the bin, or an [earlier value](#earlier-values), for good; only a person decides |
 | `security.vault.export` | risky | take every value one may read along in one encrypted file ([below](#exporting-the-vault)); only a person decides |
 | `security.alias.remove` | risky | let the old address of a moved item go; only a person decides |
 | `security.token.manage` | risky | issue and revoke vault tokens (compatibility API, later) |
@@ -207,7 +207,15 @@ When a value is replaced, the old one is kept: the last five of an item, each fo
 it is out of reach at once, and the hourly round of the server erases it. Saving the same value again keeps nothing extra.
 
 - **Only a person** sees or restores one, in the browser, with a recent passkey sign-in (403 `person_only` for a token or an
-  agent). A program always gets the current value. There is no MCP tool for it, and the old API does not know them.
+  agent). A program always gets the current value. There is no MCP tool to see them, and the old API does not know them.
+- **Erasing one at once**, for example after a leak: `.../erase`, a person with `security.secret.erase` and a recent passkey
+  sign-in. The current value stays. Back-ups keep the erased one until they expire, and a key that leaked still has to be
+  withdrawn at the service itself.
+- **An agent can only ask for it**, with `vault_erase_earlier {folder,name}` and `mvd_propose`, and only for an item whose value
+  it may replace. That needs no right to erase and gives none: a person with that right approves it under "Waiting for you" with
+  a passkey, and then the agent sends the same call again with `mvd_proposal`. No agent can approve it, the Concierge neither.
+  It is for all earlier values of the item that were replaced before the agent asked (one replaced in that very second stays too); the answer says how many went and how
+  many stay. The audit log has who asked, the reason, who said yes and what went. Someone's words in a chat do not count.
 - `POST /secrets/versions` (the right to see the name) lists when each was replaced and until when it is kept;
   `.../read` takes the right to read the value and counts against the values a person may see in a minute; `.../restore`
   takes the right to write it. The value that a restore replaces is kept in turn.
@@ -393,7 +401,8 @@ and audit as the API: `vault_folders`, `vault_items {folder}`, `vault_search {qu
 `vault_move {folder,name,to_folder,to_name?,keep_out?,plan_only?}`, which only shows the plan unless
 `plan_only` is false. `vault_folder_create {name}` makes a folder, `vault_folder_remove {name}` removes an
 empty one. `vault_remove {folder,name}` moves an item to the bin, `vault_bin` lists the bin and `vault_restore {id}`
-puts an item back; there is no tool to erase one. A tool is listed
+puts an item back; there is no tool to erase one. `vault_erase_earlier {folder,name}` [asks a person](#earlier-values)
+to erase the earlier values of an item. A tool is listed
 only when the caller may do its action somewhere; reading or writing a value needs a grant
 that names the action exactly and covers the folder, so a role gets values per folder only.
 A grant in mode `approve` returns `approval_required`; the agent sends the same call again with

@@ -82,7 +82,8 @@ function versionsPart(ctx, versions, may) {
       <span class="mvd-item__status" role="status"></span>
       <textarea class="ds-input mvd-reveal__value" readonly rows="2" hidden autocomplete="off" spellcheck="false" aria-label="${esc(label)}"></textarea>
       ${may("security.secret.read") ? `<div class="mvd-form-actions">${button(t("vault.show"), "data-show", `${t("vault.show")}: ${label}`)}</div>` : ""}
-      ${may("security.secret.write") ? confirmPart(ctx, { label: t("vault.version.restore"), named: `${t("vault.version.restore")}: ${label}`, text: t("vault.version.restore_text"), attr: "data-restore" }) : ""}</li>`;
+      ${may("security.secret.write") ? confirmPart(ctx, { label: t("vault.version.restore"), named: `${t("vault.version.restore")}: ${label}`, text: t("vault.version.restore_text"), attr: "data-restore" }) : ""}
+      ${may("security.secret.erase") ? confirmPart(ctx, { label: t("vault.version.erase"), named: `${t("vault.version.erase")}: ${label}`, text: t("vault.version.erase_text"), attr: "data-erase-version" }) : ""}</li>`;
   };
   return `<p>${esc(t(versions.length ? "vault.version.intro" : "vault.version.none"))}</p>${versions.length ? `<ul class="mvd-versions">${versions.map(row).join("")}</ul>` : ""}`;
 }
@@ -330,6 +331,10 @@ export async function showItem(ctx, ref, said = "") {
       row.querySelector("[data-restore]")?.addEventListener("click", () => step.run(async () => {
         await post(ctx, `${API}/secrets/versions/restore`, one);
         await again(t("vault.version.restored"));
+      }, null, row));
+      row.querySelector("[data-erase-version]")?.addEventListener("click", () => step.run(async () => {
+        await post(ctx, `${API}/secrets/versions/erase`, one);
+        await again(t("vault.version.erased"));
       }, null, row));
     }
   });
