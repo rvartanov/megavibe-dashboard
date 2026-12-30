@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import base64
 import errno
+import http.client
 import ipaddress
 import json
 import os
@@ -91,7 +92,7 @@ def _fetch(request: urllib.request.Request) -> bytes:
             body: bytes = answer.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as error:
         raise StateError("dns_unavailable", f"provider answered {error.code}") from None
-    except (urllib.error.URLError, OSError, ValueError) as error:
+    except (OSError, ValueError, http.client.HTTPException) as error:
         raise StateError("dns_unavailable", type(error).__name__) from None
     if len(body) > MAX_RESPONSE_BYTES:
         raise StateError("dns_unavailable", "answer too large")

@@ -13,6 +13,8 @@
 - Veiliger: een sessie van een onthouden apparaat telt nooit op een openbare of lokale ingang, hoe de cookie ook is geschreven, en een beperkt token kan alleen zichzelf uitzetten, niet de andere tokens van dezelfde deelnemer.
 - When a step does not work, the page says so truly and in sight. A wrong password keeps your name, a server that does not answer is no longer called a wrong password, a wrong mail code or address says what to do, quiet hours and "Check now" answer next to their button, and the keyboard stays where it was. A few texts and buttons on a phone are put right as well.
 - Als een stap niet lukt, zegt de pagina dat naar waarheid en in beeld. Bij een fout wachtwoord blijft je naam staan, een server die niet antwoordt heet geen fout wachtwoord meer, bij een verkeerde mailcode of een verkeerd adres staat wat je kunt doen, stille uren en "Nu controleren" antwoorden bij hun knop, en het toetsenbord blijft waar het was. Ook zijn een paar teksten en knoppen op een telefoon rechtgezet.
+- An answer of the DNS provider that breaks off counts as a provider that is away. During a change MVD now still keeps what was done.
+- Een antwoord van de DNS-aanbieder dat afbreekt telt als een aanbieder die er niet is. Tijdens een wijziging onthoudt MVD nu toch wat er al was gedaan.
 - A monitoring notice of a check that was removed before it went out now also reaches who chose push only: by mail.
 - Een melding van een controle die werd verwijderd voordat de melding uitging, bereikt nu ook wie alleen push koos: per mail.
 - A copy of the wiki that stopped halfway, for example on a full disk, no longer blocks the copies after it.
