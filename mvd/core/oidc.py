@@ -883,7 +883,7 @@ class OIDC:
         conn.execute("DELETE FROM oidc_forward_start WHERE client_id = ?", (client_id,))
 
     def enable(self, name: str) -> bool:
-        """Turn a service on again; False if it is on. Its secret works again as it was, but
+        """Turn a service on again; False if it is on. Its last secret works again, but
         the sign-ins that ended when it was turned off stay ended."""
         with self._store.unit() as conn:
             row = conn.execute(

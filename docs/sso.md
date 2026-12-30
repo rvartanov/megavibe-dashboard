@@ -59,7 +59,7 @@ The answer also holds the `client_id`. Other routes, all audited:
 | `PUT /api/core/services/<name>` | `core.service.manage` | change `label`, `url`, `redirect_uris`, `logout_uri` or `forward`; a field left out stays. A service that gets its first redirect addresses also gets a new `client_secret`, shown once, unless `confidential` is `false` |
 | `POST /api/core/services/<name>/secret` | `core.service.manage` | new secret, shown once; the old one stops working. With the body `{"grace_hours": 24}` (at most 168) the old one works that long next to it; turning the service off, or another new secret, ends it sooner. Also while the service is off, then without `grace_hours` |
 | `POST /api/core/services/<name>/disable` | `core.service.manage` | turn off and end every sign-in it holds |
-| `POST /api/core/services/<name>/enable` | `core.service.manage` | turn on again; the old secret works again, ended sign-ins stay ended |
+| `POST /api/core/services/<name>/enable` | `core.service.manage` | turn on again; the last secret works again, ended sign-ins stay ended |
 
 The same is on the **Services** page (`#/services`). What a change ends:
 
