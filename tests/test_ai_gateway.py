@@ -4,6 +4,7 @@ nothing moves to paid use without a yes. No test reaches a real one."""
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,8 @@ from test_concierge_ai import (
     _agent,
     _answer,
     _ask,
+    _case,
+    _later,
     _person,
     _said,
     client,
@@ -28,10 +31,12 @@ from mvd.ai import wire
 from mvd.ai.layer import GATEWAY_ADDRESS, GATEWAY_KEY, Layer
 from mvd.concierge import runner
 from mvd.concierge.ai import (
+    ALONE,
     FALLBACK,
     FALLBACK_MODEL,
     FALLBACK_PAID,
     MODEL,
+    MONTH,
     PROVIDER,
     Ai,
 )
@@ -285,6 +290,29 @@ def test_a_free_name_with_a_bill_counts(core: Core, gateway: Gateway) -> None:
     gateway.says("Hello.", {"payment": "plan", "cost": None})
     assert cost() == 0
     assert layer.most(choice, 1) == 0
+    gateway.says("Hello.", {"payment": "paid", "cost": 0.01, "currency": "USD"})
+    assert cost() == 10_001
+    assert layer.most(choice, 1) > 0
+    # Without room nothing is asked, so no bill lifts it: it ends by itself.
+    layer._charged[PLAN] -= 3601
+    assert layer.most(choice, 1) == 0
+
+
+def test_a_plan_with_a_bill_keeps_to_the_limits(
+    core: Core, maintainer: Principal, gateway: Gateway
+) -> None:
+    _plan_first(core, maintainer, **{ALONE: "asks"})
+    core.settings.save(MONTH, 2, "person:maintainer")
+    _case(core)
+    ai = _later(core)
+    assert ai.state() == "ready"
+    layer = core.ai.port
+    assert isinstance(layer, Layer)
+    layer._charged[PLAN] = time.monotonic()
+    assert ai.state() == "limit"
+    assert ai.take_case(ai.choice()) is None  # it waits, and is not used up without a look
+    layer._charged.clear()
+    assert ai.take_case(ai.choice()) is not None
 
 
 def test_a_bill_for_a_plan_is_no_yes_to_paid_credit(

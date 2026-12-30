@@ -447,7 +447,7 @@ class Ai:
             return "starting" if agent_id(self._core) is None else "no_role"
         # Not even the smallest request fits any more.
         room = self.limit() - self.spent()
-        return "limit" if max(room, 0) < self.port.most(self.choice(), 0) else "ready"
+        return "limit" if max(room, 0) < self.port.most(self.choice(), 1) else "ready"
 
     def status(self) -> TopicStatus:
         state = self.state()
@@ -720,7 +720,7 @@ class Ai:
             (_iso(now - HOUR),),
         ).fetchone()
         half = int(self._core.settings.value(PER_HOUR)) // 2
-        most = self.port.most(choice, 0)
+        most = self.port.most(choice, 1)
         if busy or hour >= half:
             return False
         if not most:

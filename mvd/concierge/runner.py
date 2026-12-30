@@ -1244,7 +1244,7 @@ class _Work:
             raise Ended("stopped", "concierge.ai.was_stopped")
         # Work that began because the first choice costs nothing still keeps to the day's share.
         costs = self.ai.port.most
-        turned = not costs(self.source.choice, 0) and costs(fallback.choice, 0)
+        turned = not costs(self.source.choice, 0) and costs(fallback.choice, 1)
         if self.job.alone and turned and not self.ai.share_left():
             raise Ended("stopped", "concierge.ai.limit")
         self.moved = f"{self.source.name} {exc.code}"

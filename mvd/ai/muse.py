@@ -34,7 +34,8 @@ LOOK_AGAIN = 5.0
 HISTORY = 12  # messages
 CHATS = 500
 # On an answer it cannot read this library logs the answer itself: names of chats, or what was said.
-logging.getLogger("mcp.client").setLevel(logging.CRITICAL + 1)
+for _name in ("mcp.client", "client"):  # it has both
+    logging.getLogger(_name).setLevel(logging.CRITICAL + 1)
 # Replaced in tests; None is the real network.
 TRANSPORT: httpx2.AsyncBaseTransport | None = None
 

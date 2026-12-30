@@ -1215,6 +1215,8 @@ def test_a_new_pair_that_comes_late_is_kept(
             yield self.content
 
     def late(request: httpx.Request) -> httpx.Response:
+        # Also when it says nothing at all for that long, which this stand-in does not feel.
+        assert request.extensions["timeout"]["read"] == muse_sign_in.LATE
         made = gate(request)
         return httpx.Response(made.status_code, stream=Slow(made.read()))
 
@@ -1223,6 +1225,7 @@ def test_a_new_pair_that_comes_late_is_kept(
     with pytest.raises(ModelError) as caught:
         there.fresh(maintainer.id, used=before.access)
     assert (caught.value.code, caught.value.free) == ("provider_unreachable", True)
+    assert muse_sign_in.LATE < muse_sign_in.LOCK_WAIT  # so signing out can wait for it
     end = time.monotonic() + 10
     while there.pair() == before and time.monotonic() < end:
         time.sleep(0.05)

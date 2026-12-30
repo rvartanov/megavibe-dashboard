@@ -6,6 +6,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -237,6 +238,8 @@ SETTINGS = (
     ),
 )
 
+CHARGED = 3600.0  # how long a bill for a model that is free by its name counts for the next one
+
 
 class Layer:
     """The :class:`~mvd.core.aiport.AiPort` of MVD."""
@@ -244,7 +247,7 @@ class Layer:
     def __init__(self, core: Core) -> None:
         self._settings = core.settings
         # Models of the gateway that are free by their name, and were charged for all the same.
-        self._charged: set[str] = set()
+        self._charged: dict[str, float] = {}
         self.muse = at_muse.SignIn(core.settings, core.store.path.parent)
 
     def missing(self, provider: str) -> tuple[str, ...]:
@@ -303,6 +306,11 @@ class Layer:
         cents = [int(self._settings.value(key) or 0) for key in (CENTS_IN, CENTS_OUT)]
         return cents[0] / 100, cents[1] / 100
 
+    def _was_charged(self, model: str) -> bool:
+        """Lately: without room in the month nothing is asked, so no bill could lift it."""
+        at = self._charged.get(model)
+        return at is not None and time.monotonic() - at < CHARGED
+
     def most(self, choice: Choice, size: int) -> int:
         if choice.provider in (CLAUDE_CODE, MUSE):
             return 0  # a plan
@@ -319,7 +327,7 @@ class Layer:
         if choice.provider == GATEWAY:
             # What it cost is known afterwards. Until then: the price of the model behind the
             # name, and of one that is not known here as much as the dearest.
-            if gateway.free(choice.model) and (not size or choice.model not in self._charged):
+            if gateway.free(choice.model) and (not size or not self._was_charged(choice.model)):
                 return 0  # without a size: what kind it is, and that stays a plan
             model = gateway.behind(choice.model)
             if model in claude.PRICES:
@@ -353,10 +361,10 @@ class Layer:
             if not gateway.free(choice.model) or bill is None:
                 return cost
             if cost == 0:
-                self._charged.discard(choice.model)
+                self._charged.pop(choice.model, None)
                 return cost
             # Not what the name says. Of a bill that cannot be read: as much as the dearest.
-            self._charged.add(choice.model)
+            self._charged[choice.model] = time.monotonic()
             size = len(json.dumps([system, tools, messages], default=str))
             return openai_models.most("", size) if cost is None else cost
 

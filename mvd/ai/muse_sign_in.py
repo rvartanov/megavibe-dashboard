@@ -36,7 +36,7 @@ ADDRESS = "ai.muse.address"
 SIGN_IN = "ai.muse.sign_in"
 LOCK_FILE = "ai-muse.lock"
 PATIENCE = 20.0
-LATE = 300.0  # for a new pair that comes after whoever asked stopped waiting
+LATE = 40.0  # for a new pair that comes after whoever asked stopped waiting; under LOCK_WAIT
 LOCK_WAIT = 45.0  # above what a renewal of somebody else takes
 SOON = 180  # an access that ends within this is renewed first: longer than a call can take
 DAILY = 86_400  # also when nobody asks anything: an old pair ends after a while
@@ -432,7 +432,7 @@ def _post(
     a time; its words never go further than this."""
     try:
         return patiently(
-            lambda given_up: _posted(place, form, body, given_up),
+            lambda given_up: _posted(place, form, body, given_up, seconds or PATIENCE),
             _always,
             seconds=seconds or PATIENCE,
         )
@@ -449,10 +449,11 @@ def _posted(
     form: Mapping[str, str] | None,
     body: Mapping[str, Any] | None,
     given_up: threading.Event,
+    patience: float,
 ) -> dict[str, Any]:
     try:
         with (
-            wire._client(PATIENCE) as http,
+            wire._client(patience) as http,
             http.stream(
                 "POST",
                 place,
