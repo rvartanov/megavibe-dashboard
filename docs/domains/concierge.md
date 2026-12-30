@@ -123,6 +123,16 @@ After an update of MVD, `mvd init --top-up` gives the first administrator the ne
 
 Turning it off is choosing Off for the provider.
 
+### Google and xAI
+
+Each needs only a key. At Google take a project with billing on: without it Google may learn from what
+is asked. Google's list does not say how much a model can be told to think; a level that it refuses is left
+out. What an answer cost is worked out from the prices of 30-12-2026, and a model that MVD does not know counts
+as the dearest. xAI says in its list which levels a model takes, and with each answer what it cost. Its limit on
+an answer does not count the thinking, so about 80 cents is set aside for each question until it says so. That is
+a wide guess and no maximum: one very long answer can pass the limit of the month, and counts in full
+afterwards. A question that xAI declines before a model saw it counts as 5 cents, which is what it takes for that.
+
 ### OpenRouter
 
 One address and one key for the models of many providers. Its list says per model what it costs and how

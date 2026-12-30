@@ -10,7 +10,17 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from mvd.ai import claude, claude_code, compatible, gateway, muse, openai_models, openrouter
+from mvd.ai import (
+    claude,
+    claude_code,
+    compatible,
+    gateway,
+    google,
+    muse,
+    openai_models,
+    openrouter,
+    xai,
+)
 from mvd.ai import muse_sign_in as at_muse
 from mvd.core.aiport import Answer, Choice, Listed, Message, ModelError, Source
 from mvd.core.context import Core
@@ -19,6 +29,7 @@ from mvd.core.settings import Kind, Setting, SettingError
 ANTHROPIC, OPENAI, COMPATIBLE = "anthropic", "openai", "compatible"
 GATEWAY, OPENROUTER = "gateway", "openrouter"
 CLAUDE_CODE = "claude_code"
+GOOGLE, XAI = "google", "xai"
 MUSE = "muse"  # its "model" is the one side chat that is chosen for this use
 # The setting of the Concierge from before the layer: a key that is saved keeps its place.
 ANTHROPIC_KEY = "concierge.ai.anthropic_key"
@@ -27,13 +38,26 @@ ADDRESS = "ai.compatible.address"
 ADDRESS_KEY = "ai.compatible.key"
 CENTS_IN, CENTS_OUT = "ai.compatible.cents_in", "ai.compatible.cents_out"
 OPENROUTER_KEY = "ai.openrouter.key"
+GOOGLE_KEY, XAI_KEY = "ai.google.key", "ai.xai.key"
 # The socket of the program on this machine. It has its own sign-in, so there is no key here.
 CLAUDE_CODE_SOCKET = "ai.claude_code.socket"
 GATEWAY_ADDRESS, GATEWAY_KEY = "ai.gateway.address", "ai.gateway.key"
-PROVIDERS = (ANTHROPIC, CLAUDE_CODE, OPENAI, OPENROUTER, GATEWAY, MUSE, COMPATIBLE)
+PROVIDERS = (
+    ANTHROPIC,
+    CLAUDE_CODE,
+    OPENAI,
+    GOOGLE,
+    XAI,
+    OPENROUTER,
+    GATEWAY,
+    MUSE,
+    COMPATIBLE,
+)
 KEYS = {
     ANTHROPIC: ANTHROPIC_KEY,
     OPENAI: OPENAI_KEY,
+    GOOGLE: GOOGLE_KEY,
+    XAI: XAI_KEY,
     OPENROUTER: OPENROUTER_KEY,
     GATEWAY: GATEWAY_KEY,
     COMPATIBLE: ADDRESS_KEY,
@@ -42,6 +66,8 @@ ADDRESSES = {COMPATIBLE: ADDRESS, GATEWAY: GATEWAY_ADDRESS}
 NEEDS: Mapping[str, tuple[str, ...]] = {
     ANTHROPIC: (ANTHROPIC_KEY,),
     OPENAI: (OPENAI_KEY,),
+    GOOGLE: (GOOGLE_KEY,),
+    XAI: (XAI_KEY,),
     OPENROUTER: (OPENROUTER_KEY,),
     COMPATIBLE: (ADDRESS, CENTS_IN, CENTS_OUT),  # a program of one's own often asks for no key
     GATEWAY: (GATEWAY_ADDRESS, GATEWAY_KEY),
@@ -101,6 +127,24 @@ SETTINGS = (
         env=("MVD_AI_OPENAI_KEY_FILE",),
         hint="settings.ai.openai_key.hint",
         only=OPENAI,
+    ),
+    Setting(
+        GOOGLE_KEY,
+        Kind.SECRET,
+        "settings.ai.google_key",
+        "concierge",
+        env=("MVD_AI_GOOGLE_KEY_FILE",),
+        hint="settings.ai.google_key.hint",
+        only=GOOGLE,
+    ),
+    Setting(
+        XAI_KEY,
+        Kind.SECRET,
+        "settings.ai.xai_key",
+        "concierge",
+        env=("MVD_AI_XAI_KEY_FILE",),
+        hint="settings.ai.xai_key.hint",
+        only=XAI,
     ),
     Setting(
         OPENROUTER_KEY,
@@ -261,6 +305,10 @@ class Layer:
             return 0  # a plan
         if choice.provider == OPENAI:
             return openai_models.most(choice.model, size)
+        if choice.provider == GOOGLE:
+            return google.most(choice.model, size, compatible.MAX_TOKENS)
+        if choice.provider == XAI:
+            return xai.most(size, openai_models.MAX_TOKENS)
         if choice.provider == OPENROUTER:
             return openrouter.most(choice.model, size)
         if choice.provider == COMPATIBLE:
@@ -307,7 +355,8 @@ class Layer:
                 if exc.code != "refused":
                     raise
                 # Somebody before the model did not want the question: the same as when it says so.
-                return Answer("refusal", None, "", (), 0 if exc.free else None, 0, 0)
+                free = xai.DECLINED if choice.provider == XAI else 0
+                return Answer("refusal", None, "", (), free if exc.free else None, 0, 0)
 
         def its(level: str) -> Answer:
             if choice.provider == MUSE:
@@ -319,6 +368,29 @@ class Layer:
             if choice.provider == OPENAI:
                 return openai_models.ask(
                     source.key, choice.model, level=level, by=source.name, **asked
+                )
+            if choice.provider == XAI:
+                return openai_models.ask(
+                    source.key,
+                    choice.model,
+                    level=level,
+                    by=source.name,
+                    address=xai.ADDRESS,
+                    extra=xai.MORE,
+                    cost=xai.cost,
+                    **asked,
+                )
+            if choice.provider == GOOGLE:
+                return compatible.ask(
+                    google.ADDRESS,
+                    source.key,
+                    choice.model,
+                    level=level,
+                    price=None,
+                    by=source.name,
+                    cost=lambda usage, _: google.cost(usage, choice.model),
+                    unsigned=google.UNSIGNED,
+                    **asked,
                 )
             if choice.provider == OPENROUTER:
                 return compatible.ask(
@@ -378,6 +450,10 @@ class Layer:
             return claude_code.models(self._program())
         if provider == OPENAI:
             return openai_models.models(key)
+        if provider == GOOGLE:
+            return google.models(key)
+        if provider == XAI:
+            return xai.models(key)
         if provider == OPENROUTER:
             return openrouter.models(key)
         if provider == COMPATIBLE:
@@ -399,6 +475,10 @@ class Layer:
             return muse.check(self.muse, source.person, choice.model)
         if choice.provider == OPENAI:
             return openai_models.check(source.key, choice.model)
+        if choice.provider == GOOGLE:
+            return google.check(source.key, choice.model)
+        if choice.provider == XAI:
+            return xai.check(source.key, choice.model)
         if choice.provider == OPENROUTER:
             return openrouter.check(source.key, choice.model)
         if choice.provider in ADDRESSES:

@@ -7,7 +7,7 @@ import json
 import re
 import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from mvd.ai import wire
@@ -134,8 +134,12 @@ def ask(
     messages: Sequence[Message],
     last: bool,
     may_go_on: Callable[[], bool],
+    address: str = ADDRESS,
+    extra: Mapping[str, Any] | None = None,
+    cost: Callable[[Mapping[str, Any] | None], int | None] | None = None,
 ) -> Answer:
-    """One answer of the model; see :meth:`mvd.core.aiport.AiPort.ask`."""
+    """One answer of the model; see :meth:`mvd.core.aiport.AiPort.ask`. ``address``, ``extra`` (more
+    fields) and ``cost`` (from its usage) are for another provider that speaks this API."""
     request: dict[str, Any] = {
         "model": model,
         "store": False,
@@ -160,13 +164,21 @@ def ask(
         request["tool_choice"] = "none" if last else "auto"
     if level:
         request["reasoning"] = {"effort": level}
-    return patiently(lambda given_up: _request(key, model, by, request, given_up), may_go_on)
+    request.update(extra or {})
+
+    def its(given_up: threading.Event) -> Answer:
+        response, whole = _request(address, key, request, given_up)
+        answer = _answer(response, model, by, whole=whole)
+        return answer if cost is None else replace(answer, cost=cost(response.get("usage")))
+
+    return patiently(its, may_go_on)
 
 
 def _request(
-    key: str, model: str, by: str, request: Mapping[str, Any], given_up: threading.Event
-) -> Answer:
-    for event in wire.events(f"{ADDRESS}/responses", key, request, given_up):
+    address: str, key: str, request: Mapping[str, Any], given_up: threading.Event
+) -> tuple[Mapping[str, Any], bool]:
+    """What came at the end, and whether that was the whole answer."""
+    for event in wire.events(f"{address}/responses", key, request, given_up):
         kind = event.get("type")
         if kind == "error":
             raise ModelError(wire.code_of(0, event.get("error") or event))
@@ -177,7 +189,7 @@ def _request(
             break
         if kind == "response.failed":
             raise ModelError(wire.code_of(0, response.get("error")))
-        return _answer(response, model, by, whole=kind == "response.completed")
+        return response, kind == "response.completed"
     raise ModelError("provider_failed")  # it ended without an end
 
 

@@ -128,7 +128,8 @@ nobody answers. Whoever has a plan elsewhere or a model of their own cannot use 
     today, so its ledger is the ledger; a second function moves it to the layer. The
     most a request can cost is set aside first. Of two providers in one answer both count. A plan costs no dollars and is shown as such;
     its requests count. An address without a price counts as unknown, is shown as unknown and never as zero, and needs a limit on the
-    number of answers instead.
+    number of answers instead. xAI has no limit on thinking to count with: there a wide guess is set aside, so one very long answer can pass the limit.
+    What it cost counts in full afterwards.
 19. **Keys and sign-ins are in the vault,** never in a log, an error or an answer. An error is a fixed word of MVD, never text of a provider.
 20. **No new right.** Choosing is `core.settings.manage`, and so is looking at a provider's list of models. It exists.
 
