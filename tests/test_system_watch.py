@@ -205,6 +205,9 @@ def test_cases_of_a_name_or_a_machine_that_is_gone_close(world: tuple[Core, Test
     seen(core, timedelta(minutes=1), [kept], many)  # as many as an agent sends: maybe not all
     watch(core, NOW)
     assert set(open_cases(core)) == about
+    seen(core, timedelta(minutes=1), [{**kept, "issuer": "x" * 70_000}])  # maybe shortened
+    watch(core, NOW)
+    assert set(open_cases(core)) == about
     seen(core, timedelta(minutes=1), [kept], ["*.example.test"])  # still served, by the wildcard
     watch(core, NOW)
     assert set(open_cases(core)) == about

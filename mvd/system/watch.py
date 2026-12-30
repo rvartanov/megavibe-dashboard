@@ -24,6 +24,9 @@ ACTOR = "operator:cli"
 SILENT_AFTER = timedelta(minutes=15)
 TOKEN_WITHIN = timedelta(days=7)
 MAX_SITES = 500  # what an agent sends at most
+# An agent halves the lists of a report over 240 KiB until it fits, without saying so. What is
+# left is then still far larger than this, so a smaller report is whole.
+WHOLE_REPORT = 64 * 1024
 
 
 def _hosts(report: dict[str, Any]) -> list[str]:
@@ -64,7 +67,7 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
             report: dict[str, Any] = json.loads(body) if body else {}
         except ValueError:
             report = {}
-        served = _hosts(report)
+        served = _hosts(report) if body and len(body) < WHOLE_REPORT else []
         if served:
             hosts[name] = served
         for cert in report.get("certificates") or []:

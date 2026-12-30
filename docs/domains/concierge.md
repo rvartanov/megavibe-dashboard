@@ -48,8 +48,8 @@ it from a timer (every five minutes is enough). The same state told again adds n
 case. Each run also ends with `system.machines.checked`: cases about a machine that was removed
 from MVD, and certificate cases of a name that the machine no longer serves, then close (not
 `system.order_lost` and `system.orders_differ`, which somebody has to judge). A name that a
-wildcard site covers is still served, and a report without any certificate, or with 500 names (the
-most an agent sends), says nothing about names. A `docs.date` case closed by hand stays closed until the next warning for that date.
+wildcard site covers is still served, and a report without any certificate, or one that the
+agent may have shortened (500 names, or 64 KiB and more), says nothing about names. A `docs.date` case closed by hand stays closed until the next warning for that date.
 
 ```ini
 # /etc/systemd/system/mvd-watch.timer (with an mvd-watch.service that runs the command as
