@@ -8,8 +8,10 @@ export const AT_LEAST_MS = 60_000;
 // ``json`` for a read the page does by itself.
 export const inBackground = (json) => (url) => json(url, { headers: { "MVD-Background": "1" } });
 
-// ``changed()`` reads the lists again (a promise; false when one failed). ``state(name)`` hears "live", "offline" or
+// ``changed(mark, timed)`` reads the lists again (a promise; false when one failed, then it is asked again);
+// ``timed`` when nothing changed and only time passed. ``state(name)`` hears "live", "offline" or
 // "signin" (the session ended). ``wake()`` starts it again after a sign-in.
+// ``again()``: look at everything once more, soon.
 // ``released(version)`` hears which release MVD runs.
 export function keepLive({ json, changed, state, released }) {
   const read = inBackground(json);
@@ -26,7 +28,7 @@ export function keepLive({ json, changed, state, released }) {
       released(release);
       if (now !== mark || Date.now() - readAt >= AT_LEAST_MS) {
         // What could not be read is tried again at the next look.
-        if ((await changed()) !== false) mark = now;
+        if ((await changed(now, now === mark)) !== false) mark = now;
         readAt = Date.now();
       }
       state("live");
@@ -40,5 +42,5 @@ export function keepLive({ json, changed, state, released }) {
   setInterval(look, EVERY_MS);
   document.addEventListener("visibilitychange", look);
   window.addEventListener("online", look);
-  return { wake: () => { ended = false; } };
+  return { wake: () => { ended = false; }, again: () => { mark = null; } };
 }

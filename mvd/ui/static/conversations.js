@@ -10,6 +10,7 @@ import { firstWaiting, foldRuns, groupConversations } from "/static/conversation
 import { bindFiles, bindPicker, fileErrorText, fileList, filePicker, loadLimits } from "/static/files.js";
 import { REQUEST_ICONS, bindRequests, loadRequest, requestCard, requestFromHash } from "/static/requests.js";
 import { bindVoice } from "/static/voice.js";
+import { inPlace, keepRows, updateRows, whenHere } from "/static/thread_rows.js";
 import { addPanel, bindAddPanels } from "/static/add_panel.js";
 import { typeAgain } from "/static/leave.js";
 
@@ -152,6 +153,9 @@ async function showList(ctx) {
 // What is picked for the answer of the conversation on the page, by its form.
 const pickers = new WeakMap();
 
+// The conversation on the page: { list, refresh(json) }.
+let open = null;
+
 async function showConversation(ctx, id, again = false) {
   const { main, t, json } = ctx;
   const before = beforeFromHash();
@@ -173,13 +177,17 @@ async function showConversation(ctx, id, again = false) {
     if (found?.conversation === id) apart = requestCard(ctx, found, { me: me.id, focus, level: 2 });
   }
   const here = `#/conversations?c=${encodeURIComponent(id)}`;
-  const earlier = messages.length === PAGE ? `<p><a href="${here}&amp;before=${messages[0].seq}">${esc(t("communication.earlier"))}</a></p>` : "";
+  const earlierThan = (seq) => `<p data-earlier><a href="${here}&amp;before=${seq}">${esc(t("communication.earlier"))}</a></p>`;
+  const earlier = messages.length === PAGE ? earlierThan(messages[0].seq) : "";
   const newest = before ? `<p><a href="${here}">${esc(t("communication.newest"))}</a></p>` : "";
   const names = new Map(conversation.members.map((m) => [m.id, m.name]));
   // A redraw after an action keeps the runs open that were open.
-  const open = new Set(again ? [...main.querySelectorAll("[data-run][open]")].map((el) => el.dataset.run) : []);
-  const rows = foldRuns(messages, conversation, me.id, [...requests.keys()]).map((part) =>
-    part.folded ? runRow(ctx, part.messages, me.id, names) : messageRow(ctx, part.messages[0], me.id, names, requests.get(part.messages[0].id), focus)).join("");
+  const opened = new Set(again ? [...main.querySelectorAll("[data-run][open]")].map((el) => el.dataset.run) : []);
+  const rowsOf = (all, talk, members) => foldRuns(all, talk, me.id, [...requests.keys()]).map(({ folded, messages: part }) => ({
+    key: folded ? `run ${part[0].id}` : part[0].id,
+    html: folded ? runRow(ctx, part, me.id, members) : messageRow(ctx, part[0], me.id, members, requests.get(part[0].id), focus),
+  }));
+  const rows = rowsOf(messages, conversation, names);
   const addForm = conversation.private ? "" : `<form class="mvd-route-form ds-card mvd-conv-member">
       <label class="ds-field"><span class="ds-label">${esc(t("communication.member.name"))}</span>
       <input class="ds-input" name="member" maxlength="60" required autocapitalize="none" autocomplete="off" spellcheck="false"><span class="ds-hint">${esc(t("communication.member.hint"))}</span></label>
@@ -191,7 +199,8 @@ async function showConversation(ctx, id, again = false) {
   main.innerHTML = `<p><a href="#/conversations">${esc(t("communication.back"))}</a></p>
     <h1>${esc(conversation.title)}</h1>
     <p class="ds-muted">${esc(t("communication.members", { names: memberNames(ctx, conversation.members) }))}</p>
-    ${apart}${earlier}${messages.length ? `<ol class="mvd-concierge__log mvd-thread" aria-label="${esc(t("communication.messages"))}">${rows}</ol>` : `<p class="ds-muted">${esc(t("communication.no_messages"))}</p>`}${newest}
+    ${apart}${earlier}${messages.length ? "" : `<p class="ds-muted" data-no-messages>${esc(t("communication.no_messages"))}</p>`}
+    <ol class="mvd-concierge__log mvd-thread" aria-label="${esc(t("communication.messages"))}"${messages.length ? "" : " hidden"}>${rows.map((row) => row.html).join("")}</ol>${newest}
     <p id="conv-status" role="status"></p>
     <form class="mvd-conv-reply">
       <label class="ds-field"><span class="ds-label">${esc(t("communication.reply"))}</span>
@@ -201,18 +210,18 @@ async function showConversation(ctx, id, again = false) {
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("communication.send"))}</button></div>
     </form>${addForm ? addPanel({ id: "conv-member", label: t("communication.member.add"), quiet: true, body: addForm }) : ""}`;
   bindAddPanels(main);
-  for (const run of main.querySelectorAll("[data-run]")) run.open = open.has(run.dataset.run);
+  for (const run of main.querySelectorAll("[data-run]")) run.open = opened.has(run.dataset.run);
   // Open on what waits on me, so it is in view without scrolling.
   const unread = items.find((i) => i.kind === "mention" && i.conversation === id)?.count || 0;
   const waiting = again || before ? "" : firstWaiting(messages, conversation, me.id, unread);
   if (waiting) document.getElementById(waiting)?.scrollIntoView({ block: "center" });
   const status = (text) => { if (onView(id)) main.querySelector("#conv-status").textContent = text; };
-  bindRequests(ctx, main, async (said) => { await showConversation(ctx, id, true); status(said); });
+  const answered = async (said) => { await showConversation(ctx, id, true); status(said); };
+  bindRequests(ctx, main, answered);
   if (focus) main.querySelector(`[data-request="${focus}"]`)?.scrollIntoView({ block: "center" });
   // Opening a conversation on its newest messages marks what it showed as read.
-  if (messages.length && !before) {
-    json(`${API}/conversations/${encodeURIComponent(id)}/read`, { method: "POST", body: JSON.stringify({ up_to: messages[messages.length - 1].seq }), aside: true }).catch(() => {});
-  }
+  const markRead = (all) => json(`${API}/conversations/${encodeURIComponent(id)}/read`, { method: "POST", body: JSON.stringify({ up_to: all[all.length - 1].seq }), aside: true }).catch(() => {});
+  if (messages.length && !before) markRead(messages);
   const act = async (el, work, done) => {
     try {
       await oneAtATime(el, work);
@@ -250,14 +259,63 @@ async function showConversation(ctx, id, again = false) {
     if (!member) return;
     act(event.target, () => json(`${API}/conversations/${encodeURIComponent(id)}/members`, { method: "POST", body: JSON.stringify({ member }) }), t("communication.member.added"));
   });
-  for (const button of main.querySelectorAll("[data-done]")) {
-    button.addEventListener("click", () => act(button, () => json(`${API}/messages/${encodeURIComponent(button.dataset.done)}/status`, { method: "POST", body: JSON.stringify({ status: "done" }) }), t("communication.task.marked_done")));
-  }
+  const bindDone = (root) => {
+    for (const button of root.querySelectorAll("[data-done]")) {
+      button.addEventListener("click", () => act(button, () => json(`${API}/messages/${encodeURIComponent(button.dataset.done)}/status`, { method: "POST", body: JSON.stringify({ status: "done" }) }), t("communication.task.marked_done")));
+    }
+  };
+  bindDone(main);
+
+  const list = main.querySelector(".mvd-thread");
+  keepRows(list, rows);
+  let shown = messages;
+  let unseen = false; // something came in, and nobody was here since
+  // What came in since: only the rows that changed are drawn, so an answer being written stays.
+  const refresh = async (quietly) => {
+    if (before) return; // an older page does not change
+    const now = await quietly(`${API}/conversations/${encodeURIComponent(id)}?limit=${PAGE}&before=${NEWEST}`);
+    if (!list.isConnected) return;
+    const last = shown.length ? shown[shown.length - 1].seq : 0;
+    const fresh = now.messages.filter((m) => m.seq > last);
+    // More than one page at once: what lies between is on the earlier pages.
+    const missed = fresh.length === PAGE;
+    const newer = new Map(now.messages.map((m) => [m.id, m]));
+    shown = missed ? now.messages : [...shown.map((m) => newer.get(m.id) || m), ...fresh];
+    for (const r of now.requests) requests.set(r.message, r);
+    const members = new Map(now.conversation.members.map((m) => [m.id, m.name]));
+    inPlace(reply, () => {
+      updateRows(list, rowsOf(shown, now.conversation, members), (node) => {
+        bindRequests(ctx, node, answered);
+        bindFiles(ctx, node, status);
+        bindDone(node);
+      });
+      if (!fresh.length) return;
+      if (missed) {
+        main.querySelector("[data-earlier]")?.remove();
+        list.insertAdjacentHTML("beforebegin", earlierThan(shown[0].seq));
+      }
+      list.hidden = false;
+      main.querySelector("[data-no-messages]")?.remove();
+      const others = [...new Set(fresh.filter((m) => m.author !== me.id).map((m) => m.author_name))];
+      if (others.length) status(t("communication.came_in", { names: others.join(", ") }));
+    });
+    if (!fresh.length) return;
+    if (unseen) return;
+    unseen = true;
+    whenHere(() => { unseen = false; if (list.isConnected) markRead(shown); });
+  };
+  open = { list, refresh };
 }
 
+/** Resolves to what keeps an open conversation up to date (app.js), or null for the list. */
 export async function showConversations(ctx) {
   await Promise.all(["bell", "flag", ...REQUEST_ICONS].map(ctx.loadIcon));
   const id = conversationFromHash();
-  if (id) return showConversation(ctx, id);
-  return showList(ctx);
+  if (!id) {
+    await showList(ctx);
+    return null;
+  }
+  await showConversation(ctx, id);
+  // An answer draws the page again, so always the newest one.
+  return { connected: () => Boolean(open?.list.isConnected), refresh: (quietly) => open.refresh(quietly) };
 }

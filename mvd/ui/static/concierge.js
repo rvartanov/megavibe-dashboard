@@ -8,6 +8,7 @@ import { formatDay } from "/static/ds/js/i18n.js";
 import { aiBlock, bindAi, loadAi, lookForAnswer } from "/static/concierge_ai.js";
 import { bindCaseClose, casesSection, loadCases } from "/static/cases.js";
 import { bindProposals, proposalRow } from "/static/proposals.js";
+import { inPlace, keepRows, updateRows, whenInFront } from "/static/thread_rows.js";
 import { bindReading, bindVoice } from "/static/voice.js";
 import { CONCIERGE_DRAFT, draftOf, dropDraft, keepDraft } from "/static/page_person.js";
 
@@ -214,6 +215,30 @@ function messageRow(ctx, thread, m) {
   return `<li class="${m.from_concierge ? "" : "mvd-mine"}"><span class="ds-muted">${mark}${esc(who)} · ${esc(formatDay(m.created_at))}</span><br><span class="mvd-conv-text"${m.from_concierge ? " data-aloud" : ""}>${m.from_concierge ? conciergeText(m.text) : esc(m.text)}</span>${madeBy(ctx.t, m)}</li>`;
 }
 
+const rowsOf = (ctx, thread, messages) => messages.map((m, at) => ({ key: m.id ?? at, html: messageRow(ctx, thread, m) }));
+
+function drawMessages(ctx, now, read = ctx.json) {
+  updateRows(ctx.main.querySelector(".mvd-thread"), rowsOf(ctx, now.thread, now.messages), (node) => bindReading(ctx, node, read));
+}
+
+// Closed (or opened again) elsewhere. What somebody is writing stays to be copied, and cannot be
+// sent. An empty form goes at once: nothing can be typed in it while the page is read again.
+async function turned(ctx, now, read = ctx.json) {
+  const form = ctx.main.querySelector(".mvd-concierge-reply");
+  if (!form) return showThread(ctx, now.thread.id, read);
+  drawMessages(ctx, now, read);
+  if (!form.elements.text.value.trim()) {
+    form.remove();
+    return showThread(ctx, now.thread.id, read);
+  }
+  for (const button of form.querySelectorAll(".mvd-form-actions button")) button.disabled = true;
+  ctx.main.querySelector("#concierge-status").textContent = ctx.t("concierge.page.closed_typed");
+  return null;
+}
+
+// The thread on the page: { list, refresh(json) }.
+let open = null;
+
 // The AI works on it: once there is an answer, only the messages are drawn again, so what the
 // person is typing or saying meanwhile stays. One look at a time per page view.
 let waitingFor = null;
@@ -221,22 +246,21 @@ async function waitForAnswer(ctx, id, had) {
   const me = (waitingFor = {});
   const now = await lookForAnswer(ctx.json, id, had, () => waitingFor === me && onView(id));
   if (now === null || waitingFor !== me) return;
-  if (now.thread.closed) return showThread(ctx, id);
-  const log = ctx.main.querySelector(".mvd-thread");
-  log.innerHTML = now.messages.map((m) => messageRow(ctx, now.thread, m)).join("");
-  bindReading(ctx, log);
+  if (now.thread.closed) return turned(ctx, now);
+  drawMessages(ctx, now);
   const line = ctx.main.querySelector("[data-answering]");
   if (line) line.textContent = ctx.t(now.messages.length > had ? "concierge.page.ai.answered" : "concierge.page.waiting");
 }
 
-async function showThread(ctx, id) {
+// read: another reader when the page draws itself again, so that does not count as the person.
+async function showThread(ctx, id, read = ctx.json) {
   const { main, t, json } = ctx;
-  const { thread, messages, answering } = await json(`${API}/${encodeURIComponent(id)}`);
+  const [{ thread, messages, answering }, me] = await Promise.all([read(`${API}/${encodeURIComponent(id)}`), read("/api/core/me")]);
   if (!onView(id)) return false;
   const waiting = answering
     ? `<p class="ds-callout ds-callout--info" role="status" data-answering>${esc(t("concierge.page.ai.answering"))}</p>`
     : !thread.closed && thread.unread_by_concierge > 0
-    ? `<p class="ds-callout ds-callout--info">${esc(t("concierge.page.waiting"))}</p>` : "";
+    ? `<p class="ds-callout ds-callout--info" data-waits>${esc(t("concierge.page.waiting"))}</p>` : "";
   const form = thread.closed ? `<p class="ds-muted">${esc(t("concierge.page.closed"))}</p>` : `<form class="mvd-concierge-reply">
       <label class="ds-field"><span class="ds-label">${esc(t("concierge.page.reply"))}</span>
       <textarea class="ds-textarea" name="text" rows="3" maxlength="16000" required></textarea></label>
@@ -248,8 +272,36 @@ async function showThread(ctx, id) {
     ${waiting}<p id="concierge-status" role="status"></p>${form}`;
   keptDraft(main, ".mvd-concierge-reply");
   bindVoice(ctx, main.querySelector(".mvd-concierge-reply"));
-  bindReading(ctx, main.querySelector(".mvd-thread"));
+  bindReading(ctx, main.querySelector(".mvd-thread"), read);
   const status = (text) => { if (onView(id)) main.querySelector("#concierge-status").textContent = text; };
+  const list = main.querySelector(".mvd-thread");
+  keepRows(list, rowsOf(ctx, thread, messages));
+  let had = messages.length;
+  // Reading it counts as seen, so it is read once this window is in front.
+  let later = false; // it waits for this window
+  const refresh = (quietly) => {
+    if (later) return null;
+    later = !document.hasFocus();
+    return whenInFront(() => { later = false; return look(quietly); });
+  };
+  const look = async (quietly) => {
+    if (!list.isConnected) return;
+    const now = await quietly(`${API}/${encodeURIComponent(id)}`);
+    if (!list.isConnected) return;
+    if (now.thread.closed !== thread.closed) {
+      await turned(ctx, now, quietly);
+      return;
+    }
+    inPlace(main.querySelector(".mvd-concierge-reply"), () => {
+      drawMessages(ctx, now, quietly);
+      const others = [...new Set(now.messages.slice(had).filter((m) => m.from_concierge || m.author !== me.id)
+        .map((m) => (m.from_concierge ? t("concierge.title") : thread.principal_name)))];
+      had = now.messages.length;
+      if (others.length) status(t("communication.came_in", { names: others.join(", ") }));
+      if (!now.thread.unread_by_concierge) main.querySelector("[data-waits]")?.remove();
+    });
+  };
+  open = { list, refresh };
   if (answering) waitForAnswer(ctx, id, messages.length);
   if (askedIn === id) status(t("concierge.page.sent_question"));
   askedIn = "";
@@ -280,9 +332,14 @@ async function showThread(ctx, id) {
   });
 }
 
+/** Resolves to what keeps an open thread up to date (app.js), or null for the lists. */
 export async function showConcierge(ctx) {
   await Promise.all(["bell", "clock", "circle-check", "key-round"].map(ctx.loadIcon));
   const id = threadFromHash();
-  if (id) return showThread(ctx, id);
-  return showList(ctx);
+  if (!id) {
+    await showList(ctx);
+    return null;
+  }
+  await showThread(ctx, id);
+  return { connected: () => Boolean(open?.list.isConnected), refresh: (quietly) => open.refresh(quietly) };
 }

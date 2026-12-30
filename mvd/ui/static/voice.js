@@ -334,12 +334,13 @@ function aloudError(t, error, name) {
 }
 
 /** Gives each answer in ``list`` (an element with ``data-aloud``) a button that reads it, with a
- * voice on the device or, for who may and after a yes, with the provider from Settings. */
-export async function bindReading({ t, json }, list) {
+ * voice on the device or, for who may and after a yes, with the provider from Settings. ``look``
+ * reads whether there is one: another reader when the page does this by itself. */
+export async function bindReading({ t, json }, list, look = json) {
   // Drawn again while reading: the button that stops it is gone, so it stops here.
   if (reading && !reading.button.isConnected) stopReading();
   if (!list) return;
-  const state = await json(API).catch(() => null);
+  const state = await look(API).catch(() => null);
   let there = window.AudioContext ? state?.aloud || null : null;
   const bind = (words) => {
     words.dataset.bound = "1";
