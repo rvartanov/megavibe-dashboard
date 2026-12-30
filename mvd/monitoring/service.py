@@ -1019,10 +1019,10 @@ class Service:
         domain received them, so a source cannot flood the store or speed up the incident
         rules by choosing its own dates."""
         spacing = max(MIN_PUSH_SPACING, check.interval_seconds // 10)
-        last = self.ledger.last_received(check.id)
+        now = self.now()
+        last = self.ledger.last_received(check.id, now - timedelta(seconds=spacing), now)
         if last is None:
             return
-        now = self.now()
         due = last + timedelta(seconds=spacing)
         if now < due:
             wait = max(1, math.ceil((due - now).total_seconds()))

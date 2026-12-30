@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import smtplib
 import ssl
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 from email.message import EmailMessage
@@ -810,3 +811,60 @@ def test_closed_incidents_come_by_when_they_ended(ledger: Ledger) -> None:
     ledger.close_incident("b.http", T0 + timedelta(hours=2), by="monitoring", reason="recovered")
     ledger.close_incident("a.http", T0 + timedelta(days=3), by="monitoring", reason="recovered")
     assert ledger.incidents("closed", 1)[0].id == long
+
+
+# -- a month of measurements, and a clock that jumped ---------------------------------------
+
+
+def steps(ledger: Ledger, ask: Callable[[], object]) -> int:
+    """How much work the database has with ``ask``, in thousands of its own steps."""
+    count = 0
+
+    def tick() -> int:
+        nonlocal count
+        count += 1
+        return 0
+
+    with ledger._store.reading() as conn:
+        conn.set_progress_handler(tick, 1000)
+    ask()
+    with ledger._store.reading() as conn:
+        conn.set_progress_handler(None, 0)
+    return count
+
+
+def test_a_month_of_measurements_is_not_read_for_every_report(ledger: Ledger) -> None:
+    rows = 5000
+    times = [(T0 - timedelta(minutes=rows - n)).isoformat() for n in range(rows)]
+    with ledger._store.transaction() as conn:
+        conn.executemany(
+            "INSERT INTO monitoring_observation"
+            " (check_id, observed_at, status, body, generated, received_at)"
+            " VALUES (?, ?, 'healthy', '{}', 0, ?)",
+            [(check, at, at) for at in times for check in ("a", "b")],
+        )
+    found: list[object] = []
+
+    def ask() -> None:
+        found.append(ledger.last_received("a", T0 - timedelta(seconds=90), T0))
+        found.append(ledger.last_received("a", T0 - timedelta(seconds=30), T0))
+        ago, minute = T0 - timedelta(days=1), timedelta(minutes=1)
+        found.append(ledger.silent_at("a", ago, minute, minute / 2))
+        found.append(ledger.prune(T0 - timedelta(minutes=rows - 2)))
+
+    assert steps(ledger, ask) < 10
+    assert found == [T0 - timedelta(minutes=1), None, False, 4]
+
+
+def test_prune_drops_the_old_rows_of_every_check(ledger: Ledger) -> None:
+    for check in ("a", "b", "c"):
+        for days in (40, 35, 1) if check != "c" else (40, 35):
+            ledger.add_observation(check, obs(Status.HEALTHY, T0 - timedelta(days=days)))
+    assert ledger.prune(T0 - timedelta(days=30)) == 5
+    kept = {check: ledger.latest(check) for check in ("a", "b", "c")}
+    assert {c: (T0 - o.observed_at).days for c, o in kept.items() if o} == {"a": 1, "b": 1, "c": 35}
+    assert ledger.prune(T0) == 0
+
+
+def test_an_empty_history_can_be_pruned(ledger: Ledger) -> None:
+    assert ledger.prune(T0) == 0

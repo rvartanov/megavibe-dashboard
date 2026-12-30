@@ -410,38 +410,47 @@ class Ledger:
             ).fetchone()
         return bool(row[0])
 
-    def last_received(self, check_id: str) -> datetime | None:
-        """When the domain last received a pushed (not generated) observation of a check."""
+    def last_received(self, check_id: str, since: datetime, now: datetime) -> datetime | None:
+        """When the domain last received an observation of a check, if that was after ``since``.
+
+        Read backwards from the newest row to the first one received before ``since``: this is
+        asked for every report, and a check keeps a month of rows."""
         with self._store.reading() as conn:
             row = conn.execute(
-                "SELECT COALESCE(received_at, observed_at) AS at FROM monitoring_observation"
-                " WHERE check_id = ? AND generated = 0 ORDER BY at DESC LIMIT 1",
-                (check_id,),
+                "SELECT MAX(received_at) FROM monitoring_observation WHERE +check_id = :check"
+                " AND generated = 0 AND received_at > :since AND received_at <= :now"
+                " AND id > COALESCE((SELECT id FROM monitoring_observation"
+                " WHERE received_at <= :since ORDER BY id DESC LIMIT 1), 0)",
+                {"check": check_id, "since": ts(since), "now": ts(now)},
             ).fetchone()
-        return None if row is None else datetime.fromisoformat(row[0])
+        return None if row[0] is None else datetime.fromisoformat(row[0])
 
     def silent_at(
         self, check_id: str, at: datetime, silence: timedelta, distance: timedelta
     ) -> bool:
         """Whether ``at`` lies between two received observations more than ``silence`` apart,
         with no measurement within ``distance`` of it."""
+        received = (
+            "SELECT observed_at FROM monitoring_observation WHERE check_id = ?"
+            " AND generated = 0 AND received_at IS NOT NULL AND observed_at"
+        )
         with self._store.reading() as conn:
-            before, after, near = conn.execute(
-                "SELECT MAX(CASE WHEN received_at IS NOT NULL AND observed_at <= :at"
-                " THEN observed_at END), MIN(CASE WHEN received_at IS NOT NULL"
-                " AND observed_at > :at THEN observed_at END),"
-                " COALESCE(SUM(observed_at > :from AND observed_at < :to), 0)"
-                " FROM monitoring_observation WHERE check_id = :check AND generated = 0",
-                {
-                    "check": check_id,
-                    "at": ts(at),
-                    "from": ts(at - distance),
-                    "to": ts(at + distance),
-                },
+            near = conn.execute(
+                "SELECT 1 FROM monitoring_observation WHERE check_id = ? AND generated = 0"
+                " AND observed_at > ? AND observed_at < ? LIMIT 1",
+                (check_id, ts(at - distance), ts(at + distance)),
             ).fetchone()
-        if before is None or after is None or near:
+            if near is not None:
+                return False
+            before = conn.execute(
+                received + " <= ? ORDER BY observed_at DESC LIMIT 1", (check_id, ts(at))
+            ).fetchone()
+            after = conn.execute(
+                received + " > ? ORDER BY observed_at LIMIT 1", (check_id, ts(at))
+            ).fetchone()
+        if before is None or after is None:
             return False
-        return datetime.fromisoformat(after) - datetime.fromisoformat(before) > silence
+        return datetime.fromisoformat(after[0]) - datetime.fromisoformat(before[0]) > silence
 
     def state(self, check_id: str) -> CheckState:
         with self._store.reading() as conn:
@@ -583,11 +592,19 @@ class Ledger:
         """Drop observations older than ``before``, but always keep the latest per check."""
         with self._store.transaction() as conn:
             cursor = conn.execute(
+                # Per check, along the index on its time: this runs every minute, and all rows
+                # together are millions.
+                "DELETE FROM monitoring_observation WHERE id IN ("
+                "WITH RECURSIVE known (check_id) AS ("
+                " SELECT MIN(check_id) FROM monitoring_observation UNION ALL"
+                " SELECT (SELECT MIN(check_id) FROM monitoring_observation"
+                " WHERE check_id > known.check_id) FROM known WHERE known.check_id IS NOT NULL)"
+                " SELECT old.id FROM known CROSS JOIN monitoring_observation AS old"
+                " ON old.check_id = known.check_id AND old.observed_at < ?"
                 # Newest by its own time: a late result is stored after a newer one.
-                "DELETE FROM monitoring_observation AS old WHERE observed_at < ? AND EXISTS"
-                " (SELECT 1 FROM monitoring_observation AS newer"
+                " WHERE EXISTS (SELECT 1 FROM monitoring_observation AS newer"
                 " WHERE newer.check_id = old.check_id"
-                " AND (newer.observed_at, newer.id) > (old.observed_at, old.id))",
+                " AND (newer.observed_at, newer.id) > (old.observed_at, old.id)))",
                 (ts(before),),
             )
             return int(cursor.rowcount)
