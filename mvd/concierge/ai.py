@@ -236,7 +236,9 @@ KEY_CODES = (
     BOTH_FAILED,
 )
 # Of these, what somebody can put right without another key or model: asked again after a while.
-PUT_RIGHT = ("no_program", "no_chat", "provider_unreachable")
+PUT_RIGHT = ("no_program", "no_chat", "provider_unreachable", BOTH_FAILED)
+# Of these, what the month and its limit go before.
+PASSES = ("provider_unreachable", "provider_limit", BOTH_FAILED)
 KEY_AGAIN = timedelta(minutes=5)
 
 
@@ -455,21 +457,29 @@ class Ai:
             return "stopped"
         if self.missing():
             return "not_set_up"
-        if (code := self.key_code()) in KEY_CODES:
-            return code
         if self.agent() is None:
             return "starting" if agent_id(self._core) is None else "no_role"
-        # Not even the smallest request fits any more.
+        code = self.key_code()
+        if code in KEY_CODES and code not in PASSES:
+            return code
+        return self._short(self.choice()) or (code if code in PASSES else "ready")
+
+    def _short(self, choice: Choice) -> str:
+        """``limit`` or ``little`` when not even the smallest request fits any more."""
         room = self.limit() - self.spent()
-        if max(room, 0) >= self.port.most(self.choice(), 1):
-            return "ready"
+        if max(room, 0) >= self.port.most(choice, 1):
+            return ""
         return "limit" if room <= 0 else "little"
 
     def shown(self) -> str:
-        """The state for people: ``on_fallback`` when the first choice cannot and that one can."""
+        """The state for people: ``on_fallback`` when the first choice cannot and the questions
+        of everybody go to that one."""
         state = self.state()
         taken = ("key_refused", "sign_in_refused", "signed_out", "provider_limit", *PUT_RIGHT)
-        return "on_fallback" if state in taken and self.fallback() else state
+        second = self.fallback() if state in taken and state != BOTH_FAILED else None
+        if second is None or second.person:
+            return state
+        return self._short(second.choice) or "on_fallback"
 
     def status(self) -> TopicStatus:
         state = self.shown()
@@ -531,9 +541,10 @@ class Ai:
 
     def fallback_said(self, about: str, why: str, code: str) -> None:
         """What a request to the fallback says: ``why`` the first choice could not, and ``code``
-        why the fallback could not either, or empty when it answered."""
-        if self._still(about) and (code or self._kept(about) == BOTH_FAILED):
-            self._keep_key(about, BOTH_FAILED if code else why if why in KEY_CODES else "")
+        why the fallback could not either, or empty when it answered. A first choice that was
+        only busy is no reason to say anything."""
+        if why in KEY_CODES and self._still(about) and (code or self._kept(about) == BOTH_FAILED):
+            self._keep_key(about, BOTH_FAILED if code else why)
 
     def _still(self, about: str) -> bool:
         """Whether this key and model are the ones in use. Turned off meanwhile, what was found

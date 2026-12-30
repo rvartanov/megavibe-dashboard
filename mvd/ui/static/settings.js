@@ -681,7 +681,7 @@ export async function showSettings(ctx) {
         if (!code) continue;
         const people = field.dataset.kind === "people";
         const empty = people && !changes[field.dataset.key]?.length;
-        say(field, empty ? "settings.people.pick" : people && code === "invalid" ? "settings.people.refused" : code === "invalid" && /^ai\..*address$/.test(field.dataset.key) ? "settings.error.address" : REFUSED[code] || "settings.error.locked");
+        say(field, empty ? "settings.people.pick" : people && code === "invalid" ? "settings.people.refused" : code === "invalid" && /^ai\..*address$/.test(field.dataset.key) ? (field.dataset.key === "ai.muse.address" ? "settings.error.address_https" : "settings.error.address") : REFUSED[code] || "settings.error.locked");
         const input = field.querySelector("input, select");
         input?.setAttribute("aria-invalid", "true");
         first ||= input;

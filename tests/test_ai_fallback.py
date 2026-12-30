@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -143,14 +144,46 @@ def test_both_cannot(core: Core, maintainer: Principal, fake: Callable[..., Fake
     assert runner.run_once(core)
     assert len(provider.sent) == 2
     assert _said(core, thread) == [translate("concierge.ai.both_failed", "en")]
-    line = Ai(core).status()
-    assert (line.state, line.reason) == ("problem", "settings.status.concierge.both_failed")
+    # The first one only had a fault for a moment: that is no reason to check anything.
+    assert Ai(core).status().reason == "settings.status.concierge.ready"
+    for why in ("provider_unreachable", "model_missing"):
+        fake(ModelError("key_refused", free=True), ModelError(why, free=True))
+        asked = _ask(core, person)
+        assert runner.run_once(core)
+        assert _said(core, asked) == [translate("concierge.ai.both_failed", "en")]
+        line = Ai(core).status()
+        assert (line.state, line.reason) == ("problem", "settings.status.concierge.both_failed")
     # The next one goes well at the fallback: then it is only the first choice that cannot.
     fake(ModelError("key_refused", free=True), _answer("Here."))
     other = _ask(core, person)
     assert runner.run_once(core)
     assert _said(core, other) == ["Here."]
     assert Ai(core).status().reason == "settings.status.concierge.on_fallback"
+
+
+def test_after_a_while_it_looks_again_whether_the_first_one_can(
+    core: Core, maintainer: Principal, fake: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    person = _with_fallback(core, maintainer)
+    fake(ModelError("key_refused", free=True), ModelError("provider_unreachable", free=True))
+    _ask(core, person)
+    assert runner.run_once(core)
+    monkeypatch.setattr(core.ai.port, "check", lambda _: "")
+    later = Ai(core, now=lambda: datetime.now(UTC) + timedelta(minutes=6))
+    later.check_key()
+    assert later.state() == "ready"
+
+
+def test_the_card_does_not_say_that_the_fallback_takes_over_when_it_cannot(
+    core: Core, maintainer: Principal, fake: Callable[..., Fake]
+) -> None:
+    person = _with_fallback(core, maintainer)
+    fake(ModelError("provider_limit", free=True), _answer("Here."))
+    _ask(core, person)
+    assert runner.run_once(core)
+    assert Ai(core).shown() == "on_fallback"
+    core.settings.save(MONTH, "1", "person:maintainer")  # too little for one question
+    assert Ai(core).shown() == "little"
 
 
 @pytest.mark.parametrize("code", ["provider_limit", "provider_unreachable"])
