@@ -1,6 +1,7 @@
 // What the Agents, People and Roles pages share: who may do what, when someone was last seen,
 // credentials that are shown once, and one way to say what went wrong. Plain ES module, no
 // build step. Every text goes through ctx.t, every interpolation through esc().
+import { refusalReason } from "/static/refusals.js";
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 import { agentShown, loadDisplayNames, roleShown } from "/static/actor.js";
@@ -51,7 +52,7 @@ export function errorText(ctx, error) {
   const known = code ? ctx.t(`access.error.${code}`) : "";
   if (known && known !== `access.error.${code}`) return known;
   if (error?.status === 403) return ctx.t("access.error.forbidden");
-  if (error?.status === 400 && typeof error.detail === "string") return ctx.t("access.error.refused", { reason: error.detail });
+  if (error?.status === 400 && typeof error.detail === "string") return ctx.t("access.error.refused", { reason: refusalReason(ctx, error.detail) });
   return ctx.t("access.error.generic");
 }
 

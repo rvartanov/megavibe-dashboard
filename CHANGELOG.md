@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Why MVD refused something about rights, people, agents, connecting or services is now said in the language of the page. On a Dutch page that reason was in English.
+- Waarom MVD iets weigert bij rechten, mensen, agents, verbinden of diensten, staat nu in de taal van de pagina. Op een Nederlandse pagina stond die reden in het Engels.
 - Cases about a machine that was removed, or about the certificate of a name it no longer serves, close by themselves. They stayed open for good.
 - Zaken over een verwijderde machine, of over het certificaat van een naam die zij niet meer bedient, sluiten vanzelf. Ze bleven voorgoed open.
 - A mail that the mail server accepted is no longer sent again when only closing the connection goes wrong.

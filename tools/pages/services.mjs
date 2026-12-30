@@ -45,6 +45,18 @@ try {
   await service.getByText(/Still works until .*2030/).waitFor();
   if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/services.png`, fullPage: true });
 
+  // Why the server refused, in the language of the page; a sentence that is new here stays as it is.
+  const said = await page.evaluate(async () => {
+    const { refusalReason } = await import("/static/refusals.js");
+    const nl = await (await fetch("/static/i18n/nl.json")).json();
+    const t = (key, values = {}) => Object.entries(values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), nl[key]);
+    return ["unknown role", "invalid name: 'My Name'", "you cannot grant what you do not hold: tasks.*", "something (new)"].map((one) => refusalReason({ t }, one));
+  });
+  assert.equal(said[0], "deze rol bestaat niet meer.");
+  assert.ok(said[1].startsWith("de naam My Name kan niet."), said[1]);
+  assert.equal(said[2], "je hebt dit recht zelf niet: tasks.*.");
+  assert.equal(said[3], "something (new)");
+
   assert.deepEqual(problems, []);
   console.log(`${name}: a service says what an app needs.`);
 } finally {
