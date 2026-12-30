@@ -1587,12 +1587,15 @@ def router(core: Core) -> APIRouter:
         )
         return {"id": token_id, "token": token}
 
-    def presented_token(request: Request) -> tuple[str, Principal]:
-        """The bearer token of this request and its principal; 401 otherwise."""
+    def bearer_token(request: Request) -> tuple[str, Principal] | None:
         scheme, _, token = (request.headers.get("authorization") or "").partition(" ")
-        found = (
+        return (
             core.identities.lookup(token.strip()) if scheme.lower() == "bearer" and token else None
         )
+
+    def presented_token(request: Request) -> tuple[str, Principal]:
+        """The bearer token of this request and its principal; 401 otherwise."""
+        found = bearer_token(request)
         if found is None:
             refuse_if_throttled(request)
             audit_failed_auth(request, "bearer")
@@ -1658,11 +1661,13 @@ def router(core: Core) -> APIRouter:
         }
 
     @api.delete("/tokens/{token_id}")
-    def revoke_token(token_id: str, who: CallerDep) -> dict[str, bool]:
+    def revoke_token(token_id: str, who: CallerDep, request: Request) -> dict[str, bool]:
         owner = core.identities.token_owner(token_id) or "unknown"
-        # Revoking your own token needs no grant: anyone may switch their own key off.
+        # Revoking your own token needs no grant: anyone may switch their own key off. A narrowed
+        # token does that with itself only; for the others it stays as narrow as it is.
         action_scope = f"principal:{owner}"
-        if owner == who.id:
+        itself = bearer_token(request) if who.restriction is not None else None
+        if owner == who.id and (who.restriction is None or (itself and itself[0] == token_id)):
             if core.passkeys.owns_token(token_id):
                 core.audit.append(
                     who.actor, "core.token.revoke", f"{action_scope} token={token_id}", "denied"

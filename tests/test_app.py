@@ -256,6 +256,22 @@ def test_no_token_for_another_person_or_a_stronger_agent(core: Core, client: Tes
     )
 
 
+def test_a_narrowed_token_switches_off_only_itself(core: Core, client: TestClient) -> None:
+    whole = _token(core, "person-a")
+    who = core.identities.by_name("person-a")
+    assert who is not None
+    other = core.identities.issue_token(who.id, "other")[0]
+    limit = Restriction(("tasks.task.read",), None)
+    itself, narrow = core.identities.issue_token(who.id, "narrow", restriction=limit)
+    refused = client.delete(f"/api/core/tokens/{other}", headers=_auth(narrow))
+    assert refused.status_code == 403
+    assert core.audit.entries()[-1].outcome == "denied"
+    done = client.delete(f"/api/core/tokens/{itself}", headers=_auth(narrow))
+    assert done.json() == {"revoked": True}
+    done = client.delete(f"/api/core/tokens/{other}", headers=_auth(whole))
+    assert done.json() == {"revoked": True}
+
+
 def test_tokens_can_be_listed_and_revoked(core: Core, client: TestClient) -> None:
     admin = _token(core, "admin", {"role": "admin"})
     agent = core.identities.add("agent-r", Kind.AGENT)
