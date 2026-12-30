@@ -13,6 +13,7 @@ missing tool never stops a report. Parsing is split from running a program, for 
 
 from __future__ import annotations
 
+import http.client
 import json
 import socket
 import ssl
@@ -40,7 +41,12 @@ def said(argv: list[str]) -> str | None:
 def _done(argv: list[str]) -> subprocess.CompletedProcess[str] | None:
     try:
         return subprocess.run(  # noqa: S603 - fixed argument lists, no shell
-            argv, capture_output=True, text=True, timeout=TIMEOUT, check=False
+            argv,
+            capture_output=True,
+            text=True,
+            errors="replace",  # a name can be cut in the middle of a character
+            timeout=TIMEOUT,
+            check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -56,7 +62,7 @@ def caddy_config(admin: str) -> dict[str, Any] | None:
     try:
         with urllib.request.urlopen(admin.rstrip("/") + "/config/", timeout=TIMEOUT) as answer:  # noqa: S310
             body = json.loads(answer.read(4 * 1024 * 1024))
-    except (OSError, ValueError):
+    except (OSError, ValueError, http.client.HTTPException):
         return None
     return body if isinstance(body, dict) else None
 

@@ -18,7 +18,8 @@ One apply, in order:
 When step 3, 4 or 5 fails the old file goes back (or the new one is removed when there was
 none) and Caddy is reloaded with it, then the failure is reported; MVD pauses changes to the
 machine until a person resumes them. A revision that failed is not tried again by this
-process; a restart tries it once more. A file already on disk with the desired revision (an
+process; a restart tries it once more. A file that cannot be written (a full disk) is such a
+failure too, so the agent goes on reporting. A file already on disk with the desired revision (an
 earlier run may have stopped halfway) is validated, reloaded and checked before it counts.
 """
 
@@ -54,7 +55,12 @@ def run_program(argv: list[str]) -> tuple[int, str]:
     """Run a fixed argument list (no shell); the exit code and the last output."""
     try:
         done = subprocess.run(  # noqa: S603 - fixed argument lists, no shell
-            argv, capture_output=True, text=True, timeout=TIMEOUT, check=False
+            argv,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=TIMEOUT,
+            check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return 127, type(exc).__name__
@@ -87,7 +93,7 @@ class Applier:
 
     def _read(self) -> str | None:
         try:
-            return self.managed.read_text(encoding="utf-8")
+            return self.managed.read_text(encoding="utf-8", errors="replace")
         except FileNotFoundError:
             return None
 
@@ -158,6 +164,14 @@ class Applier:
             return None
         if revision in self.failed or (revision == self.reported):
             return None
+        try:
+            return self._put(revision, text, routes)
+        except OSError:  # a full disk, or a folder that became read-only
+            return self._done(revision, routes, "apply_failed")
+
+    def _put(
+        self, revision: int, text: str, routes: list[dict[str, Any]]
+    ) -> tuple[int, bool, str | None] | None:
         old = self._read()
         current = revision_of(old)
         if old is not None and current is None:

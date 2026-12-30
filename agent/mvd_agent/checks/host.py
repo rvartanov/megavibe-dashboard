@@ -102,6 +102,7 @@ def _systemctl(*args: str) -> str | None:
             ["systemctl", *args],  # noqa: S607 - found on the path of the agent's unit
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=SYSTEMCTL_TIMEOUT,
             check=False,
             env={**os.environ, "LC_ALL": "C", "SYSTEMD_COLORS": "0"},

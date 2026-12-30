@@ -309,6 +309,10 @@ def report(args: argparse.Namespace) -> int:
                 if not measured:
                     rounds.again()
                 rounds.undelivered()
+        except Exception as exc:  # one bad round never ends the agent
+            if args.once:
+                raise
+            print(f"mvd-agent: {type(exc).__name__}", file=sys.stderr, flush=True)
         _sleep(args.interval)
 
 
