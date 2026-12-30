@@ -702,8 +702,8 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
         for topic, part in found.items():
             if part["untold"]:
                 news = {"machine": name, **part["untold"][0], "count": part["new"]}
-                core.events.publish(f"system.{topic}.new", who.actor, news)
-                seen_before.told(name, part["untold"])
+                if not core.events.publish(f"system.{topic}.new", who.actor, news).failed:
+                    seen_before.told(name, part["untold"])  # otherwise with the next report
             elif part["cleared"]:
                 core.events.publish(f"system.{topic}.settled", who.actor, {"machine": name})
         return done
