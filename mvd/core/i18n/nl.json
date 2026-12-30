@@ -2524,7 +2524,7 @@
   "services.empty": "Nog geen diensten. Voeg er een toe om die hier een plek te geven en, als je wilt, inloggen via MVD.",
   "services.empty_read": "Nog geen diensten.",
   "services.enable": "Aanzetten",
-  "services.enable_hint": "Mensen kunnen weer aanmelden. Het laatste geheim werkt weer; maak een nieuw als het gelekt kan zijn.",
+  "services.enable_hint": "Mensen kunnen weer inloggen. Het laatste geheim werkt weer; maak een nieuw als het gelekt kan zijn.",
   "services.enabled": "De dienst staat aan.",
   "services.error.approval_required": "Nog niet gedaan: dit wacht op akkoord van een mens.",
   "services.error.fields": "Er is iets niet goed ingevuld. Een dienst heeft hoogstens 10 terugkeeradressen.",
