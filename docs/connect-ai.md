@@ -204,6 +204,16 @@ agents and folders, never a key: only you can read it; remove it when you are do
 is more, and with 2 when it cannot compare. A new way in and an action that a new version brings
 count as more, and say so.
 
+```bash
+mvd rights plan --data DIR --out plan.md
+```
+
+`plan` is a dry run of the next steps of [ADR 0028](adr/0028-who-roles-connections.md): it writes down
+what steps 3 to 5 would change and for whom, and marks where the maintainer has to choose. It reads
+a private copy as `list` does, changes nothing, and its file holds names too. It says what the
+decisions mean for who is there now; it is no proof of what the code of those steps does. For that,
+make the two lists above before and after each step.
+
 The list is about rights. Not in it, so a change there does not show:
 
 - rules on top of a right: what comes through a role is never handed on, an order to a machine goes

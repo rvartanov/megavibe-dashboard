@@ -2,6 +2,7 @@
 
 ``list`` writes it to a new file that only its owner can read: it holds names of people, agents
 and folders, never a key. It reads the database through a private copy and changes nothing.
+``plan`` writes down what steps 3 to 5 of ADR 0028 would change, for whom, in the same way.
 ``compare`` says what differs between two of those files and ends with 1 when anything is wider.
 """
 
@@ -11,12 +12,15 @@ import argparse
 import json
 import sqlite3
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mvd.cli_operator import EXIT_OK, EXIT_PROBLEMS, Refused, new_private_file
 from mvd.core import i18n
+
+if TYPE_CHECKING:
+    from mvd.core.rights_plan import Item
 
 EXIT_UNREADABLE = 2
 MAX_BYTES = 64 * 1024 * 1024
@@ -29,6 +33,10 @@ def add_parser(commands: Any, t: Callable[[str], str]) -> None:
     listing.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
     listing.add_argument("--out", type=Path, required=True, help=t("cli.help.rights_out"))
     listing.set_defaults(func=_list)
+    plan = sub.add_parser("plan", help=t("cli.help.rights_plan"))
+    plan.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
+    plan.add_argument("--out", type=Path, required=True, help=t("cli.help.rights_out"))
+    plan.set_defaults(func=_plan)
     compare = sub.add_parser("compare", help=t("cli.help.rights_compare"))
     compare.add_argument("before", type=Path, help=t("cli.help.rights_before"))
     compare.add_argument("after", type=Path, help=t("cli.help.rights_after"))
@@ -55,6 +63,63 @@ def _list(args: argparse.Namespace, lang: str) -> int:
         i18n.translate("cli.rights.listed", lang, count=len(found["ways"]), path=str(args.out)),
     )
     return EXIT_OK
+
+
+def _plan(args: argparse.Namespace, lang: str) -> int:
+    from mvd.app import rights_plan
+    from mvd.core.storage import StorageError
+
+    try:
+        with new_private_file(args.out, lang) as write:
+            found = rights_plan(args.data)
+            write(told(found, lang))
+    except Refused as exc:
+        print(str(exc), file=sys.stderr)
+        return EXIT_PROBLEMS
+    except (OSError, sqlite3.Error, StorageError) as exc:
+        print(i18n.translate("cli.rights.unreadable", lang, reason=str(exc)), file=sys.stderr)
+        return EXIT_UNREADABLE
+    asks = sum(item.asks for item in found)
+    print(i18n.translate("cli.plan.written", lang, count=len(found), asks=asks, path=str(args.out)))
+    return EXIT_OK
+
+
+def told(found: Sequence[Item], lang: str) -> str:
+    """The dry run as text: per step what changes, one heading for each kind."""
+
+    def t(key: str, **params: object) -> str:
+        return i18n.translate(key, lang, **params)
+
+    text = [t("cli.plan.title"), "", t("cli.plan.about")]
+    for step in (3, 4, 5):
+        text += ["", f"## {t(f'cli.plan.step.{step}')}"]
+        mine = [item for item in found if item.step == step]
+        if not mine:
+            text += ["", t("cli.plan.nothing")]
+        for kind in dict.fromkeys(item.kind for item in mine):
+            some = [item for item in mine if item.kind == kind]
+            mark = t("cli.plan.asks") if any(item.asks for item in some) else ""
+            text += ["", f"### {t(f'cli.plan.kind.{kind}', count=len(some))}{mark}", ""]
+            text += [t(f"cli.plan.why.{kind}"), ""]
+            for item in some:
+                more = t(f"cli.plan.values.{kind}", **item.values) if item.values else ""
+                text.append(f"- {item.name}{more}")
+                text += [f"  - {_line(line, t)}" for line in item.lines]
+    return "\n".join(text)
+
+
+def _line(line: Mapping[str, Any], t: Callable[..., str]) -> str:
+    if "before" in line:
+        return t(
+            "cli.plan.line",
+            action=line["action"],
+            place=line["place"] or t("cli.rights.everywhere"),
+            before=t(f"cli.rights.mode.{line['before']}"),
+            after=t(f"cli.rights.mode.{line['after']}"),
+        )
+    if "way" in line:
+        return f"{t('cli.rights.way.' + line['way'])}: {line['label']}"
+    return str(line.get("action") or line["name"])
 
 
 def _read(path: Path) -> Any:

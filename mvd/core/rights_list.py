@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -269,13 +269,15 @@ def differences(before: Any, after: Any) -> list[Difference]:
     found: dict[tuple[str, ...], Difference] = {}
     for when in dict.fromkeys(["", PEOPLE, *old, *new]):
         # A role that is on in one of the two lists, or not there, is counted there already.
-        for d in _between(old.get(when, old[PEOPLE]), new.get(when, new[PEOPLE]), known):
+        for d in between(old.get(when, old[PEOPLE]), new.get(when, new[PEOPLE]), known):
             key = (d.name, d.way, d.action, d.place, d.before, d.after)
             found.setdefault(key, replace(d, asleep=when != ""))
     return [found[key] for key in sorted(found)]
 
 
-def _between(old: Ways, new: Ways, known: set[str]) -> list[Difference]:
+def between(old: Ways, new: Ways, known: Collection[str]) -> list[Difference]:
+    """What differs, for each way in that is in one of the two; ``known``: the actions there
+    already were."""
     found = []
     for way in sorted({*old, *new}):
         was, now = old.get(way), new.get(way)

@@ -1586,6 +1586,9 @@ def _listen(core: Core) -> None:
     core.wakes.check("answer", lambda who, ref, _: requests.not_fetched(who, ref))
 
 
+# What everybody can do from step 5 of ADR 0028 on, without a right for it.
+TALKS = (READ, CREATE, WRITE)
+
 PACKAGES = (
     Part(
         "conversations",
