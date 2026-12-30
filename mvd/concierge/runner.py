@@ -610,7 +610,8 @@ def _language(core: Core, threads: Threads, place: str) -> str:
     if is_case(place) or is_task(place):
         return core.settings.text(LANGUAGE)
     person = core.identities.get(threads.get(place).principal)
-    return (language_of(core.store, person) if person else None) or DEFAULT_LANGUAGE
+    picked = language_of(core.store, person) if person else None
+    return picked or threads.language(place) or DEFAULT_LANGUAGE
 
 
 def _fields(tool: Tool) -> dict[str, Any]:

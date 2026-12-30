@@ -23,6 +23,7 @@ from typing import Literal
 from mvd.concierge.ai_schema import MIGRATIONS as AI_MIGRATIONS
 from mvd.concierge.cases import MIGRATION as CASES_MIGRATION
 from mvd.core.audit import AuditChain
+from mvd.core.i18n import LANGUAGES
 from mvd.core.identity import Principal
 from mvd.core.proposals import CONCIERGE, is_concierge
 from mvd.core.storage import Migration, Schema, Store, utc_now
@@ -356,11 +357,17 @@ class Threads:
         )
 
     def open(
-        self, who: Principal, text: str, *, instruction: bool = False, own: bool = False
+        self,
+        who: Principal,
+        text: str,
+        *,
+        instruction: bool = False,
+        own: bool = False,
+        language: str = "",
     ) -> tuple[Thread, Message]:
         """A new thread of ``who`` with its first message. ``instruction``: the caller (the
         web route) has checked that a person wrote it in a passkey session; ``own``: that they
-        wrote it in their own browser session at all."""
+        wrote it in their own browser session at all; ``language``: of the page they saw."""
         check_text(text)
         thread_id = "th_" + secrets.token_hex(8)
         # ``concierge.chat.ask`` is a read action, so core does not audit it; a new
@@ -382,6 +389,7 @@ class Threads:
             message = self._append(
                 conn, thread_id, who, text, concierge=False, instruction=instruction, own=own
             )
+            self._reads(conn, thread_id, language)
             self._record(who, thread_id, message, "thread open")
         if self._wakes is not None:
             self._wakes.wake_role(CONCIERGE)
@@ -395,8 +403,9 @@ class Threads:
         *,
         instruction: bool = False,
         own: bool = False,
+        language: str = "",
     ) -> Message:
-        """A message by the thread's own principal (``instruction``, ``own``: as for ``open``)."""
+        """A message by the thread's own principal (the rest: as for ``open``)."""
         check_text(text)
         with self._store.atomic() as conn:
             row = conn.execute(
@@ -410,10 +419,26 @@ class Threads:
             message = self._append(
                 conn, thread_id, who, text, concierge=False, instruction=instruction, own=own
             )
+            self._reads(conn, thread_id, language)
             self._record(who, thread_id, message, "message")
         if self._wakes is not None:
             self._wakes.wake_role(CONCIERGE)
         return message
+
+    @staticmethod
+    def _reads(conn: sqlite3.Connection, thread_id: str, language: str) -> None:
+        if language in LANGUAGES:
+            conn.execute(
+                "UPDATE concierge_thread SET language = ? WHERE id = ?", (language, thread_id)
+            )
+
+    def language(self, thread_id: str) -> str:
+        """Of the page the newest message was written on; empty when that is not known."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT language FROM concierge_thread WHERE id = ?", (thread_id,)
+            ).fetchone()
+        return str(row[0]) if row is not None else ""
 
     def _record(self, who: Principal, thread_id: str, message: Message, what: str) -> None:
         mark = " instruction" if message.instruction else ""

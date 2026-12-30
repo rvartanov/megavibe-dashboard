@@ -241,6 +241,9 @@ you do. Its key and address stand with the first choice's, and what goes to it i
 
 ### What it does
 
+- Its fixed words, such as why there is no answer, come in the language the person picked under
+  Account. Whoever picked none gets the language of the page they wrote their last message on; MVD
+  keeps that with the thread. A message without one, over MCP for example, leaves it as it was.
 - It answers a person's newest message in their own thread, when it was written in the browser. A
   message sent with a token gets a fixed text; one from another agent waits, as before.
 - It looks things up with the rights of the person who asks, and only what the role may see too.

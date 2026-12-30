@@ -44,6 +44,7 @@ from mvd.core.approvals import RequestContext, request_digest
 from mvd.core.context import Core
 from mvd.core.i18n import translate
 from mvd.core.identity import Kind, Principal
+from mvd.core.language import set_language
 from mvd.core.mcp import run_tool, tools_of
 from mvd.core.permissions import Mode
 from mvd.core.sessions import COOKIE
@@ -2100,3 +2101,24 @@ def test_a_conversation_behind_a_link_stays_there(
     runner.run_once(core, _later(core))
     told = json.loads(provider.sent[0]["messages"][0]["content"])
     assert told["links"] == []
+
+
+def test_it_speaks_the_language_of_the_page(
+    core: Core, maintainer: Principal, fake: Callable[..., Fake]
+) -> None:
+    _agent(core, maintainer)
+    _on(core)
+    person = _person(core, maintainer, "person-a")
+    threads = Threads(core.store, core.audit)
+    thread, _ = threads.open(person, "wat is er mis?", own=True, language="nl")
+    fake(ModelError("provider_down", free=True), ModelError("provider_down", free=True))
+    assert runner.run_once(core)
+    threads.write(person, thread.id, "and now?", own=True, language="en")
+    assert runner.run_once(core)
+    texts = [translate("concierge.ai.error.provider_down", of) for of in ("nl", "en")]
+    assert _said(core, thread.id) == texts
+    threads.write(person, thread.id, "?", own=True, language="xx")  # none that MVD has
+    assert threads.language(thread.id) == "en"
+    # What somebody picked under Account counts more than the page.
+    set_language(core.store, person, "nl")
+    assert runner._language(core, threads, thread.id) == "nl"

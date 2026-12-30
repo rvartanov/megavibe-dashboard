@@ -111,6 +111,8 @@ class Question(BaseModel):
 
 class Text(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_TEXT)
+    # Of the page: who never picked one follows the browser, and only the page knows that one.
+    language: str = Field(default="", max_length=20)
 
 
 @contextmanager
@@ -344,7 +346,7 @@ def router(core: Core) -> APIRouter:
                 core,
                 who,
                 ASK,
-                lambda: threads.open(who, body.text, **how),
+                lambda: threads.open(who, body.text, language=body.language, **how),
                 detail=f"thread open len={len(body.text)}",
             )
         return {"thread": thread.to_json(), "message": message.to_json()}
@@ -390,7 +392,11 @@ def router(core: Core) -> APIRouter:
                     who,
                     ASK,
                     lambda: threads.write(
-                        who, thread_id, body.text, **_session(core, request, who)
+                        who,
+                        thread_id,
+                        body.text,
+                        language=body.language,
+                        **_session(core, request, who),
                     ),
                     detail=detail,
                 )

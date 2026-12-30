@@ -208,4 +208,9 @@ MIGRATIONS = (
             "ALTER TABLE concierge_message ADD COLUMN moved TEXT NOT NULL DEFAULT ''",
         ),
     ),
+    Migration(
+        13,
+        "the language of the page a thread was written on",
+        ("ALTER TABLE concierge_thread ADD COLUMN language TEXT NOT NULL DEFAULT ''",),
+    ),
 )
