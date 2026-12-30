@@ -165,13 +165,16 @@ def test_after_a_while_it_looks_again_whether_the_first_one_can(
     core: Core, maintainer: Principal, fake: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     person = _with_fallback(core, maintainer)
-    fake(ModelError("key_refused", free=True), ModelError("provider_unreachable", free=True))
-    _ask(core, person)
-    assert runner.run_once(core)
     monkeypatch.setattr(core.ai.port, "check", lambda _: "")
     later = Ai(core, now=lambda: datetime.now(UTC) + timedelta(minutes=6))
-    later.check_key()
-    assert later.state() == "ready"
+    # Whether there is credit the look cannot see, so that stays until a question goes well.
+    for why, then in (("provider_limit", "both_failed"), ("provider_unreachable", "ready")):
+        fake(ModelError(why, free=True), ModelError("key_refused", free=True))
+        _ask(core, person)
+        assert runner.run_once(core)
+        assert later.state() == "both_failed"
+        later.check_key()
+        assert later.state() == then
 
 
 def test_the_card_does_not_say_that_the_fallback_takes_over_when_it_cannot(

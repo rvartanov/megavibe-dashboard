@@ -236,7 +236,7 @@ KEY_CODES = (
     BOTH_FAILED,
 )
 # Of these, what somebody can put right without another key or model: asked again after a while.
-PUT_RIGHT = ("no_program", "no_chat", "provider_unreachable", BOTH_FAILED)
+PUT_RIGHT = ("no_program", "no_chat", "provider_unreachable")
 # Of these, what the month and its limit go before.
 PASSES = ("provider_unreachable", "provider_limit", BOTH_FAILED)
 KEY_AGAIN = timedelta(minutes=5)
@@ -476,10 +476,10 @@ class Ai:
         of everybody go to that one."""
         state = self.state()
         taken = ("key_refused", "sign_in_refused", "signed_out", "provider_limit", *PUT_RIGHT)
-        second = self.fallback() if state in taken and state != BOTH_FAILED else None
+        second = self.fallback() if state in taken else None
         if second is None or second.person:
             return state
-        return self._short(second.choice) or "on_fallback"
+        return self._short(self.choice()) or self._short(second.choice) or "on_fallback"
 
     def status(self) -> TopicStatus:
         state = self.shown()
@@ -526,7 +526,7 @@ class Ai:
     def _kept(self, about: str) -> str:
         with self._core.store.reading() as conn:
             row = conn.execute("SELECT about, code FROM concierge_ai_key").fetchone()
-        return str(row[1]) if row is not None and row[0] == about else ""
+        return str(row[1]).partition(" ")[0] if row is not None and row[0] == about else ""
 
     def key_said(self, about: str, code: str) -> None:
         """What a request says about the key it was made with (``Ready.about``), unless there is
@@ -544,7 +544,7 @@ class Ai:
         why the fallback could not either, or empty when it answered. A first choice that was
         only busy is no reason to say anything."""
         if why in KEY_CODES and self._still(about) and (code or self._kept(about) == BOTH_FAILED):
-            self._keep_key(about, BOTH_FAILED if code else why)
+            self._keep_key(about, f"{BOTH_FAILED} {why}" if code else why)
 
     def _still(self, about: str) -> bool:
         """Whether this key and model are the ones in use. Turned off meanwhile, what was found
@@ -576,7 +576,8 @@ class Ai:
         with self._core.store.unit() as conn:
             row = conn.execute("SELECT about, code, checked_at FROM concierge_ai_key").fetchone()
             if row is not None and row[0] == about:
-                clear = row[1] in ("", *KEY_CODES) and row[1] not in PUT_RIGHT
+                said = str(row[1]).rpartition(" ")[2]  # of both, what the first choice said
+                clear = said in ("", *KEY_CODES) and said not in PUT_RIGHT
                 if clear or str(row[2]) > _iso(self.now() - KEY_AGAIN):
                     return
             self._keep_key(about, "asking")
