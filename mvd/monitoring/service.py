@@ -1317,6 +1317,7 @@ class Service:
                 for notice in due:
                     check = registry.checks.get(notice.check_id)
                     if check is None:
+                        complete = False  # removed since; the mail still names the problem
                         continue
                     if check.type == DEVICE:
                         # By mail only: MVD keeps every push message, and could not erase it.
