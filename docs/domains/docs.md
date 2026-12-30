@@ -152,7 +152,7 @@ A grant in mode `approve` makes a save wait for a person's approval, like every 
 | `PUT /meta` | `{"path", "owner"}`: a principal id or name, `null` for nobody |
 | `GET /search?q=&limit=` | hits with a short snippet |
 | `GET /registers` | registers with the number of entries in use |
-| `GET /registers/checks` | what needs attention |
+| `GET /registers/checks` | what needs attention; people by name only for who holds `core.principal.read`, else by id |
 | `GET /register-templates` | ready-made registers, whether each exists and may be made |
 | `GET /registers/components/order` | components in build order |
 | `GET /registers/{name}?retired=` | fields, entries and whether the caller may change them |
