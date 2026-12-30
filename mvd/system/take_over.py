@@ -85,9 +85,31 @@ def mark(conn: sqlite3.Connection, name: str, report: dict[str, Any] | None) -> 
         )
 
 
-def handwritten(conn: sqlite3.Connection, name: str, domains: Iterable[str]) -> list[str]:
-    """Which of these names a hand-written block of the machine serves, as last reported."""
+def _hosts(conn: sqlite3.Connection, name: str) -> set[str]:
+    """The hosts the machine's Caddy serves, as last reported."""
     row = conn.execute("SELECT report FROM system_machine WHERE name = ?", (name,)).fetchone()
     report = json.loads(row[0]) if row is not None and row[0] else {}
-    sites = (report.get("caddy") or {}).get("sites") or []
-    return sorted(({s["host"].lower() for s in sites} & set(domains)) - _served(conn, name))
+    return {s["host"].lower() for s in (report.get("caddy") or {}).get("sites") or []}
+
+
+def handwritten(conn: sqlite3.Connection, name: str, domains: Iterable[str]) -> list[str]:
+    """Which of these names a hand-written block of the machine serves, as last reported."""
+    return sorted((_hosts(conn, name) & set(domains)) - _served(conn, name))
+
+
+def _covers(pattern: str, domain: str) -> bool:
+    """Whether a site with this name answers for the domain: a ``*`` stands for one label."""
+    labels, wanted = pattern.split("."), domain.split(".")
+    return (
+        "*" in labels
+        and len(labels) == len(wanted)
+        and all(a in ("*", b) for a, b in zip(labels, wanted, strict=True))
+    )
+
+
+def wildcards(conn: sqlite3.Connection, name: str, domains: Iterable[str]) -> list[str]:
+    """Which wildcard sites of the machine answer for one of these names until now. Caddy lets
+    the exact name go first, so a route for it takes the name away from that site."""
+    hosts = _hosts(conn, name)
+    new = set(domains) - _served(conn, name) - hosts
+    return sorted(h for h in hosts if any(_covers(h, domain) for domain in new))

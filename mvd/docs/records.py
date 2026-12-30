@@ -111,6 +111,11 @@ class _Ops:
         dates.tell(self.core, who.actor)
         return result
 
+    def checks(self, who: Principal) -> list[dict[str, Any]]:
+        """What needs attention, with the names of people only for who may see who is here."""
+        may_name = self.core.permissions.allowed(who, "core.principal.read")
+        return self.read(who, regs.REGISTER_READ, lambda: self.registers.checks(names=may_name))
+
     def templates(self, who: Principal) -> list[dict[str, Any]]:
         """The ready-made registers, whether each exists and whether the caller may make it."""
 
@@ -255,7 +260,7 @@ def router(core: Core) -> APIRouter:
     @api.get("/registers/checks")
     def checks(who: CallerDep) -> dict[str, Any]:
         with errors():
-            return {"checks": ops.read(who, regs.REGISTER_READ, ops.registers.checks)}
+            return {"checks": ops.checks(who)}
 
     @api.get("/registers/components/order")
     def order(who: CallerDep) -> dict[str, Any]:
@@ -390,7 +395,7 @@ def tools(core: Core) -> list[Tool]:
 
     def reg_list(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         if args.get("checks") is True:
-            return {"checks": call(lambda: ops.read(who, regs.REGISTER_READ, ops.registers.checks))}
+            return {"checks": call(lambda: ops.checks(who))}
         if args.get("order") is True:
             return {"order": call(lambda: ops.read(who, regs.REGISTER_READ, ops.registers.order))}
         if args.get("templates") is True:

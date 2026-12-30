@@ -296,7 +296,7 @@ A problem is `{"detail": {"code", "message", "reason"}}`; the interface translat
 | `POST /agent/orders/claim`, `POST /agent/orders/{number}/taken`, `POST /agent/access`, `POST /agent/orders/{number}/result` | `system.agent.poll`, `system.agent.report` (the agent's own machine) |
 | `GET /machines/{name}/routes` | `system.route.read` |
 | `POST /machines/{name}/routes/preview` `{action, route, route_id, revision}` | `system.route.preview` |
-| `POST /machines/{name}/routes/apply` (+ `plan_id`, `acknowledge_public`, `acknowledge_handwritten`) | `system.route.apply`, or `system.route.rollback`; plus `system.route.publish` for a public change |
+| `POST /machines/{name}/routes/apply` (+ `plan_id`, `acknowledge_public`, `acknowledge_handwritten`, `acknowledge_wildcard`) | `system.route.apply`, or `system.route.rollback`; plus `system.route.publish` for a public change |
 | `POST /machines/{name}/routes/resume` | `system.route.apply` |
 | `GET /dns` (`?fresh=true` skips the one-minute cache) | `system.dns.read` |
 | `GET /dns/managed` | `system.dns.read` |
@@ -630,7 +630,10 @@ Caddy refuses the same name twice: keep a copy of the Caddyfile, take the name o
 approval is asked for first; change the file only after the approval. If the apply fails, put
 the block back and reload, resume the machine and go back one change before you try again. After
 a successful take-over MVD's route is the only one: put the block back before you go back a
-change or remove the route. A preview tells anyone who may make one (`system.route.preview`)
+change or remove the route. A preview names in `wildcards` the wildcard sites that answer for a new
+name until now; Caddy lets the exact name go first, so applying needs `acknowledge_wildcard` (409
+with that code), also when that site only holds the certificate, as the report does not tell. A
+preview tells anyone who may make one (`system.route.preview`)
 whether the machine serves the name they typed.
 
 **Certificates for private-network routes.** A `tailnet_https` name is not reachable from the

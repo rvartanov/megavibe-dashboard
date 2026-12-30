@@ -12,6 +12,7 @@ from files_help import FILES, MVD, Person, call, someone, upload
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
+from mvd.core.files import check_ids
 from mvd.tasks import BOARD_MANAGE, CREATE, READ, UPDATE
 
 API = "/api/tasks"
@@ -94,6 +95,37 @@ def test_the_board_decides_who_reads_and_removes(core: Core, client: TestClient)
     assert client.delete(path, headers=editor[1]).status_code == 404
     assert client.delete(path, headers=boss[1]).status_code == 200
     assert _files(client, anna, task_id)[0]["removed_by"] == "boss"
+
+
+def test_a_file_does_not_follow_a_task_to_another_board(
+    core: Core, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The task moves after the right was judged and before the file is attached."""
+    boss = someone(core, "boss", "tasks.*")
+    for board in ("open", "closed"):
+        made = {"name": board, "title": board}
+        assert client.post("/api/tasks/boards", json=made, headers=boss[1]).status_code == 201
+    helper = someone(core, "helper")
+    for action in (READ, UPDATE):
+        core.permissions.grant(
+            helper[0], by=boss[0], bootstrap=True, pattern=action, scope="board:open"
+        )
+    body = {"title": "x", "board": "open"}
+    task = client.post("/api/tasks/tasks", json=body, headers=boss[1]).json()["task"]
+    path = f"/api/tasks/tasks/{task['id']}"
+    file = upload(client, helper)
+    real = check_ids
+
+    def meanwhile(ids: object) -> Any:
+        monkeypatch.setattr("mvd.tasks.check_ids", real)
+        change = {"version": task["version"], "board": "closed"}
+        assert client.patch(path, json=change, headers=boss[1]).status_code == 200
+        return real(ids)
+
+    monkeypatch.setattr("mvd.tasks.check_ids", meanwhile)
+    answer = client.post(f"{path}/files", json={"files": [file["id"]]}, headers=helper[1])
+    assert answer.status_code == 409, answer.text
+    assert client.get(path, headers=boss[1]).json()["files"] == []
 
 
 def test_an_agent_adds_files_to_a_task(core: Core, client: TestClient) -> None:

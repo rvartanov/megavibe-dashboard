@@ -5,6 +5,8 @@
 - Zaken over een verwijderde machine, of over het certificaat van een naam die zij niet meer bedient, sluiten vanzelf. Ze bleven voorgoed open.
 - A mail that the mail server accepted is no longer sent again when only closing the connection goes wrong.
 - Een mail die de mailserver heeft aangenomen, gaat niet nog eens de deur uit als alleen het sluiten van de verbinding misgaat.
+- Three gaps closed: a machine route for a name that a wildcard site of that machine answers for now asks for a confirmation first, a file can no longer land on a task that moved to a board you may not change in the same moment, and the checks of the wiki registers show names only to who may see them.
+- Drie gaten gedicht: een route op een machine voor een naam waarop een wildcard-site van die machine antwoordt, vraagt nu eerst een bevestiging, een bestand kan niet meer terechtkomen bij een taak die op datzelfde moment naar een bord ging dat je niet mag wijzigen, en de controles van de wikiregisters tonen namen alleen aan wie die mag zien.
 - The Concierge answers in the language of the page you write on, also when you never picked one under Account. Until now it took English then.
 - De Concierge antwoordt in de taal van de pagina waarop je schrijft, ook als je bij Account nooit een taal koos. Tot nu toe nam hij dan Engels.
 - Concierge with Muse: the settings and the guide now say that the administrator of the Muse server has to add a new chat before it can be chosen.

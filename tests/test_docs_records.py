@@ -189,7 +189,7 @@ def test_checks_show_what_needs_attention_and_order_follows_dependencies(core: C
         0,
     )
     core.identities.set_active(gone.id, False)
-    problems = {(c["register"], c["key"], c["problem"]) for c in book.checks(TODAY)}
+    problems = {(c["register"], c["key"], c["problem"]) for c in book.checks(TODAY, names=True)}
     assert ("access", "left-store", "holder: left-a is not active") in problems
     assert ("access", "left-store", "review_by passed (2026-01-01)") in problems
     assert ("components", "backup", "depends_on: no component ghost") in problems
@@ -199,7 +199,10 @@ def test_checks_show_what_needs_attention_and_order_follows_dependencies(core: C
     assert ("components", "backup", f"checked_at older than 30 days ({old})") in problems
     assert ("components", "store", "no manual path (works without AI)") in problems
     # The interface words each check from the catalogues: a code and its arguments.
-    coded = {(c["key"], c["code"], tuple(sorted(c["args"].items()))) for c in book.checks(TODAY)}
+    coded = {
+        (c["key"], c["code"], tuple(sorted(c["args"].items())))
+        for c in book.checks(TODAY, names=True)
+    }
     assert ("left-store", "passed", (("day", "2026-01-01"), ("field", "review_by"))) in coded
     assert ("backup", "status", (("status", "broken"),)) in coded
     assert book.order() == ["store", "backup"]
@@ -361,6 +364,25 @@ def test_names_of_people_in_a_register_follow_the_right_to_see_people(
     ids = got["entries"][0]["data"]
     assert got["names"] == {ids["helpers"][0]: "reader-a", ids["owner"]: "keeper-a"}
     assert client.get(url, headers=_auth(reader)).json()["names"] == {}
+
+
+def test_the_checks_name_people_only_for_who_may_see_them(core: Core, client: TestClient) -> None:
+    boss = _holder(core, "boss", {"pattern": "docs.*"})
+    seer = _holder(
+        core, "seer", {"pattern": "docs.register.read"}, {"pattern": "core.principal.read"}
+    )
+    reader = _holder(core, "reader", {"pattern": "docs.register.read"})
+    gone = core.identities.add("gone-agent", Kind.AGENT)
+    fields = [{"name": "holder", "type": "participant"}]
+    assert _define(client, boss, "access", fields).status_code == 200
+    body = {"data": {"holder": gone.id}, "base_version": 0}
+    entry = f"{API}/registers/access/entries/one"
+    assert client.put(entry, json=body, headers=_auth(boss)).status_code == 200
+    core.identities.set_active(gone.id, False)
+    for token, label in ((seer, "gone-agent"), (reader, gone.id)):
+        found = client.get(f"{API}/registers/checks", headers=_auth(token)).json()["checks"]
+        assert [c["args"]["name"] for c in found] == [label]
+        assert label in found[0]["problem"]
 
 
 def test_a_grant_on_one_register_covers_only_that_register(core: Core, client: TestClient) -> None:
