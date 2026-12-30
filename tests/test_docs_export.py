@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 from collections.abc import Iterator
 from pathlib import Path
@@ -12,6 +13,7 @@ from mvd.app import build_core
 from mvd.cli import main
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
+from mvd.docs import export as export_module
 from mvd.docs.export import MANIFEST, ExportProblem, export
 from mvd.docs.log import Log
 from mvd.docs.pages import Pages
@@ -301,3 +303,27 @@ def test_a_left_temporary_name_is_neither_followed_nor_truncated(
     assert victim.read_text() == "intact"
     assert (out / ".README.md.tmp").is_symlink()
     assert not (out / "README.md").is_symlink()
+
+
+def test_an_export_that_stopped_halfway_does_not_block_the_next(
+    core: Core, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    who = fill_wiki(core)
+    out = tmp_path / "out"
+    real = export_module._write
+
+    def full(path: Path, text: str) -> bool:
+        if path.name == "start.md":
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(path, text)
+
+    monkeypatch.setattr(export_module, "_write", full)
+    with pytest.raises(OSError, match="No space"):
+        export(core, out)
+    monkeypatch.setattr(export_module, "_write", real)
+    assert (out / "services" / "backups.md").exists()
+    # The page changes before the next night: the half copy is still MVD's own.
+    Pages(core.store).write(who, "services/backups", "# Backups\n\nMoved.\n", 1)
+    export(core, out)
+    assert "Moved." in (out / "services" / "backups.md").read_text()
+    assert (out / "start.md").exists()
