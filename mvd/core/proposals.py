@@ -11,8 +11,8 @@ an entity acting as that role, or a person acting as themselves, can approve it,
 it, pass it on to a person (``escalate``), or answer it with another route. Approving
 means the action runs exactly as proposed, under the authority and mode of the one who
 approves: the decider must be allowed the action on that scope in mode ``free`` or
-``report`` (``approve`` mode, and changes to who may do what for anyone but a person,
-go to a person). The proposer then sends the same request again with header
+``report`` (``approve`` mode, and for anyone but a person every risky action, go to a
+person). The proposer then sends the same request again with header
 ``MVD-Proposal``; the decider's authority is checked again and the proposal is used in
 the same transaction as the action. Nobody decides on their own proposal or on a change
 to themselves, and every step is audited.
@@ -25,6 +25,7 @@ import sqlite3
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
+from mvd.core.actions import ActionRegistry, Risk
 from mvd.core.approvals import RequestContext, shown
 from mvd.core.identity import Kind, Principal, direct_roles, live_assignment
 from mvd.core.permissions import Holder, Mode, Permissions
@@ -104,9 +105,10 @@ def _live(expires_at: object) -> bool:
 class Proposals:
     """Proposals in one store."""
 
-    def __init__(self, store: Store, permissions: Permissions) -> None:
+    def __init__(self, store: Store, permissions: Permissions, actions: ActionRegistry) -> None:
         self._store = store
         self._permissions = permissions
+        self._actions = actions
 
     # -- filing -----------------------------------------------------------
 
@@ -258,13 +260,15 @@ class Proposals:
 
     def authority(self, decider: Principal, proposal: Proposal) -> Mode | None:
         """The mode the proposal runs in under ``decider``'s authority, or None when the
-        decider cannot approve it (not allowed, or only in mode ``approve``)."""
+        decider cannot approve it (not allowed, only in mode ``approve``, or a risky action
+        while the decider is no person: ADR 0028 decision 10)."""
         if not self._may_see(decider, proposal):
             return None
         mode = self._permissions.mode(decider, proposal.action, proposal.scope)
         if mode is None or mode is Mode.APPROVE:
             return None
-        return mode
+        risky = self._actions.get(proposal.action).risk is Risk.RISKY
+        return None if risky and decider.kind is not Kind.PERSON else mode
 
     def _may_see(self, decider: Principal, proposal: Proposal) -> bool:
         # The concierge role, or a person acting as themselves; never the proposer, never

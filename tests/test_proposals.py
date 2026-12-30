@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -11,9 +12,11 @@ from fastapi.testclient import TestClient
 from strong import make_strong, strong_headers
 
 from mvd.app import build_core, create_app
+from mvd.core.approvals import RequestContext
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.permissions import Mode
+from mvd.core.proposals import ProposalError
 
 MVD = "https://mvd.example.test"
 SESSION = "/api/core/session"
@@ -167,6 +170,30 @@ def test_a_decider_in_approve_mode_must_escalate_to_a_person(core: Core) -> None
     assert decided.status_code == 200
     done = client.post(PRINCIPALS, json=BODY, headers=_auth(token, **{"MVD-Proposal": proposal}))
     assert done.status_code == 201
+
+
+@pytest.mark.parametrize("kind", [Kind.AGENT, Kind.PERSON])
+def test_only_a_person_approves_a_risky_action(core: Core, kind: Kind) -> None:
+    admin, _ = _admin(core)
+    risky, place = "monitoring.registry.manage", "machine:made-up"
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern=risky)
+    role = core.roles.create_role("concierge", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern=risky)
+    one = core.identities.add("concierge-a", kind)
+    given = core.roles.assign(role.id, by=admin, principal=one)
+    decider = replace(one, assignment=given.id, role="concierge", roles=("concierge",))
+    agent, _ = _agent(core)
+    context = RequestContext("a" * 64, "PUT /made-up", body=b"{}")
+    filed = core.proposals.file(agent, risky, place, context)
+    assert filed is not None
+    assert core.permissions.mode(decider, risky, place) is Mode.FREE
+    if kind is Kind.PERSON:
+        assert core.proposals.decide(filed, decider, "approve").status == "approved"
+        return
+    with pytest.raises(ProposalError, match="escalate"):
+        core.proposals.decide(filed, decider, "approve")
+    assert core.proposals.decide(filed, decider, "escalate").status == "escalated"
+    assert core.proposals.decide(filed, admin, "approve").status == "approved"
 
 
 def test_rejected_and_answered_proposals_never_run(core: Core) -> None:

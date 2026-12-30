@@ -379,7 +379,7 @@ def build_core(
         credentials=sign_in,
         roles=roles,
         approvals=approvals,
-        proposals=Proposals(store, perms),
+        proposals=Proposals(store, perms, actions),
         oauth=OAuth(store, identities, oauth_fetch),
         oidc=provider,
         signouts=SignOuts(store, identities, perms, provider, trail),
