@@ -176,7 +176,7 @@ function showChosen(form) {
   const chosen = new Set([...card.querySelectorAll('[data-kind="choice"] select')].map((select) => select.value));
   for (const field of card.querySelectorAll("[data-only], [data-unless]")) {
     const { only, unless } = field.dataset;
-    field.hidden = only ? !chosen.has(only) : providerOf(field.closest("form")) === unless;
+    field.hidden = only ? !chosen.has(only) : [unless, "off"].includes(providerOf(field.closest("form")));
     // What is not shown is not asked for and not saved.
     for (const input of field.querySelectorAll("input, select")) {
       if (field.hidden && !input.disabled) { input.disabled = true; input.dataset.off = ""; }
@@ -237,7 +237,11 @@ async function fillModels(ctx, field) {
   };
   levels();
   fresh.addEventListener("change", levels);
-  said.textContent = answer.models.length ? "" : t(["no_key", "no_address"].includes(answer.why) ? "settings.model.save_first" : ["key_refused", "no_program"].includes(answer.why) ? `settings.status.concierge.${answer.why}` : "settings.model.no_list");
+  const { why } = answer;
+  const away = ["provider_unreachable", "provider_down", "provider_busy"].includes(why);
+  const text = ["no_key", "no_address"].includes(why) ? (provider === "claude_code" ? "settings.status.concierge.no_install" : "settings.model.save_first")
+    : away ? "settings.model.unreachable" : ["key_refused", "no_program"].includes(why) ? `settings.status.concierge.${why}` : "settings.model.no_list";
+  said.textContent = answer.models.length ? "" : t(text);
 }
 
 // The chats at Muse that MVD may use, by name. What was chosen stays, also when it is gone there.
@@ -265,6 +269,9 @@ async function fillChats(ctx, field) {
     select.value = now;
   }
   const why = { no_address: "sign_in_first", no_key: "sign_in_first", signed_out: "sign_in_first", only_own: "only_own", no_list: "none" };
+  // A sign-in that ended there is still kept here, and the field only knows that it is.
+  const state = field.closest("[data-topic]").querySelector("[data-made]");
+  if (answer.why === "signed_out" && state) state.textContent = t("settings.muse.state.over");
   said.textContent = names.length ? "" : t(`settings.muse.chat.${why[answer.why] || "no_list"}`);
 }
 
@@ -294,7 +301,7 @@ function fieldHtml(ctx, s, may, secrets, clears) {
     if (s.made) {
       const state = s.present ? t("settings.muse.state.in", { name: s.set_by || "?" }) : t("settings.muse.state.out");
       return `<div class="mvd-settings__field" data-key="${esc(s.key)}"${onlyFor(s)} role="group" aria-labelledby="${id}-name">
-        <p><span class="ds-label" id="${id}-name">${esc(t(s.label))}</span><br><strong>${esc(state)}</strong></p>${hint}
+        <p><span class="ds-label" id="${id}-name">${esc(t(s.label))}</span><br><strong data-made>${esc(state)}</strong></p>${hint}
         <div class="mvd-form-actions"><button class="ds-btn" type="button" data-sign-in>${esc(t(s.present ? "settings.muse.start_again" : "settings.muse.start"))}</button>
         ${s.present ? `<button class="ds-btn" type="button" data-sign-out>${esc(t("settings.muse.end"))}</button>` : ""}</div>${said}</div>`;
     }
@@ -674,7 +681,7 @@ export async function showSettings(ctx) {
         if (!code) continue;
         const people = field.dataset.kind === "people";
         const empty = people && !changes[field.dataset.key]?.length;
-        say(field, empty ? "settings.people.pick" : people && code === "invalid" ? "settings.people.refused" : REFUSED[code] || "settings.error.locked");
+        say(field, empty ? "settings.people.pick" : people && code === "invalid" ? "settings.people.refused" : code === "invalid" && /^ai\..*address$/.test(field.dataset.key) ? (field.dataset.key === "ai.muse.address" ? "settings.error.address_https" : "settings.error.address") : REFUSED[code] || "settings.error.locked");
         const input = field.querySelector("input, select");
         input?.setAttribute("aria-invalid", "true");
         first ||= input;
@@ -692,7 +699,7 @@ export async function showSettings(ctx) {
       const near = main.querySelector(`[data-topic="${CSS.escape(topic)}"] ${part}form[data-save]`);
       return { near, focus: near?.querySelector('[type="submit"]') };
     }, text, cleared);
-    const names = () => saved.map((key) => t(labels[key])).join(", ");
+    const names = () => saved.map((key) => t(labels[key]).replace(/\?$/, "")).join(", ");
     // The save is done; when the page cannot be read again, say what was saved where it stands.
     const shown = async (text) => {
       try {

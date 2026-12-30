@@ -969,6 +969,8 @@ def _halfway(said: str) -> bool:
 
 
 # When the fallback takes over (ADR 0029 decisions 12 and 13): the provider cannot, not the request.
+# How a model was chosen, at the fallback: that one cannot answer either.
+NOT_SET_RIGHT = {"model_missing", "level_needed", "level_refused"}
 TAKES_OVER = {
     "provider_unreachable",
     "provider_busy",
@@ -1203,14 +1205,28 @@ class _Work:
                     self.lost = 0 if exc.free else most
                     renumber(messages)
                 return self._ask(system, offered, messages, fixed, last=last)
+            if self._both(exc):
+                self.ai.fallback_said(self.ready.about, self._why(), exc.code)
+                raise Ended("failed", "concierge.ai.both_failed") from None
             raise Ended("failed", f"concierge.ai.error.{exc.code}") from None
         # Without a count of the provider the most it can have cost stays counted.
         if answer.cost is not None:
             self.ai.settle(cost, answer.cost, answer.input_tokens, answer.output_tokens)
         if not self.moved:
             self.ai.key_said(self.ready.about, "")
+        elif not self.ready.moved:
+            self.ai.fallback_said(self.ready.about, self._why(), "")
         self.waited = False
         return answer
+
+    def _both(self, exc: ModelError) -> bool:
+        """Whether the first choice could not, and now the fallback cannot either."""
+        cannot = exc.code in TAKES_OVER or exc.code in NOT_SET_RIGHT
+        return bool(self.moved) and not self.ready.moved and cannot
+
+    def _why(self) -> str:
+        """Why the first choice could not."""
+        return self.moved.rpartition(" ")[2]
 
     def _still_wanted(self) -> bool:
         """Whether the fallback it moved to is still the one that is chosen."""

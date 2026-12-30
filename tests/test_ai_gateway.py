@@ -309,7 +309,7 @@ def test_a_plan_with_a_bill_keeps_to_the_limits(
     layer = core.ai.port
     assert isinstance(layer, Layer)
     layer._charged[PLAN] = time.monotonic()
-    assert ai.state() == "limit"
+    assert ai.state() == "little"
     assert ai.take_case(ai.choice()) is None  # it waits, and is not used up without a look
     layer._charged.clear()
     assert ai.take_case(ai.choice()) is not None

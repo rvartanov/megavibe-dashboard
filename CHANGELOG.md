@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- The card and the page of the Concierge say what is really going on: that a provider does not answer or has no credit left, that the fallback cannot either, that too little is left of the monthly limit, and that Claude Code is not installed. The texts say per provider what it costs, and an address that does not fit says how it should look.
+- De kaart en de pagina van de Concierge zeggen wat er echt aan de hand is: dat een dienst niet antwoordt of geen tegoed meer heeft, dat de terugval ook niet kan, dat er te weinig over is van de maandlimiet, en dat Claude Code niet is geïnstalleerd. De teksten zeggen per dienst wat het kost, en bij een adres dat niet past staat hoe het wel moet.
 - The Concierge's AI is stricter about money and about doing things once: a question that may have reached Muse is never sent there again, work that began on a plan does not move to paid credit without your yes, a model of GatewaySynergy that is free by its name and sends a bill counts for the monthly limit, and another provider, model, key or side chat ends the work that was going on.
 - De AI van de Concierge is strenger met geld en met dingen maar één keer doen: een vraag die Muse misschien al heeft bereikt gaat er nooit nog eens heen, werk dat op een abonnement begon gaat niet zonder je ja naar betaald tegoed, een model van GatewaySynergy dat volgens zijn naam gratis is maar toch een rekening stuurt telt mee voor de maandgrens, en een andere dienst, sleutel, zijchat of een ander model beëindigt het werk dat bezig was.
 - The name of your side chat at Muse no longer stands in the audit log, and a slow sign-in server there cannot hold up the Concierge.

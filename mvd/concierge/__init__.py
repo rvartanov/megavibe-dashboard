@@ -191,7 +191,7 @@ def _answering(core: Core, ai: Ai, thread: Thread, messages: Sequence[Message]) 
         and datetime.now(UTC) - datetime.fromisoformat(messages[-1].created_at) < WAITS
         and person is not None
         and person.kind is Kind.PERSON
-        and ai.state() in ("ready", "limit", *KEY_CODES)
+        and ai.state() in ("ready", "limit", "little", *KEY_CODES)
     )
 
 

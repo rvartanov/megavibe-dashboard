@@ -124,7 +124,7 @@ def test_without_a_clear_answer_it_asks_again_later(
     codes += ["provider_unreachable", ""]
     now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
     Ai(core, now=lambda: now).check_key()
-    assert Ai(core).state() == "ready"  # it may well work
+    assert Ai(core).state() == "provider_unreachable"
     Ai(core, now=lambda: now + timedelta(minutes=4)).check_key()
     assert len(asked) == 1
     Ai(core, now=lambda: now + timedelta(minutes=6)).check_key()

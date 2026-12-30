@@ -221,7 +221,8 @@ LOOKS_PER_DAY = 3  # at one subject, so a check that comes and goes costs little
 # It did not get to look, through no fault of the case: it looks again.
 AGAIN = ("stopped", "server stops", "left behind")
 WARN = 0.8  # of the limit
-# A person has to change something.
+BOTH_FAILED = "both_failed"  # neither the first choice nor the fallback
+# A person has to change something, or look at the service.
 KEY_CODES = (
     "key_refused",
     "model_missing",
@@ -230,9 +231,14 @@ KEY_CODES = (
     "signed_out",
     "no_program",
     "no_chat",
+    "provider_unreachable",
+    "provider_limit",
+    BOTH_FAILED,
 )
 # Of these, what somebody can put right without another key or model: asked again after a while.
-PUT_RIGHT = ("no_program", "no_chat")
+PUT_RIGHT = ("no_program", "no_chat", "provider_unreachable")
+# Of these, what the month and its limit go before.
+PASSES = ("provider_unreachable", "provider_limit", BOTH_FAILED)
 KEY_AGAIN = timedelta(minutes=5)
 
 
@@ -360,6 +366,13 @@ class Ai:
         found = None if second is None or self.waits_for_yes(began) else self.port.source(second)
         return None if found is None or found.over else found
 
+    def _second_misses(self) -> tuple[str, ...]:
+        second = self.second()
+        if second is None:
+            return ()
+        picked = SIDE_CHAT if second.provider == MUSE else FALLBACK_MODEL
+        return self.port.missing(second.provider) + (() if second.model else (picked,))
+
     def _fallback_over(self) -> bool:
         second = self.second()
         found = None if second is None else self.port.source(second)
@@ -434,47 +447,69 @@ class Ai:
         gone), ``signed_out`` (at Muse), ``no_provider`` (nobody gives this model on the terms of
         MVD), ``sign_in_refused`` or ``no_program`` (a program on this machine, with its own
         sign-in), ``starting`` (the server makes its agent within seconds), ``no_role`` (somebody
-        took the role away), ``limit`` or ``ready``."""
+        took the role away), ``provider_unreachable``, ``provider_limit`` (no credit there) or
+        ``both_failed`` (nor could the fallback) as the last question or look at the key found,
+        ``limit`` (of the month), ``little`` (what is left of it is not enough for one question)
+        or ``ready``."""
         if not self.on():
             return "off"
         if self.stopped() is not None:
             return "stopped"
         if self.missing():
             return "not_set_up"
-        if (code := self.key_code()) in KEY_CODES:
-            return code
         if self.agent() is None:
             return "starting" if agent_id(self._core) is None else "no_role"
-        # Not even the smallest request fits any more.
+        code = self.key_code()
+        if code in KEY_CODES and code not in PASSES:
+            return code
+        return self._short(self.choice()) or (code if code in PASSES else "ready")
+
+    def _short(self, choice: Choice) -> str:
+        """``limit`` or ``little`` when not even the smallest request fits any more."""
         room = self.limit() - self.spent()
-        return "limit" if max(room, 0) < self.port.most(self.choice(), 1) else "ready"
+        if max(room, 0) >= self.port.most(choice, 1):
+            return ""
+        return "limit" if room <= 0 else "little"
+
+    def shown(self) -> str:
+        """The state for people: ``on_fallback`` when the first choice cannot and the questions
+        of everybody go to that one."""
+        state = self.state()
+        taken = ("key_refused", "sign_in_refused", "signed_out", "provider_limit", *PUT_RIGHT)
+        second = self.fallback() if state in taken else None
+        if second is None or second.person:
+            return state
+        return self._short(self.choice()) or self._short(second.choice) or "on_fallback"
 
     def status(self) -> TopicStatus:
-        state = self.state()
+        state = self.shown()
         if state == "off":
             return TopicStatus(TOPIC, "not_used", "settings.status.concierge.off")
         if state == "not_set_up":
-            return TopicStatus(
-                TOPIC, "not_set_up", "settings.status.concierge.missing", missing=self.missing()
-            )
-        if state in ("starting", "no_role", *KEY_CODES):
+            # Of Claude Code nothing on the page can put that right.
+            there = self.choice().provider != CLAUDE_CODE or not self.port.missing(CLAUDE_CODE)
+            why = f"settings.status.concierge.{'missing' if there else 'no_install'}"
+            return TopicStatus(TOPIC, "not_set_up", why, missing=self.missing())
+        if state in ("starting", "no_role", "on_fallback", *KEY_CODES):
             how = "works" if state == "starting" else "problem"
-            taken = ("key_refused", "sign_in_refused", "signed_out", *PUT_RIGHT)
-            if state in taken and self.fallback():
-                state = "on_fallback"
             return TopicStatus(TOPIC, how, f"settings.status.concierge.{state}")
         values = {"spent": dollars(self.spent()), "limit": dollars(self.limit())}
         if state == "ready" and self._core.settings.text(FALLBACK) != OFF and not self.fallback():
             why = "fallback_paid" if self.waits_for_yes() else "fallback"
             why = "fallback_same" if self._same() else why
             why = "fallback_over" if self._fallback_over() else why
-            return TopicStatus(TOPIC, "works", f"settings.status.concierge.{why}", values=values)
+            names = self._second_misses() if why == "fallback" else ()
+            return TopicStatus(
+                TOPIC, "works", f"settings.status.concierge.{why}", missing=names, values=values
+            )
         if state == "ready" and self.spent() >= WARN * self.limit():
             return TopicStatus(TOPIC, "works", "settings.status.concierge.nearly", values=values)
         if state == "ready":
             return TopicStatus(TOPIC, "works", "settings.status.concierge.ready", values=values)
-        if state == "limit":
-            return TopicStatus(TOPIC, "problem", "settings.status.concierge.limit", values=values)
+        if state in ("limit", "little"):
+            return TopicStatus(
+                TOPIC, "problem", f"settings.status.concierge.{state}", values=values
+            )
         return TopicStatus(TOPIC, "problem", "settings.status.concierge.stopped")
 
     # -- the key -----------------------------------------------------------------------
@@ -491,7 +526,7 @@ class Ai:
     def _kept(self, about: str) -> str:
         with self._core.store.reading() as conn:
             row = conn.execute("SELECT about, code FROM concierge_ai_key").fetchone()
-        return str(row[1]) if row is not None and row[0] == about else ""
+        return str(row[1]).partition(" ")[0] if row is not None and row[0] == about else ""
 
     def key_said(self, about: str, code: str) -> None:
         """What a request says about the key it was made with (``Ready.about``), unless there is
@@ -503,6 +538,13 @@ class Ai:
             return  # the list says it more exactly
         if code in KEY_CODES or kept in KEY_CODES:
             self._keep_key(about, code)
+
+    def fallback_said(self, about: str, why: str, code: str) -> None:
+        """What a request to the fallback says: ``why`` the first choice could not, and ``code``
+        why the fallback could not either, or empty when it answered. A first choice that was
+        only busy is no reason to say anything."""
+        if why in KEY_CODES and self._still(about) and (code or self._kept(about) == BOTH_FAILED):
+            self._keep_key(about, f"{BOTH_FAILED} {why}" if code else why)
 
     def _still(self, about: str) -> bool:
         """Whether this key and model are the ones in use. Turned off meanwhile, what was found
@@ -534,7 +576,8 @@ class Ai:
         with self._core.store.unit() as conn:
             row = conn.execute("SELECT about, code, checked_at FROM concierge_ai_key").fetchone()
             if row is not None and row[0] == about:
-                clear = row[1] in ("", *KEY_CODES) and row[1] not in PUT_RIGHT
+                said = str(row[1]).rpartition(" ")[2]  # of both, what the first choice said
+                clear = said in ("", *KEY_CODES) and said not in PUT_RIGHT
                 if clear or str(row[2]) > _iso(self.now() - KEY_AGAIN):
                     return
             self._keep_key(about, "asking")
@@ -917,7 +960,7 @@ class Ai:
         """For the Concierge page. Amounts in whole cents, never a key."""
         allowed = self._core.permissions.allowed
         return {
-            "state": self.state(),
+            "state": self.shown(),
             "missing": list(self.missing()) if self.on() else [],
             "stopped_at": self.stopped(),
             "model": self._core.settings.text(MODEL),
