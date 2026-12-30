@@ -209,13 +209,13 @@ def measure(
             continue
         if check.paused(now):
             continue
-        last = ledger.latest(check.id)
+        last = ledger.latest(check.id, now)
         if only is None and not is_due(last, check, now):
             continue
         due.append((check, last))
 
     def look(check: Check) -> Measured:
-        last = ledger.latest(check.id)
+        last = ledger.latest(check.id, now)
         obs = _look(pull[check.type], check, now)
         return Measured(check, obs, None if last is None else last.observed_at)
 
@@ -276,7 +276,7 @@ def apply_all(
     """Apply the measurements (inside one transaction) and drop old observations."""
     outcomes = []
     for item in measured:
-        newest = ledger.latest(item.check.id)
+        newest = ledger.latest(item.check.id, now)
         if newest is not None and (item.seen is None or newest.observed_at > item.seen):
             continue  # another run (or a report) got there first; this result is out of date
         applied = engine.apply(ledger, item.check, item.observation, now, policy)

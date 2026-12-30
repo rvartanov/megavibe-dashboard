@@ -241,6 +241,9 @@ def ts(value: datetime) -> str:
     return value.astimezone(UTC).isoformat()
 
 
+# A clock may run a little ahead; more than this is a clock fault, not a fact.
+MAX_CLOCK_SKEW = timedelta(seconds=300)
+
 RECOVERY_ACTOR = "monitoring"
 """Who closes an incident when its check recovers; any other closer closed it by hand."""
 
@@ -352,7 +355,7 @@ class Ledger:
     def note_change(self, check_id: str, note: Observation) -> None:
         """Put a note of changed settings (source :data:`CHANGED`) over the last reading. It
         is no measurement: it counts for no day and is left out of the history."""
-        last = self.latest(check_id)
+        last = self.latest(check_id, note.observed_at)
         if last is not None and last.source != CHANGED:
             self.add_observation(check_id, note, count=False)
 
@@ -388,12 +391,15 @@ class Ledger:
                 (check_id, ts(obs.observed_at)[:10], obs.status.value),
             )
 
-    def latest(self, check_id: str) -> Observation | None:
+    def latest(self, check_id: str, now: datetime | None = None) -> Observation | None:
+        """The last observation of a check; with ``now`` not one from the future. That was
+        stored while the clock of this machine ran ahead, and would put off the next one."""
+        until = "9" if now is None else ts(now + MAX_CLOCK_SKEW)
         with self._store.reading() as conn:
             row = conn.execute(
                 "SELECT body, generated FROM monitoring_observation WHERE check_id = ?"
-                " ORDER BY observed_at DESC, id DESC LIMIT 1",
-                (check_id,),
+                " AND observed_at <= ? ORDER BY observed_at DESC, id DESC LIMIT 1",
+                (check_id, until),
             ).fetchone()
         if row is None:
             return None
@@ -714,15 +720,16 @@ class Ledger:
 
     def claim_notices(self, ids: list[int], at: datetime, stale_after: timedelta) -> list[int]:
         """Take notices for sending. Only notices that are unsent and not claimed by someone
-        else (or claimed longer ago than ``stale_after``) are taken; the rest of the ids are
-        left out of the answer, so two senders never mail the same notice."""
+        else (or claimed longer ago than ``stale_after``, or by a clock that ran ahead) are
+        taken; the rest of the ids are left out of the answer, so two senders never mail the
+        same notice."""
         taken = []
         with self._store.transaction() as conn:
             for notice_id in ids:
                 cursor = conn.execute(
                     "UPDATE monitoring_notice SET claimed_at = ? WHERE id = ? AND sent_at IS NULL"
-                    " AND (claimed_at IS NULL OR claimed_at < ?)",
-                    (ts(at), notice_id, ts(at - stale_after)),
+                    " AND (claimed_at IS NULL OR claimed_at < ? OR claimed_at > ?)",
+                    (ts(at), notice_id, ts(at - stale_after), ts(at + stale_after)),
                 )
                 if cursor.rowcount:
                     taken.append(notice_id)

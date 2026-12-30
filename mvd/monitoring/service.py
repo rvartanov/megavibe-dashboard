@@ -594,7 +594,7 @@ class Service:
         by_check = {i.check_id: i.id for i in open_incidents}
         checks: dict[str, list[dict[str, Any]]] = {sid: [] for sid in registry.systems}
         for check in registry.checks.values():
-            obs = self.ledger.latest(check.id)
+            obs = self.ledger.latest(check.id, now)
             # What a machine that may be away said last still counts, with its own time.
             away = obs is not None and now - obs.observed_at <= check.away
             stale = obs is not None and not away and obs.is_stale(now)
@@ -877,7 +877,7 @@ class Service:
             latest = (
                 None
                 if kept
-                else self.ledger.latest(incident.check_id)
+                else self.ledger.latest(incident.check_id, self.now())
                 if incident.closed_at is None
                 else self.ledger.last_bad_until(incident.check_id, incident.closed_at)
             )
@@ -1058,7 +1058,7 @@ class Service:
                 incident_status=Status.HEALTHY,
             ),
         )
-        last = self.ledger.latest(incident.check_id)
+        last = self.ledger.latest(incident.check_id, self.now())
         if self.agents_first() and last is not None:
             # An agent that closes it by hand solved it: people hear how.
             self.ledger.add_notice(
@@ -1267,7 +1267,7 @@ class Service:
 
     def _ask(self, incident: Incident, now: datetime) -> list[Notice]:
         """A notice for an incident that people heard of before and that now waits for them."""
-        last = self.ledger.latest(incident.check_id)
+        last = self.ledger.latest(incident.check_id, self.now())
         if last is None:
             return []
         self.ledger.add_notice(

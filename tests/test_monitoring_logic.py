@@ -868,3 +868,30 @@ def test_prune_drops_the_old_rows_of_every_check(ledger: Ledger) -> None:
 
 def test_an_empty_history_can_be_pruned(ledger: Ledger) -> None:
     assert ledger.prune(T0) == 0
+
+
+def test_a_clock_that_ran_ahead_does_not_stop_the_measuring(ledger: Ledger) -> None:
+    ahead = T0 + timedelta(days=2)
+    assert len(run_once(ledger, ahead)) == 2
+    # The clock is right again: measured at once, not in two days.
+    assert len(run_once(ledger, T0)) == 2
+    assert len(run_once(ledger, T0 + timedelta(seconds=30))) == 0
+    assert len(run_once(ledger, T0 + timedelta(minutes=10))) == 2
+    latest = ledger.latest(PULL_CHECK.id, T0 + timedelta(minutes=10))
+    assert latest is not None
+    assert latest.observed_at == T0 + timedelta(minutes=10)
+
+
+def test_a_clock_that_ran_ahead_does_not_hold_back_the_reminders(ledger: Ledger) -> None:
+    state = CheckState(incident_open=True, last_notified=T0 + timedelta(days=2))
+    assert should_notify(state, [], T0, P, 1)
+    assert not should_notify(replace(state, last_notified=T0), [], T0, P, 1)
+
+
+def test_a_notice_claimed_by_a_clock_that_ran_ahead_is_still_sent(ledger: Ledger) -> None:
+    ledger.add_notice("web-app.http", None, "opened", 2, obs(Status.FAILED), T0)
+    (notice,) = ledger.pending_notices()
+    stale = timedelta(minutes=10)
+    assert ledger.claim_notices([notice.id], T0 + timedelta(days=2), stale) == [notice.id]
+    assert ledger.claim_notices([notice.id], T0, stale) == [notice.id]
+    assert ledger.claim_notices([notice.id], T0 + timedelta(minutes=1), stale) == []

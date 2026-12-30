@@ -65,7 +65,7 @@ class AgentChecks:
             check = checks.get(str(result.get("check")))
             if check is None:
                 return True  # refused; worth a line
-            last = ledger.latest(check.id)
+            last = ledger.latest(check.id, now)
             if last is None or last.effective_status(now).value != result.get("status"):
                 return True
             if check.paused(now):
