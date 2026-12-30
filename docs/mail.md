@@ -31,5 +31,6 @@ An agent or a person can mail someone who has an MVD account, without knowing th
   eight times, with growing pauses (at most an hour), and then dropped.
 - When it is sent or dropped, its subject, text and link are blanked in the queue. The audit
   log has ids and the length only. An approval request keeps the text it was decided on.
+- A mail that the mail server accepted counts as sent, also when closing the connection fails.
 - If the server stops exactly between sending a mail and recording that, the mail goes again
   after ten minutes.

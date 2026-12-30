@@ -36,5 +36,7 @@ Een agent of een persoon kan iemand met een MVD-account mailen zonder het adres 
 - Is een mail verstuurd of vervallen, dan worden onderwerp, tekst en link in de wachtrij
   gewist. De auditlog heeft alleen ids en de lengte. Een goedkeuringsverzoek bewaart de tekst
   waarover beslist is.
+- Een mail die de mailserver heeft aangenomen, telt als verstuurd, ook als het sluiten van de
+  verbinding mislukt.
 - Stopt de server precies tussen versturen en vastleggen, dan gaat de mail na tien minuten
   nog een keer.
