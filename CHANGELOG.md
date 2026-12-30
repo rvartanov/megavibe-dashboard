@@ -15,6 +15,8 @@
 - Naast Anthropic kan de Concierge OpenAI gebruiken, of een eigen adres dat die API spreekt, zoals Ollama. Je kiest het model uit de lijst van de dienst zelf en hoeveel het nadenkt. Alles blijft uit tot je het kiest, en wat de Concierge mag is bij elke dienst hetzelfde ([ADR 0029](docs/adr/0029-ai-layer.nl.md)).
 - The Concierge asks its model through one AI layer that other providers can join ([ADR 0029](docs/adr/0029-ai-layer.md)); nothing changes in use.
 - De Concierge vraagt zijn model via één AI-laag waar andere diensten bij kunnen ([ADR 0029](docs/adr/0029-ai-layer.nl.md)); in het gebruik verandert er niets.
+- Long lists (the wiki, tasks, conversations, open matters) show the first 50 and a button for the next ones; when you come back, a list is as long as you left it.
+- Lange lijsten (de wiki, taken, gesprekken, open zaken) tonen de eerste 50 en een knop voor de volgende; kom je terug, dan is een lijst zo lang als je hem achterliet.
 - New messages show by themselves in an open conversation, also with the Concierge, while the answer you are writing stays. They count as read once you do something on the page.
 - Nieuwe berichten verschijnen vanzelf in een open gesprek, ook met de Concierge, terwijl het antwoord dat je schrijft blijft staan. Ze tellen als gelezen zodra je iets doet op de pagina.
 - A page that could not load has a button to try again.

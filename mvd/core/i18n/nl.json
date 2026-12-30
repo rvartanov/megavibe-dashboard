@@ -1427,6 +1427,7 @@
   "link.message": "Bericht",
   "link.page": "Wikipagina",
   "link.resource": "Onderdeel van je systemen",
+  "list.more": "Nog {count} tonen ({left} over)",
   "log.about.approval": "Een goedkeuring",
   "log.about.approval.some": "Een goedkeuring",
   "log.about.board": "Bord {name}",

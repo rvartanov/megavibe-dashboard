@@ -3,6 +3,7 @@
 // Works without AI. Plain ES module, no build step. Every text goes through ctx.t, every
 // interpolation through esc(); signal texts are data, shown as text only.
 import { esc } from "/static/ds/js/nav.js";
+import { longList } from "/static/long_list.js";
 import { agentShown } from "/static/actor.js";
 import { conciergeText } from "/static/message_text.js";
 import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
@@ -93,7 +94,7 @@ export function caseRow(ctx, c, { closable, taskable = false, tag = "li" }) {
 export function casesSection(ctx, cases, { closable = false, taskable = false, id = "cases" } = {}) {
   if (cases === null) return "";
   const body = cases.length
-    ? `<ul class="mvd-routes">${cases.map((c) => caseRow(ctx, c, { closable, taskable })).join("")}</ul>`
+    ? longList(ctx.t, "cases", cases.map((c) => caseRow(ctx, c, { closable, taskable })))
     : `<p class="ds-muted">${esc(ctx.t("cases.none"))}</p>`;
   return `<section aria-labelledby="${esc(id)}"><h2 id="${esc(id)}">${esc(ctx.t("cases.title"))}</h2>${body}</section>`;
 }

@@ -6,6 +6,7 @@
 import { conciergeText } from "/static/message_text.js";
 import { bindFiles, fileErrorText, fileList, filePicker, loadLimits, uploadFile } from "/static/files.js";
 import { esc } from "/static/ds/js/nav.js";
+import { longList } from "/static/long_list.js";
 import { actorName, agentShown, roleShown } from "/static/actor.js";
 import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 import { CASE_ICONS, caseTitle, casesSection, loadCases } from "/static/cases.js";
@@ -99,7 +100,7 @@ function taskRow(ctx, task, { drag = false } = {}) {
     <span class="ds-muted">${meta.map(esc).join(" · ")}</span></span>${late}</li>`;
 }
 
-const rows = (ctx, tasks, options) => `<ul class="mvd-routes">${tasks.map((x) => taskRow(ctx, x, options)).join("")}</ul>`;
+const rows = (ctx, tasks, options) => longList(ctx.t, options?.name || "tasks", tasks.map((x) => taskRow(ctx, x, options)));
 
 // Overdue and due first, then what is being done, to do and waiting.
 export function sortMine(tasks) {
@@ -373,7 +374,7 @@ async function showBoard(ctx, boards, route) {
     `<a href="${here}&amp;status=${s}"${s === current ? ' aria-current="true"' : ""}>${esc(columnName(ctx, board, s))} (${count(s)})</a>`).join("")}</nav>
     <div class="mvd-board">${STATUSES.map((s) => `<section class="mvd-column${s === current ? " mvd-column--current" : ""}" data-column="${s}" aria-labelledby="column-${s}">
       <h2 id="column-${s}">${esc(columnName(ctx, board, s))} <span class="ds-muted">${count(s)}</span></h2>
-      ${of(s).length ? rows(ctx, of(s), { drag: drag && s !== "done" }) : `<p class="ds-muted">${esc(t("tasks.none_column"))}</p>`}</section>`).join("")}</div>
+      ${of(s).length ? rows(ctx, of(s), { drag: drag && s !== "done", name: s }) : `<p class="ds-muted">${esc(t("tasks.none_column"))}</p>`}</section>`).join("")}</div>
     <p class="ds-muted">${esc(t("tasks.closed_hint"))}</p>`;
   frame(ctx, "board", boards, board.name, chooser + columns);
   main.querySelector(".mvd-board-tabs [aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
