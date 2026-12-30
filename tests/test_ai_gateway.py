@@ -86,7 +86,7 @@ def gateway(core: Core, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Gate
 
 
 def ask(core: Core, model: str = PAID, level: str = "high") -> Answer:
-    layer = Layer(core.settings)
+    layer = Layer(core)
     source = layer.source(Choice("gateway", model, level))
     assert source is not None
     return layer.ask(
@@ -136,7 +136,7 @@ def test_what_it_cost_is_what_the_gateway_says(
 
 
 def test_what_is_set_aside_is_of_the_model_behind_the_name(core: Core) -> None:
-    layer = Layer(core.settings)
+    layer = Layer(core)
     for name, provider, model in (
         ("api-openai-main/o1-pro", "openai", "o1-pro"),
         ("api-openai-main/gpt-6.2-sol/high", "openai", "gpt-6.2-sol"),
@@ -202,7 +202,7 @@ def test_its_refusals(core: Core, gateway: Gateway, status: int, code: str, word
 def test_each_model_stands_in_the_list_once(core: Core, gateway: Gateway) -> None:
     names = [PLAN, f"{PLAN}/low", f"{PLAN}/high", f"{PLAN}/off", PAID, "local-box/odd/high"]
     gateway.answer = lambda: httpx.Response(200, json={"data": [{"id": n} for n in names]})
-    found = {m.id: list(m.levels) for m in Layer(core.settings).models("gateway")}
+    found = {m.id: list(m.levels) for m in Layer(core).models("gateway")}
     assert found == {
         PLAN: ["low", "high"],
         PAID: [],
@@ -238,6 +238,6 @@ def test_from_a_plan_to_paid_only_after_a_yes(
 
 def test_the_key_belongs_to_the_address(core: Core) -> None:
     assert core.settings.get(GATEWAY_KEY).tied == (GATEWAY_ADDRESS,)
-    assert Layer(core.settings).missing("gateway") == (GATEWAY_ADDRESS, GATEWAY_KEY)
+    assert Layer(core).missing("gateway") == (GATEWAY_ADDRESS, GATEWAY_KEY)
     with pytest.raises(ModelError, match="no_address"):
-        Layer(core.settings).models("gateway")
+        Layer(core).models("gateway")

@@ -155,7 +155,9 @@ lijst van de dienst zelf, en `concierge.ai.level` zegt hoeveel het nadenkt. Met 
 `.fallback_paid` zegt of dat geld mag kosten als de eerste keuze dat niet doet (standaard nee).
 GatewaySynergy vraagt een adres (`ai.gateway.address`, `MVD_AI_GATEWAY_ADDRESS`) en een sleutel
 (`ai.gateway.key`, `MVD_AI_GATEWAY_KEY_FILE`), OpenRouter alleen een sleutel
-(`ai.openrouter.key`, `MVD_AI_OPENROUTER_KEY_FILE`). Claude Code vraagt het pad van de socket
+(`ai.openrouter.key`, `MVD_AI_OPENROUTER_KEY_FILE`). Muse vraagt het adres van
+de server die met Muse praat (`ai.muse.address`), een aanmelding vanaf de kaart (`ai.muse.sign_in`, in de kluis) en één
+zijchat (`concierge.ai.side_chat`). Claude Code vraagt het pad van de socket
 (`MVD_AI_CLAUDE_CODE_SOCKET`), dat je alleen op de server instelt. Zie
 [concierge](domains/concierge.md).
 

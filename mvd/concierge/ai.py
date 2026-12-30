@@ -20,7 +20,7 @@ import json
 import re
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -54,6 +54,7 @@ FALLBACK = "concierge.ai.fallback_provider"
 FALLBACK_MODEL = "concierge.ai.fallback_model"
 FALLBACK_LEVEL = "concierge.ai.fallback_level"
 FALLBACK_PAID = "concierge.ai.fallback_paid"
+SIDE_CHAT = "concierge.ai.side_chat"  # the one chat at Muse for the Concierge
 MONTH = "concierge.ai.dollars_per_month"
 PER_HOUR = "concierge.ai.answers_per_hour"
 ALONE = "concierge.ai.alone"
@@ -64,7 +65,8 @@ ASKS, UNDOABLE = "asks", "undoable"  # what it does by itself (ADR 0023 decision
 ANTHROPIC = "anthropic"
 OPENAI, COMPATIBLE = "openai", "compatible"
 GATEWAY, OPENROUTER, CLAUDE_CODE = "gateway", "openrouter", "claude_code"
-PROVIDERS = (ANTHROPIC, CLAUDE_CODE, OPENAI, OPENROUTER, GATEWAY, COMPATIBLE)
+MUSE = "muse"
+PROVIDERS = (ANTHROPIC, CLAUDE_CODE, OPENAI, OPENROUTER, GATEWAY, MUSE, COMPATIBLE)
 FIRST_MODEL = "claude-opus-5-6"  # until somebody picks one: of Anthropic, as from the start
 OWN = "own"  # as much as the model thinks by itself
 LEVELS = (OWN, "low", "medium", "high", "xhigh", "max")
@@ -95,6 +97,15 @@ SETTINGS = (
         TOPIC,
         default=FIRST_MODEL,
         hint="settings.concierge.model.hint",
+        unless=MUSE,
+    ),
+    Setting(
+        SIDE_CHAT,
+        Kind.CHAT,
+        "settings.concierge.side_chat",
+        TOPIC,
+        hint="settings.concierge.side_chat.hint",
+        only=MUSE,
     ),
     Setting(
         LEVEL,
@@ -104,6 +115,7 @@ SETTINGS = (
         default="medium",
         choices=LEVELS,
         hint="settings.concierge.level.hint",
+        unless=MUSE,
     ),
     Setting(
         FALLBACK,
@@ -121,6 +133,7 @@ SETTINGS = (
         "settings.concierge.fallback_model",
         TOPIC,
         more=True,
+        unless=MUSE,
     ),
     Setting(
         FALLBACK_LEVEL,
@@ -130,6 +143,7 @@ SETTINGS = (
         default="medium",
         choices=LEVELS,
         more=True,
+        unless=MUSE,
     ),
     Setting(
         FALLBACK_PAID,
@@ -197,7 +211,17 @@ LOOKS_PER_DAY = 3  # at one subject, so a check that comes and goes costs little
 AGAIN = ("stopped", "server stops", "left behind")
 WARN = 0.8  # of the limit
 # A person has to change something.
-KEY_CODES = ("key_refused", "model_missing", "no_provider", "sign_in_refused", "no_program")
+KEY_CODES = (
+    "key_refused",
+    "model_missing",
+    "no_provider",
+    "sign_in_refused",
+    "signed_out",
+    "no_program",
+    "no_chat",
+)
+# Of these, what somebody can put right without another key or model: asked again after a while.
+PUT_RIGHT = ("no_program", "no_chat")
 KEY_AGAIN = timedelta(minutes=5)
 
 
@@ -264,6 +288,7 @@ class Ready:
     who: Principal  # the agent, acting as the role
     source: Source  # the provider and the model, with its key
     about: str  # which key and model these are, for what the provider says about them
+    moved: str = ""  # the first choice and why it is not that one from the start
 
 
 def _iso(moment: datetime) -> str:
@@ -301,6 +326,8 @@ class Ai:
     def choice(self) -> Choice:
         settings = self._core.settings
         provider, level = settings.text(PROVIDER), settings.text(LEVEL)
+        if provider == MUSE:
+            return Choice(provider, settings.text(SIDE_CHAT))
         model = settings.resolved(MODEL)
         # The first model is one of Anthropic: at another provider somebody picks one.
         picked = provider == ANTHROPIC or model.source is not SettingSource.DEFAULT
@@ -311,12 +338,20 @@ class Ai:
         provider, level = settings.text(FALLBACK), settings.text(FALLBACK_LEVEL)
         if provider == OFF or self._same():
             return None
+        if provider == MUSE:
+            return Choice(provider, settings.text(SIDE_CHAT))
         return Choice(provider, settings.text(FALLBACK_MODEL), "" if level == OWN else level)
 
     def fallback(self) -> Source | None:
         """Who goes on when the first choice cannot, if somebody chose one that can be asked."""
         second = self._second()
-        return None if second is None or self.waits_for_yes() else self.port.source(second)
+        found = None if second is None or self.waits_for_yes() else self.port.source(second)
+        return None if found is None or found.over else found
+
+    def _fallback_over(self) -> bool:
+        second = self._second()
+        found = None if second is None else self.port.source(second)
+        return found is not None and found.over
 
     def waits_for_yes(self) -> bool:
         """Whether the fallback costs dollars and the first choice does not, and nobody said yes
@@ -329,6 +364,8 @@ class Ai:
     def _same(self) -> bool:
         """Whether the fallback is the first choice itself, which cannot help."""
         text, first = self._core.settings.text, self.choice()
+        if text(FALLBACK) == MUSE:
+            return first.provider == MUSE
         return (text(FALLBACK), text(FALLBACK_MODEL)) == (first.provider, first.model)
 
     def alone(self) -> str:
@@ -351,7 +388,8 @@ class Ai:
         choice = self.choice()
         if choice.provider == OFF:  # just now
             return ()
-        return self.port.missing(choice.provider) + (() if choice.model else (MODEL,))
+        picked = SIDE_CHAT if choice.provider == MUSE else MODEL
+        return self.port.missing(choice.provider) + (() if choice.model else (picked,))
 
     def ready(self) -> Ready | None:
         if not self.on() or self.stopped() is not None:
@@ -362,13 +400,24 @@ class Ai:
             return None
         return Ready(who, source, about)
 
+    def ready_for(self, ready: Ready, person: str) -> Ready | None:
+        """``ready`` for the questions of this person, or of nobody ("") for what it does by
+        itself: with the fallback when the first choice is there for somebody else only, and None
+        when the fallback cannot do it either. The name of the chat stays with whose it is."""
+        if ready.source.person in ("", person):
+            return ready
+        other = self.fallback()
+        if other is None or other.person not in ("", person):
+            return None
+        return replace(ready, source=other, moved=f"{ready.source.choice.provider} only_own")
+
     def state(self) -> str:
         """``off``, ``stopped``, ``not_set_up`` (no key), ``key_refused`` or ``model_missing``
-        (the provider does not take the key, or not for this model), ``no_provider`` (nobody gives
-        this model on the terms of MVD), ``sign_in_refused`` or ``no_program`` (a program on this
-        machine, with its own sign-in), ``starting`` (the server
-        makes its agent within seconds), ``no_role`` (somebody took the role away),
-        ``limit`` or ``ready``."""
+        (the provider does not take the key, or not for this model), ``no_chat`` (the side chat is
+        gone), ``signed_out`` (at Muse), ``no_provider`` (nobody gives this model on the terms of
+        MVD), ``sign_in_refused`` or ``no_program`` (a program on this machine, with its own
+        sign-in), ``starting`` (the server makes its agent within seconds), ``no_role`` (somebody
+        took the role away), ``limit`` or ``ready``."""
         if not self.on():
             return "off"
         if self.stopped() is not None:
@@ -393,13 +442,15 @@ class Ai:
             )
         if state in ("starting", "no_role", *KEY_CODES):
             how = "works" if state == "starting" else "problem"
-            if state in ("key_refused", "sign_in_refused", "no_program") and self.fallback():
+            taken = ("key_refused", "sign_in_refused", "signed_out", *PUT_RIGHT)
+            if state in taken and self.fallback():
                 state = "on_fallback"
             return TopicStatus(TOPIC, how, f"settings.status.concierge.{state}")
         values = {"spent": dollars(self.spent()), "limit": dollars(self.limit())}
         if state == "ready" and self._core.settings.text(FALLBACK) != OFF and not self.fallback():
             why = "fallback_paid" if self.waits_for_yes() else "fallback"
             why = "fallback_same" if self._same() else why
+            why = "fallback_over" if self._fallback_over() else why
             return TopicStatus(TOPIC, "works", f"settings.status.concierge.{why}", values=values)
         if state == "ready" and self.spent() >= WARN * self.limit():
             return TopicStatus(TOPIC, "works", "settings.status.concierge.nearly", values=values)
@@ -466,8 +517,7 @@ class Ai:
         with self._core.store.unit() as conn:
             row = conn.execute("SELECT about, code, checked_at FROM concierge_ai_key").fetchone()
             if row is not None and row[0] == about:
-                # A program can be put right without another key or model.
-                clear = row[1] in ("", *KEY_CODES) and row[1] != "no_program"
+                clear = row[1] in ("", *KEY_CODES) and row[1] not in PUT_RIGHT
                 if clear or str(row[2]) > _iso(self.now() - KEY_AGAIN):
                     return
             self._keep_key(about, "asking")
@@ -581,13 +631,14 @@ class Ai:
                 return None
         return Job(int(made.lastrowid or 0), thread, seq)
 
-    def take_case(self, name: str) -> Job | None:
+    def take_case(self, choice: Choice) -> Job | None:
         """Take the open case whose newest signal waits longest for a look; None when there is
         none, when something else runs, or when its share of the hour or the month is used: half,
-        so people keep getting answers."""
+        so people keep getting answers. ``choice``: what will really be asked, which can be the
+        fallback."""
         now = self.now()
         with self._core.store.unit() as conn:
-            if not self._free(conn, now):
+            if not self._free(conn, now, choice):
                 return None
             again = ", ".join("?" for _ in AGAIN)
             row = conn.execute(
@@ -613,15 +664,15 @@ class Ai:
             made = conn.execute(
                 "INSERT INTO concierge_ai_job (case_id, seq, model, started_at, busy_until)"
                 " VALUES (?, ?, ?, ?, ?)",
-                (str(row[0]), int(row[1]), name, _iso(now), _iso(now + LEASE)),
+                (str(row[0]), int(row[1]), choice.model, _iso(now), _iso(now + LEASE)),
             )
         return Job(int(made.lastrowid or 0), str(row[0]), int(row[1]))
 
-    def take_task(self, turns: Sequence[TaskTurn], name: str) -> Job | None:
+    def take_task(self, turns: Sequence[TaskTurn], choice: Choice) -> Job | None:
         """As :meth:`take_case`, for its own task that others left longest ago."""
         now = self.now()
         with self._core.store.unit() as conn:
-            if not self._free(conn, now):
+            if not self._free(conn, now, choice):
                 return None
             for turn in sorted(turns, key=lambda t: (t.at, t.id)):
                 if datetime.fromisoformat(turn.at) > now - SETTLE:
@@ -638,12 +689,12 @@ class Ai:
                 made = conn.execute(
                     "INSERT INTO concierge_ai_job (task, seq, model, started_at, busy_until)"
                     " VALUES (?, ?, ?, ?, ?)",
-                    (turn.id, turn.seq, name, _iso(now), _iso(now + LEASE)),
+                    (turn.id, turn.seq, choice.model, _iso(now), _iso(now + LEASE)),
                 )
                 return Job(int(made.lastrowid or 0), turn.id, turn.seq)
         return None
 
-    def _free(self, conn: sqlite3.Connection, now: datetime) -> bool:
+    def _free(self, conn: sqlite3.Connection, now: datetime, choice: Choice) -> bool:
         """Whether it may start something by itself: nothing runs, half of the hour and of the
         month stays for people, and today did not use up its share of that."""
         (busy, hour) = conn.execute(
@@ -652,7 +703,7 @@ class Ai:
             (_iso(now - HOUR),),
         ).fetchone()
         half = int(self._core.settings.value(PER_HOUR)) // 2
-        most = self.port.most(self.choice(), 0)
+        most = self.port.most(choice, 0)
         if busy or hour >= half:
             return False
         if not most:

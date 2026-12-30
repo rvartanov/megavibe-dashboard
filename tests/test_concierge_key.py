@@ -24,7 +24,7 @@ from test_concierge_ai import (
 
 from mvd.ai import claude as model
 from mvd.concierge import runner
-from mvd.concierge.ai import MODEL, PROVIDER, SETTINGS, Ai
+from mvd.concierge.ai import ANTHROPIC, MODEL, PROVIDER, SETTINGS, Ai
 from mvd.core.aiport import ModelError
 from mvd.core.context import Core
 from mvd.core.i18n import translate
@@ -157,7 +157,8 @@ def test_an_old_request_says_nothing_about_a_new_key(core: Core, maintainer: Pri
 
 
 def test_little_is_needed_to_begin(client: TestClient) -> None:
-    first = [s.key.rpartition(".")[2] for s in SETTINGS if not s.more]
+    shown = [s for s in SETTINGS if s.only in ("", ANTHROPIC) and s.unless != ANTHROPIC]
+    first = [s.key.rpartition(".")[2] for s in shown if not s.more]
     assert first == ["provider", "anthropic_key", "model", "level"]
 
 

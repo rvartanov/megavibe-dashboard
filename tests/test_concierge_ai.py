@@ -39,7 +39,7 @@ from mvd.concierge.ai import (
 from mvd.concierge.cases import Cases
 from mvd.concierge.threads import ASK, MAX_TEXT, THREAD_READ, THREAD_REPLY, Threads
 from mvd.core.actions import Risk
-from mvd.core.aiport import Answer, ModelError, Stopped
+from mvd.core.aiport import Answer, Choice, ModelError, Stopped
 from mvd.core.approvals import RequestContext, request_digest
 from mvd.core.context import Core
 from mvd.core.i18n import translate
@@ -1820,7 +1820,7 @@ def test_a_note_that_needs_an_approval_is_no_use(
     assert runner.run_once(core, ai) is False
     assert provider.sent == []
     # Lost halfway: what was changed waits, without asking for it every round.
-    job = ai.take_case("m")
+    job = ai.take_case(Choice("anthropic", "m"))
     assert job is not None
     ai.changed(ai.changing(job, "x"), "task_create: x")
     ai.end(job, "failed")
@@ -1839,7 +1839,7 @@ def test_a_note_lists_what_fits_and_the_next_one_the_rest(
     _alone(core, maintainer, "asks")
     case = _case(core)
     ai = _later(core)
-    job = ai.take_case("m")
+    job = ai.take_case(Choice("anthropic", "m"))
     assert job is not None
     for n in range(12):
         ai.changed(ai.changing(job, "x"), f"change-{n:02}: {'x' * 420}")
@@ -2026,7 +2026,7 @@ def test_a_task_that_takes_no_comment_is_not_tried_forever(
     who = ai.agent()
     assert who is not None
     assert core.tasks.port is not None
-    job = ai.take_task(core.tasks.port.turns(who), "m")
+    job = ai.take_task(core.tasks.port.turns(who), Choice("anthropic", "m"))
     assert job is not None
     ai.changed(ai.changing(job, "x"), "task_create: x")
     ai.end(job, "failed")

@@ -34,7 +34,7 @@ def test_only_the_model_that_said_it_gets_its_own_words_back() -> None:
 
 def test_no_key_no_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     core = build_core(tmp_path / "data")
-    layer = Layer(core.settings)
+    layer = Layer(core)
     choice = Choice("anthropic", "some-model")
     assert layer.source(choice) is None
     assert layer.source(Choice("nobody", "some-model")) is None
@@ -45,7 +45,7 @@ def test_no_key_no_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     key.chmod(0o600)
     monkeypatch.setenv("MVD_CONCIERGE_AI_ANTHROPIC_KEY_FILE", str(key))
     core = build_core(tmp_path / "data")
-    source = Layer(core.settings).source(choice)
+    source = Layer(core).source(choice)
     assert source is not None
     assert source.name == "anthropic/some-model"
     assert "made-up-key" not in repr(source)

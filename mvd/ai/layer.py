@@ -10,13 +10,16 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from mvd.ai import claude, claude_code, compatible, gateway, openai_models, openrouter
+from mvd.ai import claude, claude_code, compatible, gateway, muse, openai_models, openrouter
+from mvd.ai import muse_sign_in as at_muse
 from mvd.core.aiport import Answer, Choice, Listed, Message, ModelError, Source
-from mvd.core.settings import Kind, Setting, SettingError, Settings
+from mvd.core.context import Core
+from mvd.core.settings import Kind, Setting, SettingError
 
 ANTHROPIC, OPENAI, COMPATIBLE = "anthropic", "openai", "compatible"
 GATEWAY, OPENROUTER = "gateway", "openrouter"
 CLAUDE_CODE = "claude_code"
+MUSE = "muse"  # its "model" is the one side chat that is chosen for this use
 # The setting of the Concierge from before the layer: a key that is saved keeps its place.
 ANTHROPIC_KEY = "concierge.ai.anthropic_key"
 OPENAI_KEY = "ai.openai.key"
@@ -27,7 +30,7 @@ OPENROUTER_KEY = "ai.openrouter.key"
 # The socket of the program on this machine. It has its own sign-in, so there is no key here.
 CLAUDE_CODE_SOCKET = "ai.claude_code.socket"
 GATEWAY_ADDRESS, GATEWAY_KEY = "ai.gateway.address", "ai.gateway.key"
-PROVIDERS = (ANTHROPIC, CLAUDE_CODE, OPENAI, OPENROUTER, GATEWAY, COMPATIBLE)
+PROVIDERS = (ANTHROPIC, CLAUDE_CODE, OPENAI, OPENROUTER, GATEWAY, MUSE, COMPATIBLE)
 KEYS = {
     ANTHROPIC: ANTHROPIC_KEY,
     OPENAI: OPENAI_KEY,
@@ -43,6 +46,7 @@ NEEDS: Mapping[str, tuple[str, ...]] = {
     COMPATIBLE: (ADDRESS, CENTS_IN, CENTS_OUT),  # a program of one's own often asks for no key
     GATEWAY: (GATEWAY_ADDRESS, GATEWAY_KEY),
     CLAUDE_CODE: (CLAUDE_CODE_SOCKET,),
+    MUSE: (at_muse.ADDRESS, at_muse.SIGN_IN),
 }
 _HOME = re.compile(r"[a-z0-9-]+|([a-z0-9-]+\.)+(local|lan|internal|home\.arpa)")
 _NUMBER = re.compile(r"(.*\.)?(0x[0-9a-f]*|[0-9]+)")
@@ -148,6 +152,25 @@ SETTINGS = (
         only=GATEWAY,
     ),
     Setting(
+        at_muse.ADDRESS,
+        Kind.TEXT,
+        "settings.ai.muse_address",
+        "concierge",
+        check=at_muse.address,
+        hint="settings.ai.muse_address.hint",
+        only=MUSE,
+    ),
+    Setting(
+        at_muse.SIGN_IN,
+        Kind.SECRET,
+        "settings.ai.muse_sign_in",
+        "concierge",
+        hint="settings.ai.muse_sign_in.hint",
+        tied=(at_muse.ADDRESS,),
+        only=MUSE,
+        made=True,
+    ),
+    Setting(
         CENTS_IN,
         Kind.NUMBER,
         "settings.ai.cents_in",
@@ -173,16 +196,24 @@ SETTINGS = (
 class Layer:
     """The :class:`~mvd.core.aiport.AiPort` of MVD."""
 
-    def __init__(self, settings: Settings) -> None:
-        self._settings = settings
+    def __init__(self, core: Core) -> None:
+        self._settings = core.settings
+        self.muse = at_muse.SignIn(core.settings, core.store.path.parent)
 
     def missing(self, provider: str) -> tuple[str, ...]:
+        if provider == MUSE and self._there(at_muse.ADDRESS) and self.muse.pair() is None:
+            return (at_muse.SIGN_IN,)  # also when what is kept belongs to another address
         return tuple(k for k in NEEDS[provider] if not self._there(k))
 
     def _there(self, key: str) -> bool:
         return self._settings.resolved(key).present
 
     def about(self, choice: Choice) -> str:
+        if choice.provider == MUSE:
+            # The sign-in changes with every renewal, and stays the same one by its client.
+            pair = self.muse.pair()
+            client = pair.client if pair else "none"
+            return f"{MUSE} {client} {choice.model}"
         needs = NEEDS[choice.provider]
         used = dict.fromkeys((KEYS.get(choice.provider, needs[0]), *needs))
         saved = " ".join(self._settings.resolved(key).set_at or "server" for key in used)
@@ -193,6 +224,11 @@ class Layer:
     def source(self, choice: Choice) -> Source | None:
         if choice.provider not in NEEDS or self.missing(choice.provider) or not choice.model:
             return None
+        if choice.provider == MUSE:
+            pair = self.muse.pair()
+            if pair is None:
+                return None
+            return Source(choice, "", pair.address, person=pair.person, over=pair.over)
         found = self._where(choice.provider)
         return None if found is None else Source(choice, found[1], found[0])
 
@@ -221,7 +257,7 @@ class Layer:
         return cents[0] / 100, cents[1] / 100
 
     def most(self, choice: Choice, size: int) -> int:
-        if choice.provider == CLAUDE_CODE:
+        if choice.provider in (CLAUDE_CODE, MUSE):
             return 0  # a plan
         if choice.provider == OPENAI:
             return openai_models.most(choice.model, size)
@@ -274,6 +310,8 @@ class Layer:
                 return Answer("refusal", None, "", (), 0 if exc.free else None, 0, 0)
 
         def its(level: str) -> Answer:
+            if choice.provider == MUSE:
+                return muse.ask(self.muse, source.person, choice.model, by=source.name, **asked)
             if choice.provider == CLAUDE_CODE:
                 return claude_code.ask(
                     self._program(), choice.model, level=level, by=source.name, **asked
@@ -324,9 +362,13 @@ class Layer:
 
     def models(self, provider: str) -> list[Listed]:
         if missing := set(self.missing(provider)) - {CENTS_IN, CENTS_OUT}:
-            raise ModelError(
-                "no_address" if missing & {ADDRESS, GATEWAY_ADDRESS} else "no_key", free=True
-            )
+            where = {ADDRESS, GATEWAY_ADDRESS, at_muse.ADDRESS}
+            raise ModelError("no_address" if missing & where else "no_key", free=True)
+        if provider == MUSE:
+            pair = self.muse.pair()
+            if pair is None:
+                raise ModelError("no_key", free=True)
+            return muse.chats(self.muse, pair.person)
         if (found := self._where(provider)) is None:
             raise ModelError("no_address", free=True)
         address, key = found
@@ -345,7 +387,7 @@ class Layer:
         return claude.models(key)
 
     def tend(self) -> None:
-        """No provider here has a sign-in that MVD keeps."""
+        self.muse.tend()
 
     def check(self, source: Source) -> str:
         choice = source.choice
@@ -353,6 +395,8 @@ class Layer:
             return "key_refused"
         if choice.provider == CLAUDE_CODE:
             return claude_code.check(self._program(), choice.model)
+        if choice.provider == MUSE:
+            return muse.check(self.muse, source.person, choice.model)
         if choice.provider == OPENAI:
             return openai_models.check(source.key, choice.model)
         if choice.provider == OPENROUTER:

@@ -66,7 +66,7 @@ def router(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Router:
 
 
 def ask(core: Core, model: str = BIG, level: str = "", messages: Any = None) -> Answer:
-    layer = Layer(core.settings)
+    layer = Layer(core)
     source = layer.source(Choice(OPENROUTER, model, level))
     assert source is not None
     more: dict[str, Any] = {"last": False, "may_go_on": lambda: True}
@@ -99,7 +99,7 @@ def test_nobody_asks_more_than_was_set_aside(core: Core, router: Router) -> None
     dearest = openai_models.OTHER
     price = {"prompt": dearest.input, "completion": dearest.output, "request": 0}
     assert router.body()["provider"]["max_price"] == price
-    most = Layer(core.settings).most
+    most = Layer(core).most
     assert most(Choice(OPENROUTER, BIG), 0) >= openai_models.MAX_TOKENS * dearest.output
     assert router.body()["max_tokens"] <= openai_models.MAX_TOKENS
     ask(core, f"{BIG}:free")
@@ -200,7 +200,7 @@ def test_its_list(core: Core, router: Router) -> None:
         "x",
     ]
     router.pages["/models"] = (200, {"data": rows})
-    found = Layer(core.settings).models(OPENROUTER)
+    found = Layer(core).models(OPENROUTER)
     assert [(m.id, m.name, m.levels) for m in found] == [
         (BIG, "Maker: Big", ("low", "high", "max")),
         ("maker/old", "Old", ()),
@@ -211,7 +211,7 @@ def test_its_list(core: Core, router: Router) -> None:
 
 def test_the_key_is_checked_apart_from_the_list(core: Core, router: Router) -> None:
     """Its list answers without a key too."""
-    layer = Layer(core.settings)
+    layer = Layer(core)
 
     def check(model: str) -> str:
         source = layer.source(Choice(OPENROUTER, model))
@@ -229,7 +229,7 @@ def test_without_a_key_it_asks_nothing(core: Core, monkeypatch: pytest.MonkeyPat
     asked: list[Callable[..., Any]] = []
     monkeypatch.setattr(wire, "TRANSPORT", httpx.MockTransport(asked.append))  # type: ignore[arg-type]
     with pytest.raises(ModelError, match="no_key"):
-        Layer(core.settings).models(OPENROUTER)
+        Layer(core).models(OPENROUTER)
     assert asked == []
 
 
