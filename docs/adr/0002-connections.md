@@ -183,7 +183,7 @@ decisions 1, 2 and 7 are not needed for it.
      once; or a yes that the person gave elsewhere, typed or spoken, which the agent sends along with
      its words and place. The second is allowed by a grant in mode `free` or `report` only, always
      counts as `report`, and is written in the audit log.
-   - Since 30-12-2026 the second way counts only for what can be undone: another name, making it private
+   - Since 30-12-2026 the second way counts only for what deletes nothing and lets nobody in: another name, making it private
      and taking access away. Deleting, making public and letting somebody in (also a change of a
      webhook) take the yes in MVD, whatever the mode of the grant ([ADR 0028](0028-who-roles-connections.md):
      only a person approves a risky action).

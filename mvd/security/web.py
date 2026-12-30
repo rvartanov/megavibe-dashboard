@@ -274,15 +274,15 @@ def github_manage_one(core: Core, who: Principal, body: ManageRequest) -> dict[s
             {
                 "code": "yes_only_in_mvd",
                 "message": "a yes for this step counts only in MVD: send the same call without"
-                " said, and MVD asks the person",
+                " said, and MVD asks a person, not the one who asks",
             },
         )
     detail, at_least = f"asked {wanted.summary}", Mode.FREE
     if step is not None:
         # Each big step takes a person's yes: in MVD, for exactly this request, once; or, only when
         # the grant leaves that to the one who does it (mode ``free`` or ``report``) and the step
-        # can be undone, the yes they were given elsewhere. MVD cannot check that one, so it is
-        # reported with its words.
+        # deletes nothing and lets nobody in, the yes they were given elsewhere. MVD cannot check
+        # that one, so it is reported with its words.
         at_least = Mode.APPROVE
         if body.said is not None:
             at_least = Mode.REPORT
