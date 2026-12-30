@@ -185,6 +185,7 @@ def test_settings_and_roles_go_along_without_secrets_and_not_to_a_case(
     results = provider.results()
     assert [r["is_error"] for r in results] == [False] * 5, results
     assert "made-up-key" not in str(results)  # the key of the AI itself
+    assert len(results[0]["content"]) < runner.MAX_RESULT * 0.8  # there is room for more
     settings = {s["key"]: s for s in json.loads(results[0]["content"])["settings"]}
     assert all("value" not in s or s["value"] in (None, "") for s in _secrets(settings))
     assert "person-a" in results[3]["content"]

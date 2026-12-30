@@ -18,6 +18,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, status
@@ -45,6 +47,7 @@ from mvd.core.settings import (
     UnknownSetting,
     topics_of,
 )
+from mvd.core.tools import Tool
 from mvd.core.web import CallerDep, perform, require_same_origin
 
 STRONG = {
@@ -111,6 +114,8 @@ def _setting_json(core: Core, found: Resolved) -> dict[str, Any]:
         "tied": list(setting.tied),
         "more": setting.more,
         "only": setting.only,
+        "unless": setting.unless,
+        "made": setting.made,
         "default": None if hidden else setting.default,
         "value": None if status_only else found.value,
         "present": found.present,
@@ -222,11 +227,10 @@ def all_status(core: Core) -> list[TopicStatus]:
 
 def locked(exc: Locked) -> HTTPException:
     where = str(exc)
-    message = (
-        "set on the server: clear it there to change it here"
-        if where == "environment"
-        else "this is set when the server is installed, not from a page"
-    )
+    message = {
+        "environment": "set on the server: clear it there to change it here",
+        "made": "MVD gets this from a sign-in",
+    }.get(where, "this is set when the server is installed, not from a page")
     return HTTPException(status.HTTP_409_CONFLICT, {"code": f"locked_{where}", "message": message})
 
 
@@ -242,6 +246,8 @@ def save_one(core: Core, who: Principal, key: str, value: Any, detail: str) -> d
 
     def run() -> Resolved:
         setting = core.settings.get(key)
+        if setting.made:
+            raise Locked("made")
         fixed = core.settings.resolved(key).source is Source.ENVIRONMENT
         if setting.kind is Kind.PEOPLE and setting.editable and not fixed:
             check_people(core, setting.normalise(value))
@@ -256,6 +262,27 @@ def save_one(core: Core, who: Principal, key: str, value: Any, detail: str) -> d
     except NoSecretStore:
         raise _needs_vault() from None
     return _setting_json(core, found)
+
+
+def brief(tool: Tool) -> Tool:
+    """The tool with only what there is to say of each setting: a page can use that a field is
+    empty, and to a model the whole list would be cut off."""
+
+    def handler(who: Principal, args: Mapping[str, Any]) -> Any:
+        found = tool.handler(who, args)
+        always = ("value", "present")
+        settings = [
+            # 0 says something, as a lowest value, and in Python it is equal to False.
+            {
+                k: v
+                for k, v in s.items()
+                if k in always or not (v is None or v is False or v in ("", []))
+            }
+            for s in found["settings"]
+        ]
+        return {**found, "settings": settings}
+
+    return replace(tool, handler=handler)
 
 
 def routes(api: APIRouter, core: Core) -> None:
@@ -326,10 +353,14 @@ def routes(api: APIRouter, core: Core) -> None:
     def clear_setting(key: str, request: Request, who: CallerDep) -> dict[str, Any]:
         one(key)
         strong_session(core, request, who, f"key={key}")
+
+        def clear() -> Resolved:
+            if core.settings.get(key).made:
+                raise Locked("made")
+            return core.settings.clear(key)
+
         try:
-            found = perform(
-                core, who, MANAGE, lambda: core.settings.clear(key), detail=f"key={key} clear"
-            )
+            found = perform(core, who, MANAGE, clear, detail=f"key={key} clear")
         except Locked as exc:
             raise locked(exc) from None
         except NoSecretStore:

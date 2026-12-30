@@ -127,6 +127,11 @@ class Source:
     key: str = field(repr=False)
     # Where the key goes, read together with it: it never goes to an address filled in later.
     address: str = ""
+    # The id of the one person whose questions may go there, for a provider that remembers and so
+    # could tell one person about another; empty: everybody's. Whoever asks checks it.
+    person: str = ""
+    # Its sign-in has ended: asking says so, and nothing else until that person signs in again.
+    over: bool = False
 
     @property
     def name(self) -> str:
@@ -162,6 +167,10 @@ class AiPort(Protocol):
     ) -> Answer:
         """One answer. ``last``: no tool may be asked for. ``may_go_on`` is asked every second;
         at a no nobody waits any more (:class:`Stopped`). Else :class:`ModelError`."""
+
+    def tend(self) -> None:
+        """What a sign-in at a provider needs to stay good, also when nobody asks anything.
+        Called every few seconds; most of the time there is nothing to do."""
 
     def check(self, source: Source) -> str:
         """Whether the provider takes this key for this model: empty, or the code why not. Free."""

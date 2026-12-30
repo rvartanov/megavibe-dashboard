@@ -2236,12 +2236,15 @@ def _page_tools(core: Core) -> list[Tool]:
             ),
             shown=web_roles.writes_briefings,
         ),
-        route_tool(
-            api,
-            "read_settings",
-            "core_settings",
-            "Every setting with its value; of a secret only whether it is there.",
-            action="core.settings.read",
+        web_settings.brief(
+            route_tool(
+                api,
+                "read_settings",
+                "core_settings",
+                "Every setting with its value; of a secret only whether it is there. What is not"
+                " mentioned of a setting is empty, or no.",
+                action="core.settings.read",
+            )
         ),
         route_tool(
             api,

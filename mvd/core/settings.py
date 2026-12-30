@@ -94,6 +94,7 @@ class Kind(StrEnum):
     PEOPLE = "people"  # a list of people (principal ids), picked on the page
     SECRET = "secret"  # noqa: S105 - a kind name
     MODEL = "model"  # a model of an AI provider, picked from its own list on the page
+    CHAT = "chat"  # a conversation at an AI provider, picked from its own list on the page
     PATH = "path"  # deploy-time only; never shown
 
 
@@ -184,6 +185,10 @@ class Setting:
     more: bool = False
     # Only of use, and only shown, while a setting on the same card has this choice.
     only: str = ""
+    # The other way round: of no use while the provider in the same form is this one.
+    unless: str = ""
+    # A secret that MVD gets by itself, from a sign-in: no page takes it or removes it.
+    made: bool = False
 
     def __post_init__(self) -> None:
         if not ACTION_NAME.fullmatch(self.key):
@@ -196,6 +201,8 @@ class Setting:
             raise ValueError(f"{self.key}: a path is never set from a page")
         if self.tied and self.kind is not Kind.SECRET:
             raise ValueError(f"{self.key}: only a secret has tied settings")
+        if self.made and (self.kind is not Kind.SECRET or self.env or self.credential):
+            raise ValueError(f"{self.key}: only a secret that MVD keeps itself is made")
 
     @property
     def domain(self) -> str:

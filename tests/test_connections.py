@@ -188,3 +188,6 @@ def test_the_access_log_never_shows_what_someone_searched_for() -> None:
     line = '"GET /api/core/search?q=lamp&person=keeper-a HTTP/1.1"'
     assert redact(line) == '"GET /api/core/search?••• HTTP/1.1"'
     assert redact("/api/docs/pages?x=1") == "/api/docs/pages?x=1"
+    line = '"GET /api/ai/muse/back?code=made-up&state=x HTTP/1.1"'
+    assert redact(line) == '"GET /api/ai/muse/back?••• HTTP/1.1"'
+    assert redact("/_mvd/callback?code=made-up") == "/_mvd/callback?•••"

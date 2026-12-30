@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import os
 import shutil
+import threading
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -37,7 +39,8 @@ from mvd.app import DOMAINS, build_core, create_app
 from mvd.core import heartbeat
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
-from mvd.core.settings import LANGUAGE, Locked, SettingError
+from mvd.core.settings import LANGUAGE, Locked, Setting, SettingError
+from mvd.core.settings import Kind as SettingKind
 from mvd.core.tools import ToolError
 from mvd.monitoring import notify
 from mvd.monitoring.service import RECIPIENTS
@@ -687,3 +690,37 @@ def test_the_dns_settings_pass_the_credentials_directory(tmp_path: Path) -> None
         assert made.credentials_directory == str(creds)
     finally:
         core.store.close()
+
+
+def test_a_secret_that_mvd_gets_itself_is_not_for_the_page(vault_core: Core) -> None:
+    core, client = vault_core, TestClient(create_app(vault_core), base_url=ORIGIN)
+    where = Setting("mail.made.address", SettingKind.TEXT, "settings.mail.host", "mail")
+    made = replace(where, key="mail.made.sign_in", kind=SettingKind.SECRET, made=True)
+    core.settings.register((where, replace(made, tied=(where.key,))), domain="mail")
+    who = admin(core, client)
+    core.settings.save(made.key, "made-up", who.id)
+    url = f"/api/core/settings/{made.key}"
+    refused = [
+        client.put(url, json={"value": "mine"}, headers=HEADERS),
+        client.delete(url, headers=HEADERS),
+    ]
+    assert [(r.status_code, r.json()["detail"]["code"]) for r in refused] == [
+        (409, "locked_made")
+    ] * 2
+    assert core.settings.secret(made.key) == "made-up"
+    assert by_key(client.get("/api/core/settings").json(), made.key)["made"] is True
+    # It goes when what decides where it is sent changes, as every secret does.
+    core.settings.save(where.key, "elsewhere", who.id)
+    assert core.settings.secret(made.key) is None
+    with pytest.raises(ValueError, match="keeps itself"):
+        replace(where, made=True)
+
+
+def test_the_sign_in_at_a_provider_is_kept_good_while_nothing_is_asked(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    called = threading.Event()
+    assert core.ai.port is not None
+    monkeypatch.setattr(type(core.ai.port), "tend", lambda self: called.set())
+    with TestClient(create_app(core), base_url=ORIGIN):
+        assert called.wait(10)
