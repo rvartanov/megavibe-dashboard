@@ -1001,7 +1001,7 @@ function bindConcierge() {
       // Look again first: the open thread may have been closed or started elsewhere.
       if (loading) await loading;
       await load();
-      const body = JSON.stringify({ text });
+      const body = JSON.stringify({ text, language: i18n.locale });
       const sent = await json(current ? `${API}/${encodeURIComponent(current)}/messages` : API, { method: "POST", body });
       if (!current) current = sent.thread.id;
       field.value = "";

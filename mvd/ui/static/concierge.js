@@ -142,7 +142,7 @@ async function showList(ctx) {
     if (!text) return;
     try {
       await oneAtATime(event.target, async () => {
-        const made = await json(API, { method: "POST", body: JSON.stringify({ text }) });
+        const made = await json(API, { method: "POST", body: JSON.stringify({ text, language: ctx.i18n.locale }) });
         if (onlyAsked(made, ctx.stays())) askedIn = made.thread.id;
         location.hash = `#/concierge?thread=${made.thread.id}`;
       });
@@ -317,7 +317,7 @@ async function showThread(ctx, id, read = ctx.json) {
     try {
       let sent;
       await oneAtATime(event.target, async () => {
-        sent = await json(`${API}/${encodeURIComponent(id)}/messages`, { method: "POST", body: JSON.stringify({ text }) });
+        sent = await json(`${API}/${encodeURIComponent(id)}/messages`, { method: "POST", body: JSON.stringify({ text, language: ctx.i18n.locale }) });
       });
       await showThread(ctx, id);
       status(t(onlyAsked(sent, ctx.stays()) ? "concierge.page.sent_question" : "concierge.page.sent"));
