@@ -346,13 +346,14 @@ function setSignedIn(person, menu = []) {
   if (signedIn) registerWorker();
 }
 
-// problem: "token", "passkey", "password", "code", "link", "throttled" or "" (nothing failed yet)
-function showSignin(problem = "") {
+// problem: "token", "passkey", "password", "link", "throttled", "server" or "" (nothing failed yet).
+// name: what was typed, so a wrong password does not ask for it again.
+function showSignin(problem = "", name = "") {
   me = null;
   setSignedIn(null);
   const message = {
     token: "signin.failed", passkey: "signin.passkey_failed", password: "signin.password_failed",
-    code: "signin.code_failed", link: "signin.link_failed", throttled: "signin.too_many",
+    link: "signin.link_failed", throttled: "signin.too_many", server: "error.step",
   }[problem];
   view.innerHTML = `<section class="mvd-signin ds-card">${figure()}
     <h1>${esc(t("signin.title"))}</h1>
@@ -363,7 +364,7 @@ function showSignin(problem = "") {
     ${passkeysSupported() ? `<button class="ds-btn ds-btn--primary mvd-passkey-signin" type="button">${esc(t("signin.passkey"))}</button>` : ""}
     ${methods.password ? `<form class="mvd-password-signin"><h2>${esc(t("signin.password_title"))}</h2>
     <label class="ds-field"><span class="ds-label">${esc(t("signin.name"))}</span>
-    <input class="ds-input" name="name" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="200"></label>
+    <input class="ds-input" name="name" value="${esc(name)}" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="200"></label>
     <label class="ds-field"><span class="ds-label">${esc(t("signin.password"))}</span>
     <input class="ds-input" name="password" type="password" autocomplete="current-password" required maxlength="200"></label>
     <button class="ds-btn" type="submit">${esc(t("signin.next"))}</button></form>
@@ -376,7 +377,15 @@ function showSignin(problem = "") {
     <input class="ds-input" name="token" type="password" autocomplete="off" required></label>
     <button class="ds-btn" type="submit">${esc(t("signin.submit"))}</button></form></details>` : ""}</section>`;
   titled();
-  const failed = (error, problem) => showSignin(error.status === 429 ? "throttled" : problem);
+  // No answer, or a fault of the server, says nothing about what was typed. A passkey that was
+  // refused by the browser has no status either, so that one keeps its own words.
+  const failed = (error, problem, typed = "") => {
+    const server = error.status ? error.status >= 500 : problem !== "passkey";
+    showSignin(error.status === 429 ? "throttled" : server ? "server" : problem, typed);
+    // The page was drawn again: go on where it went wrong.
+    const again = { passkey: ".mvd-passkey-signin", password: ".mvd-password-signin [name=password]" }[problem];
+    if (again) view.querySelector(again)?.focus({ preventScroll: true });
+  };
   const box = view.querySelector("[name=remember]");
   const remember = () => Boolean(box?.checked);
   box?.addEventListener("change", () => remembered.set(REMEMBER_KEY, box.checked ? "1" : "0"));
@@ -389,7 +398,7 @@ function showSignin(problem = "") {
     const body = JSON.stringify({ name: data.get("name").trim(), password: data.get("password") });
     json("/api/core/session/password", { method: "POST", keepOn401: true, body })
       .then((answer) => showSecondStep({ ...answer, remember: remember() }))
-      .catch((error) => failed(error, "password"));
+      .catch((error) => failed(error, "password", data.get("name").trim()));
   });
   view.querySelector(".mvd-recover form")?.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -398,7 +407,7 @@ function showSignin(problem = "") {
     const said = (key) => { form.querySelector("[role=status]").textContent = t(key); };
     json("/api/core/session/recover", { method: "POST", keepOn401: true, body })
       .then(() => said("signin.recover_sent"))
-      .catch((error) => said(error.status === 429 ? "signin.too_many" : "error.load"));
+      .catch((error) => said(error.status === 429 ? "signin.too_many" : "error.step"));
   });
   view.querySelector(".mvd-token-signin")?.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -420,22 +429,24 @@ function showSecondStep(answer, problem = "", method = "") {
     ${problem ? `<p class="ds-callout ds-callout--danger" role="alert">${esc(t(problem))}</p>` : ""}
     <form><label class="ds-field"><span class="ds-label">${esc(t("signin.code"))}</span>
     <input class="ds-input" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8" required>
-    <span class="ds-hint">${esc(t(method === "totp" ? "signin.code_hint" : "signin.mail_code_hint"))}</span></label>
+    ${problem === "signin.mail_not_sent" ? "" : `<span class="ds-hint">${esc(t(method === "totp" ? "signin.code_hint" : "signin.mail_code_hint"))}</span>`}</label>
     <button class="ds-btn ds-btn--primary" type="submit">${esc(t("signin.submit"))}</button></form>
     ${other ? `<button class="ds-btn mvd-signin-mail" type="button">${esc(t("signin.mail_instead"))}</button>` : ""}
     <button class="ds-btn mvd-signin-back" type="button">${esc(t("signin.back"))}</button></section>`;
   view.querySelector("input").focus();
-  const sendMail = () => json("/api/core/session/second-step/mail", { method: "POST", keepOn401: true }).catch(() => null);
+  const form = view.querySelector("form");
+  const sendMail = () => json("/api/core/session/second-step/mail", { method: "POST", keepOn401: true })
+    .catch(() => { if (form.isConnected) showSecondStep(answer, "signin.mail_not_sent", method); });
   if (method === "mail" && !problem) sendMail();
   // Switching to mail renders the mail form, which sends the one code.
   view.querySelector(".mvd-signin-mail")?.addEventListener("click", () => showSecondStep(answer, "", "mail"));
   view.querySelector(".mvd-signin-back").addEventListener("click", () => showSignin());
-  view.querySelector("form").addEventListener("submit", (event) => {
+  form.addEventListener("submit", (event) => {
     event.preventDefault();
     const code = new FormData(event.target).get("code").trim();
     json("/api/core/session/second-step", { method: "POST", keepOn401: true, body: JSON.stringify({ code, method, remember: answer.remember }) })
       .then(start)
-      .catch((error) => (error.status === 429 ? showSignin("throttled") : showSecondStep(answer, "signin.code_failed", method)));
+      .catch((error) => (error.status === 429 ? showSignin("throttled") : showSecondStep(answer, !error.status || error.status >= 500 ? "error.step" : method === "mail" ? "signin.mail_code_failed" : "signin.code_failed", method)));
   });
 }
 
@@ -520,7 +531,7 @@ async function showPasskeys() {
         status("passkeys.removed");
       } catch (error) {
         if (error.signin) return; // the sign-in page is there already
-        status({ 403: "passkeys.sign_in_again", 409: "passkeys.last_method" }[error.status] || "error.load");
+        status({ 403: "passkeys.sign_in_again", 409: "passkeys.last_method" }[error.status] || "error.step");
       }
     });
   }
@@ -658,7 +669,7 @@ function showPasswordMethods(box, state) {
     <h3>${esc(t("account.email.title"))}</h3><div>${email}</div>
     <h3>${esc(t("account.totp.title"))}</h3><div class="mvd-totp">${totp}</div>
     <h3>${esc(t("account.password.title"))}</h3><div>${password}</div>`;
-  const run = async (call, key) => {
+  const run = async (call, key, refused = "account.refused") => {
     try {
       await call();
       if (view !== mine) return; // another page is there already
@@ -667,7 +678,7 @@ function showPasswordMethods(box, state) {
       sayMethods(key);
     } catch (error) {
       if (error.signin) return; // the sign-in page is there already
-      say(error.status === 403 ? "passkeys.sign_in_again" : error.status === 409 ? "account.refused" : "error.load");
+      say(error.status === 403 ? "passkeys.sign_in_again" : error.status === 409 ? refused : "error.step");
     }
   };
   const submit = (act, handler) => box.querySelector(`form[data-act=${act}]`)?.addEventListener("submit", (event) => {
@@ -680,7 +691,7 @@ function showPasswordMethods(box, state) {
       showTotpSetup(box, setup, state.totp);
     } catch (error) {
       if (error.signin) return; // the sign-in page is there already
-      say(error.status === 403 ? "passkeys.sign_in_again" : "error.load");
+      say(error.status === 403 ? "passkeys.sign_in_again" : "error.step");
     }
   });
   box.querySelector("[data-act=totp-remove]")?.addEventListener("click", () =>
@@ -692,9 +703,9 @@ function showPasswordMethods(box, state) {
   submit("password", (data) =>
     run(() => json("/api/core/account/password", { method: "PUT", body: JSON.stringify({ password: data.get("password") }) }), "account.password.saved"));
   submit("email", (data) =>
-    run(() => json("/api/core/account/email", { method: "PUT", body: JSON.stringify({ address: data.get("address").trim() }) }), "account.email.sent"));
+    run(() => json("/api/core/account/email", { method: "PUT", body: JSON.stringify({ address: data.get("address").trim() }) }), "account.email.sent", "account.email.refused"));
   submit("email-confirm", (data) =>
-    run(() => json("/api/core/account/email/confirm", { method: "POST", body: JSON.stringify({ code: data.get("code").trim() }) }), "account.email.confirmed"));
+    run(() => json("/api/core/account/email/confirm", { method: "POST", body: JSON.stringify({ code: data.get("code").trim() }) }), "account.email.confirmed", "account.email.wrong_code"));
 }
 
 // replacing: there is an authenticator now, which keeps working until this one is confirmed.
@@ -1057,7 +1068,7 @@ async function redeemLink() {
     history.replaceState(history.state, "", `${location.pathname}${location.search}#/account`);
     return true;
   } catch (error) {
-    showSignin(error.status === 429 ? "throttled" : "link");
+    showSignin(error.status === 429 ? "throttled" : !error.status || error.status >= 500 ? "server" : "link");
     return false;
   }
 }
@@ -1077,6 +1088,15 @@ const account = bindAccountMenu({
   onSignOut: signOut,
 });
 bindLongLists(main, t);
+// A button that waits for its answer is off, and a browser then takes the focus away from it. When
+// it is on again and nothing else took the focus, the keyboard goes on where it was.
+let pressed = null;
+document.addEventListener("pointerdown", () => { pressed = null; }, { capture: true });
+main.addEventListener("focusin", (event) => { pressed = event.target; });
+new MutationObserver((changes) => {
+  if (document.activeElement !== document.body) return;
+  if (changes.some(({ target }) => target === pressed && !target.disabled)) pressed.focus({ preventScroll: true });
+}).observe(main, { attributes: true, attributeFilter: ["disabled"], subtree: true });
 // A page that could not load is read again, also after the start itself failed.
 main.addEventListener("click", async (event) => {
   const button = event.target.closest("[data-load-again]");

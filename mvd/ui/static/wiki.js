@@ -129,7 +129,9 @@ function bindSave(ctx, root) {
       // A rejection here never reaches the router (this is an event listener): show the
       // sign-in screen directly, as the history buttons do.
       if (error.signin) return ctx.signin?.();
-      say(ctx, box, error);
+      // A new page was never read, so it cannot have changed meanwhile: its path is taken.
+      if (error.status === 409 && form.dataset.base === "0") box.textContent = ctx.t("docs.error.exists");
+      else say(ctx, box, error);
       // Who may not save can still propose the same text.
       if (error.status === 403) form.querySelector("[name=propose]").hidden = false;
     } finally {
@@ -157,7 +159,7 @@ async function showList(ctx, query) {
       ${found.hits.length ? longList(t, "hits", found.hits.map(hit)) : `<p class="ds-muted">${esc(t("docs.search.none"))}</p>`}</section>`
     : "";
   ctx.main.innerHTML = `<h1>${esc(t("domain.docs"))}</h1>${tabs(ctx, "")}<p>${esc(t("docs.intro"))}</p>
-    <form class="mvd-run mvd-vault-search" role="search" data-wiki-search>
+    <form class="mvd-search__row mvd-vault-search" role="search" data-wiki-search>
       <label class="ds-field"><span class="ds-label">${esc(t("docs.search.label"))}</span>
       <input class="ds-input" type="search" name="q" maxlength="200" value="${esc(query)}"></label>
       <button class="ds-btn" type="submit">${esc(t("docs.search.go"))}</button></form>
@@ -396,7 +398,7 @@ async function showLog(ctx, kind, before) {
   ctx.main.innerHTML = `<h1>${esc(t("domain.docs"))}</h1>${tabs(ctx, "log")}
     <p>${esc(t("docs.log.intro"))}</p><p role="status" id="wiki-log-status"></p>
     ${addPanel({ id: "wiki-log-new", label: t("docs.log.new"), body: logForm })}
-    <form class="mvd-run mvd-vault-search" data-log-filter data-nothing-lost>
+    <form class="mvd-search__row mvd-vault-search" data-log-filter data-nothing-lost>
       <label class="ds-field"><span class="ds-label">${esc(t("docs.log.kind"))}</span>
       <select class="ds-select" name="kind">${["", ...KINDS].map((k) => option(k, kind)).join("")}</select></label>
       <button class="ds-btn" type="submit">${esc(t("docs.log.filter"))}</button></form>

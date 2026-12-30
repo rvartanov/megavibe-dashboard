@@ -23,6 +23,8 @@ function errorText(ctx, error) {
   if (error?.status === 403) return ctx.t("services.error.forbidden");
   if (error?.status === 404) return ctx.t("services.error.gone");
   if (error?.status === 422) return ctx.t("services.error.fields");
+  // The server says this one in English only; it is what goes wrong most.
+  if (error?.status === 400 && /^a service named \S+ exists$/.test(error.detail)) return ctx.t("services.error.taken");
   if (error?.status === 400 && typeof error.detail === "string") return ctx.t("services.error.refused", { reason: error.detail });
   return ctx.t("services.error.generic");
 }

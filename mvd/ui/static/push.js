@@ -83,6 +83,7 @@ export async function showPush(ctx) {
         <label class="ds-field"><span class="ds-label">${esc(t("push.time_zone"))}</span>
           <input class="ds-input" name="time_zone" maxlength="64" autocomplete="off" value="${esc(quiet.time_zone)}"></label>
         <div class="mvd-form-actions"><button class="ds-btn" type="submit">${esc(t("push.save"))}</button></div>
+        <p id="push-quiet-status" role="status" class="ds-muted"></p>
       </form></section>`;
   const status = main.querySelector("#push-status");
   const say = (key) => { status.textContent = t(key); };
@@ -127,7 +128,7 @@ export async function showPush(ctx) {
         await json(`${API}/devices/${id}`, { method: "DELETE" });
         await showPush(ctx);
       } catch {
-        say("error.load");
+        say("error.step");
       }
     });
   });
@@ -157,6 +158,8 @@ export async function showPush(ctx) {
   main.querySelector("#push-quiet-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = new FormData(event.target);
+    // Below the form: the line of this device is far above it on a phone.
+    const tell = (key) => { main.querySelector("#push-quiet-status").textContent = t(key); };
     const from = String(form.get("from") || "") || null;
     const to = String(form.get("to") || "") || null;
     try {
@@ -164,10 +167,10 @@ export async function showPush(ctx) {
         method: "PUT",
         body: JSON.stringify({ from, to, time_zone: String(form.get("time_zone") || "UTC") }),
       });
-      say("push.saved");
+      tell("push.saved");
     } catch (error) {
       if (error.signin) return;
-      say(error.status === 422 || error.status === 400 ? "push.not_saved" : "error.load");
+      tell(error.status === 422 || error.status === 400 ? "push.not_saved" : "error.step");
     }
   });
 }

@@ -251,10 +251,12 @@ function overview(ctx, report, page) {
   const sections = SECTIONS.map((key) => section(ctx, key, things.filter((x) => x.section === key), true)).join("");
   const muted = head.state === "healthy" ? `<p class="ds-muted">${esc(t("monitoring.head.ok_more", { checks: things.reduce((n, x) => n + x.checks.length, 0), things: things.length }))}</p>` : "";
   const paused = head.state === "paused" ? "" : pausedText(ctx, things);
+  // Right below the button to check by hand, or a phone shows nothing after a tap on it.
+  const said = `<p id="monitoring-status" role="status"></p>`;
   return `<p class="mvd-mon-head" role="status">${stateIcon(ctx, head.state, "", true)}<span>${esc(head.text)}</span></p>${muted}
     ${paused ? `<p class="ds-muted">${esc(paused)} <a href="${PAGE}?tab=checks">${esc(t("monitoring.tab.checks"))}</a></p>` : ""}
-    ${report.runner_stopped ? stoppedCallout(ctx, report, page.canRun) : ""}${problems}
-    ${report.runner_stopped ? "" : runLine(ctx, report, page.canRun)}<p id="monitoring-status" role="status"></p>${mailLine(ctx, report)}
+    ${report.runner_stopped ? `${stoppedCallout(ctx, report, page.canRun)}${said}` : ""}${problems}
+    ${report.runner_stopped ? "" : `${runLine(ctx, report, page.canRun)}${said}`}${mailLine(ctx, report)}
     ${sections}${recent(ctx, report.timeline || [])}`;
 }
 
@@ -359,7 +361,7 @@ function allReadings(ctx, history) {
 async function thingView(ctx, report, id, canManage) {
   const t = ctx.t;
   const thing = findThing(report, id);
-  if (!thing) return `<p class="ds-callout ds-callout--warning" role="alert">${esc(t("monitoring.unknown_thing"))}</p>`;
+  if (!thing) return `<p><a href="${PAGE}">${esc(t("monitoring.back"))}</a></p><h1>${esc(t("domain.monitoring"))}</h1><p class="ds-callout ds-callout--warning" role="alert">${esc(t("monitoring.unknown_thing"))}</p>`;
   const history = await ctx.json(`/api/monitoring/systems/${encodeURIComponent(id)}/history`);
   const open = report.incidents.find((i) => i.system === id);
   const callout = open
@@ -432,7 +434,9 @@ async function problemView(ctx, page, id) {
   ];
   if (doing) rows.push([t("monitoring.problem.doing"), esc(doing)]);
   if (!open) rows.push([t("monitoring.problem.end"), esc(endText(ctx, incident))]);
-  const course = `<ol class="mvd-mon-recent">${incident.course.map((e) => `<li>${esc(courseText(ctx, e))}</li>`).join("")}</ol>`;
+  // Without mail nothing waits to be sent; the line "Reported" says how it went.
+  const course = incident.course.filter((e) => e.event !== "mail_waiting" || incident.mail !== "missing");
+  const happened = `<ol class="mvd-mon-recent">${course.map((e) => `<li>${esc(courseText(ctx, e))}</li>`).join("")}</ol>`;
   const buttons = [
     assignable ? assignButton(ctx) : "",
     page.canRun && open ? `<button class="ds-btn" type="button" data-check="${esc(incident.check)}" id="monitoring-run-one">${esc(t("monitoring.run_one"))}</button>` : "",
@@ -448,7 +452,7 @@ async function problemView(ctx, page, id) {
     <dl class="mvd-mon-facts">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>${link}
     <p class="mvd-run">${buttons}</p><p id="monitoring-status" role="status"></p>
     ${assignable ? assignForm(ctx, title, textOf(ctx, incident.summary)) : ""}${closeForm}${taskList(ctx, tasks)}${alerts}
-    <h2>${esc(t("monitoring.problem.course"))}</h2>${course}`;
+    <h2>${esc(t("monitoring.problem.course"))}</h2>${happened}`;
 }
 
 // -- drawing and actions ------------------------------------------------------------------------
@@ -556,7 +560,7 @@ async function draw(ctx, page, first, person = ctx) {
       body = await problemView(ctx, page, page.route.id);
     } catch (error) {
       if (error.signin) throw error;
-      body = `<p><a href="${PAGE}">${esc(t("monitoring.back"))}</a></p>${error.status === 404
+      body = `<p><a href="${PAGE}">${esc(t("monitoring.back"))}</a></p><h1>${esc(t("domain.monitoring"))}</h1>${error.status === 404
         ? figurePage(`<p class="ds-callout ds-callout--warning" role="alert">${esc(t("monitoring.unknown_problem"))}</p>`) : notLoaded(t)}`;
     }
   } else {

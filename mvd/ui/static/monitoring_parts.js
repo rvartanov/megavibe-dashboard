@@ -57,6 +57,7 @@ export function duration(ctx, from, to = Date.now()) {
   const minutes = Math.max(0, Math.round((to - new Date(from).getTime()) / 60000));
   if (minutes < 60) return ctx.t("monitoring.dur.minutes", { n: minutes });
   const hours = Math.round(minutes / 60);
+  if (hours === 1) return ctx.t("monitoring.dur.hour");
   if (hours < 48) return ctx.t("monitoring.dur.hours", { n: hours });
   return ctx.t("monitoring.dur.days", { n: Math.round(hours / 24) });
 }
