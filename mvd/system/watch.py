@@ -25,6 +25,18 @@ SILENT_AFTER = timedelta(minutes=15)
 TOKEN_WITHIN = timedelta(days=7)
 
 
+def _hosts(report: dict[str, Any]) -> list[str]:
+    """Every host name in a report. Empty when no certificate was read: the web server was away
+    then, or the report is of another shape, and that says nothing about which names are gone."""
+    certificates = report.get("certificates") or []
+    sites = (report.get("caddy") or {}).get("sites") or []
+    if not certificates:
+        return []
+    return sorted(
+        {str(x["host"]) for x in [*certificates, *sites] if isinstance(x, dict) and "host" in x}
+    )
+
+
 def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
     """Publish the machine and certificate events; how many of each kind went out."""
     now = now or datetime.now(UTC)
@@ -34,6 +46,7 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
             " WHERE enrolled_at IS NOT NULL ORDER BY name"
         ).fetchall()
     counts = {"machines": 0, "silent": 0, "expiring": 0}
+    hosts: dict[str, list[str]] = {}
     for name, last_seen, body, away_days in rows:
         counts["machines"] += 1
         seen = when(last_seen)
@@ -49,6 +62,9 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
             report: dict[str, Any] = json.loads(body) if body else {}
         except ValueError:
             report = {}
+        served = _hosts(report)
+        if served:
+            hosts[name] = served
         for cert in report.get("certificates") or []:
             if not isinstance(cert, dict) or not isinstance(cert.get("host"), str):
                 continue
@@ -66,6 +82,10 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
                 )
             elif after is not None:
                 core.events.publish("system.certificate.renewed", ACTOR, data)
+    # What is left, for whoever still waits for a machine or a host name that is gone.
+    with core.store.reading() as conn:
+        known = [str(r[0]) for r in conn.execute("SELECT name FROM system_machine").fetchall()]
+    core.events.publish("system.machines.checked", ACTOR, {"machines": known, "hosts": hosts})
     # Orders for machines (ADR 0016): end what nobody fetched, tell what never came back.
     held = Orders(core, now=lambda: now)
     lost = held.tidy()

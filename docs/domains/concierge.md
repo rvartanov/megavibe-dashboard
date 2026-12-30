@@ -45,7 +45,9 @@ timer, so a case opens when the incident does. Silent machines, certificates, ag
 register dates come from `mvd system watch --data DIR`, which looks at every enrolled machine's
 last report, at when each active agent's tokens end and at the due dates in the registers; run
 it from a timer (every five minutes is enough). The same state told again adds no entry to a
-case. A `docs.date` case closed by hand stays closed until the next warning for that date.
+case. Each run also ends with `system.machines.checked`: cases about a machine that was removed
+from MVD, and certificate cases of a name that the machine no longer serves, then close (not those
+about orders, which somebody has to judge). A `docs.date` case closed by hand stays closed until the next warning for that date.
 
 ```ini
 # /etc/systemd/system/mvd-watch.timer (with an mvd-watch.service that runs the command as
