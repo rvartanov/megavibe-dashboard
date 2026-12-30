@@ -111,6 +111,8 @@ def _code(exc: anthropic.APIStatusError) -> str:
         return "level_refused"
     if status in (401, 403) or kind in ("authentication_error", "permission_error"):
         return "key_refused"
+    if status == 404 or kind == "not_found_error":
+        return "model_missing"
     if status == 402 or kind == "billing_error" or exc.error_code == SPENT:
         return "provider_limit"
     if status in (429, 529) or kind in ("rate_limit_error", "overloaded_error"):

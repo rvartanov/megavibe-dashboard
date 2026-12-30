@@ -1203,14 +1203,23 @@ class _Work:
                     self.lost = 0 if exc.free else most
                     renumber(messages)
                 return self._ask(system, offered, messages, fixed, last=last)
+            if self._both(exc):
+                self.ai.fallback_said(self.ready.about, "", exc.code)
+                raise Ended("failed", "concierge.ai.both_failed") from None
             raise Ended("failed", f"concierge.ai.error.{exc.code}") from None
         # Without a count of the provider the most it can have cost stays counted.
         if answer.cost is not None:
             self.ai.settle(cost, answer.cost, answer.input_tokens, answer.output_tokens)
         if not self.moved:
             self.ai.key_said(self.ready.about, "")
+        elif not self.ready.moved:
+            self.ai.fallback_said(self.ready.about, self.moved.rpartition(" ")[2], "")
         self.waited = False
         return answer
+
+    def _both(self, exc: ModelError) -> bool:
+        """Whether the first choice could not, and now the fallback cannot either."""
+        return bool(self.moved) and not self.ready.moved and exc.code in TAKES_OVER
 
     def _still_wanted(self) -> bool:
         """Whether the fallback it moved to is still the one that is chosen."""

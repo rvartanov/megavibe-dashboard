@@ -102,10 +102,10 @@ machines and what the other pages do. It is off by default.
 
 ### Turning it on
 
-1. Choose who runs the model ([ADR 0029](../adr/0029-ai-layer.md)): Anthropic, OpenAI, or an address
-   of your own that speaks the API of OpenAI (chat completions), such as Ollama. At Anthropic or
-   OpenAI, make a separate key for MVD, in a workspace or project of its own with a spending limit
-   there too.
+1. Choose who runs the model ([ADR 0029](../adr/0029-ai-layer.md)): Anthropic, OpenAI,
+   Google, xAI, OpenRouter, GatewaySynergy, Claude Code, Muse, or an AI server of your own that
+   speaks the API of OpenAI (chat completions), such as Ollama. For a key, make a separate one for
+   MVD, in a workspace or project of its own with a spending limit there too.
 2. Settings > Concierge: choose the provider, enter the key, or choose it from the vault, and save.
    An address of your own needs its price per million tokens too (0 when it costs nothing), because
    the limit per month counts with it; a key only when it asks for one. Then choose a model: the

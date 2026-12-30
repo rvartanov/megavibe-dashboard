@@ -23,9 +23,11 @@ try {
     await route.fulfill({ json: lists[new URL(route.request().url()).searchParams.get("provider")] });
   });
   let sent = null;
+  let refused = null;
   await page.route("**/api/core/settings", (route) => {
     if (route.request().method() !== "PATCH") return route.fallback();
     sent = route.request().postDataJSON().changes;
+    if (refused) return route.fulfill({ status: 400, json: { detail: { code: "refused", refused } } });
     return route.fulfill({ json: { settings: [], cleared: [] } });
   });
 
@@ -37,7 +39,7 @@ try {
   const said = field("concierge.ai.model").locator("[data-models]");
   await provider.waitFor();
   await provider.selectOption("off");
-  for (const key of ["concierge.ai.anthropic_key", "ai.openai.key", "ai.compatible.address"]) assert.equal(await field(key).isVisible(), false, key);
+  for (const key of ["concierge.ai.anthropic_key", "ai.openai.key", "ai.compatible.address", "concierge.ai.model", "concierge.ai.level"]) assert.equal(await field(key).isVisible(), false, key);
 
   const order = await card.locator("form").first().locator("[data-key]").evaluateAll((all) => all.map((el) => el.dataset.key));
   assert.equal(order[0], "concierge.ai.provider");
@@ -47,6 +49,21 @@ try {
   await said.filter({ hasText: "Save first" }).waitFor();
   assert.equal(await field("concierge.ai.anthropic_key").isVisible(), true);
   assert.match(await card.locator("[data-goes]").first().innerText(), /30 days/);
+
+  // Nobody answers at the address: that is said, and an address that is none says how it should be.
+  lists.gateway = { models: [], why: "provider_unreachable", first: "" };
+  await provider.selectOption("gateway");
+  await said.filter({ hasText: "does not answer now" }).waitFor();
+  refused = { "ai.gateway.address": "invalid" };
+  await field("ai.gateway.address").locator("input").fill("gateway");
+  await card.locator('form').first().locator('[type="submit"]').click();
+  await field("ai.gateway.address").getByText("beginning with https://").waitFor();
+  refused = null;
+  await field("ai.gateway.address").locator("input").fill("");
+  // What cannot be entered here does not ask to be saved.
+  lists.claude_code = { models: [], why: "no_key", first: "" };
+  await provider.selectOption("claude_code");
+  await said.filter({ hasText: "is not installed" }).waitFor();
 
   // The model of another provider is no choice here: one is picked from the list.
   await provider.selectOption("openai");

@@ -1181,7 +1181,7 @@ def test_a_request_that_could_go_over_the_limit_is_not_made(
     _on(core, **{MONTH: 1})
     thread = _ask(core, _person(core, maintainer, "person-a"))
     assert model.most(model.OPUS, 0) > 1_000_000
-    assert Ai(core).state() == "limit"
+    assert Ai(core).state() == "little"
     runner.run_once(core)
     assert provider.sent == []
     assert "spending limit" in _said(core, thread)[0]

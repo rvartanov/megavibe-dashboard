@@ -142,7 +142,39 @@ def test_both_cannot(core: Core, maintainer: Principal, fake: Callable[..., Fake
     thread = _ask(core, person)
     assert runner.run_once(core)
     assert len(provider.sent) == 2
-    assert _said(core, thread) == [translate("concierge.ai.error.provider_unreachable", "en")]
+    assert _said(core, thread) == [translate("concierge.ai.both_failed", "en")]
+    line = Ai(core).status()
+    assert (line.state, line.reason) == ("problem", "settings.status.concierge.both_failed")
+    # The next one goes well at the fallback: then it is only the first choice that cannot.
+    fake(ModelError("key_refused", free=True), _answer("Here."))
+    other = _ask(core, person)
+    assert runner.run_once(core)
+    assert _said(core, other) == ["Here."]
+    assert Ai(core).status().reason == "settings.status.concierge.on_fallback"
+
+
+@pytest.mark.parametrize("code", ["provider_limit", "provider_unreachable"])
+def test_the_card_says_what_the_last_question_found(
+    core: Core, maintainer: Principal, fake: Callable[..., Fake], code: str
+) -> None:
+    _agent(core, maintainer)
+    _on(core)
+    person = _person(core, maintainer, "person-a")
+    fake(ModelError(code, free=True), _answer("Fine again."))
+    _ask(core, person)
+    assert runner.run_once(core)
+    line = Ai(core).status()
+    assert (line.state, line.reason) == ("problem", f"settings.status.concierge.{code}")
+    _ask(core, person)
+    assert runner.run_once(core)
+    assert Ai(core).status().reason == "settings.status.concierge.ready"
+
+
+def test_too_little_left_is_not_the_same_as_all_used(core: Core, maintainer: Principal) -> None:
+    _agent(core, maintainer)
+    _on(core, **{MONTH: 1})
+    assert Ai(core).spent() == 0
+    assert Ai(core).state() == "little"
 
 
 def test_the_limit_of_the_month_holds_for_both(
