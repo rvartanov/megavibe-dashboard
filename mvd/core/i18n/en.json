@@ -2550,6 +2550,8 @@
   "services.no_url": "No address yet",
   "services.nobody": "Nobody yet.",
   "services.off_warning": "Saving ends every sign-in to this service now, and its secret stops working.",
+  "services.old_secret": "Old secret",
+  "services.old_secret.until": "Still works until {when}, or until you make a new one.",
   "services.public": "The service cannot keep a secret (an app in the browser or on a phone)",
   "services.redirects": "Redirect addresses",
   "services.redirects_hint": "One per line, exactly as the service gives them.",

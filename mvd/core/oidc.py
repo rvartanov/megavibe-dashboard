@@ -95,6 +95,8 @@ FORWARD_SECONDS = 60 * 60
 _LABEL = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
 HOST = re.compile(rf"{_LABEL}(\.{_LABEL})+(:[1-9][0-9]{{0,4}})?")
 
+# How long an old secret may go on working next to a new one; as for the tokens of agents.
+MAX_SECRET_GRACE = timedelta(days=7)
 _NOW = "strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')"
 _IDLE = f"strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now', '-{IDLE_MINUTES} minutes')"
 
@@ -265,12 +267,32 @@ SCHEMA = Schema(
                 "CREATE INDEX oidc_logout_due ON oidc_logout (due_at) WHERE done_at IS NULL",
             ),
         ),
+        Migration(
+            6,
+            "the secret before the last one, and until when it still works",
+            (
+                "ALTER TABLE oidc_service ADD COLUMN old_secret_hash TEXT",
+                "ALTER TABLE oidc_service ADD COLUMN old_secret_until TEXT",
+            ),
+        ),
     ),
 )
 
 
+def _ahead(moment: object) -> bool:
+    """Whether a stored moment is still to come; one that cannot be read is not."""
+    try:
+        return datetime.fromisoformat(str(moment)) > datetime.now(UTC)
+    except (ValueError, TypeError):
+        return False
+
+
 class ServiceError(ValueError):
     """A service registration or change is not acceptable."""
+
+
+class NoOldSecret(ServiceError):
+    """There is no working secret that could go on next to a new one."""
 
 
 class UnknownService(ServiceError):
@@ -310,6 +332,8 @@ class Service:
     forward_host: str | None = None
     label: str | None = None
     url: str | None = None
+    # Until when the secret before the last one works too; None when only one works.
+    old_secret_until: str | None = None
 
     @property
     def sign_in(self) -> str:
@@ -337,6 +361,7 @@ class Service:
             "label": self.label,
             "url": self.url,
             "sign_in": self.sign_in,
+            "old_secret_until": self.old_secret_until,
         }
 
 
@@ -658,11 +683,12 @@ class OIDC:
             forward_host=str(row[8]) if row[8] is not None else None,
             label=str(row[9]) if row[9] is not None else None,
             url=str(row[10]) if row[10] is not None else None,
+            old_secret_until=str(row[11]) if row[11] is not None and _ahead(row[11]) else None,
         )
 
     _SELECT = (
         "SELECT name, client_id, secret_hash, redirect_uris, logout_uri, created_at, created_by,"
-        " disabled_at, forward_host, label, url FROM oidc_service"
+        " disabled_at, forward_host, label, url, old_secret_until FROM oidc_service"
     )
 
     def services(self) -> list[Service]:
@@ -801,12 +827,15 @@ class OIDC:
                     "confidential is chosen when a service without a proxy gets its first"
                     " redirect addresses"
                 )
+            keeps = bool(old.redirect_uris and uris)
             secret = None
             if starts and not forward and wants is not False:
                 secret = SECRET_PREFIX + secrets.token_urlsafe(32)
             conn.execute(
                 "UPDATE oidc_service SET label = ?, url = ?, redirect_uris = ?, logout_uri = ?,"
-                " forward_host = ?, secret_hash = CASE WHEN ? THEN secret_hash ELSE ? END"
+                " forward_host = ?, secret_hash = CASE WHEN ? THEN secret_hash ELSE ? END,"
+                " old_secret_hash = CASE WHEN ? THEN old_secret_hash END,"
+                " old_secret_until = CASE WHEN ? THEN old_secret_until END"
                 " WHERE name = ?",
                 (
                     label,
@@ -814,8 +843,10 @@ class OIDC:
                     json.dumps(list(uris)),
                     logout,
                     forward_host,
-                    bool(old.redirect_uris and uris),
+                    keeps,
                     digest(secret) if secret else None,
+                    keeps,
+                    keeps,
                     name,
                 ),
             )
@@ -864,7 +895,8 @@ class OIDC:
         return row[0] is not None
 
     def disable(self, name: str) -> bool:
-        """Turn a service off and end every sign-in it holds. False if already off."""
+        """Turn a service off and end every sign-in it holds. False if already off. A secret
+        that was on its way out ends too: turning on again brings back only the last one."""
         with self._store.unit() as conn:
             row = conn.execute(
                 "SELECT client_id, disabled_at FROM oidc_service WHERE name = ?", (name,)
@@ -874,24 +906,39 @@ class OIDC:
             if row[1] is not None:
                 return False
             conn.execute(
-                "UPDATE oidc_service SET disabled_at = ? WHERE name = ?", (utc_now(), name)
+                "UPDATE oidc_service SET disabled_at = ?, old_secret_hash = NULL,"
+                " old_secret_until = NULL WHERE name = ?",
+                (utc_now(), name),
             )
             self._end_sign_ins(conn, str(row[0]))
         return True
 
-    def rotate_secret(self, name: str) -> str:
-        """A new client secret (shown once); the old one stops working now. A public
-        client becomes confidential. Also while the service is off, so a leaked secret can be
-        replaced before it is turned on again."""
+    def rotate_secret(self, name: str, *, grace: timedelta = timedelta(0)) -> str:
+        """A new client secret (shown once). The old one stops working now, or after
+        ``grace``, so a service can switch over without a gap; one from before that always
+        stops now. A public client becomes confidential. Also while the service is off, so a
+        leaked secret can be replaced before it is turned on again."""
+        if not timedelta(0) <= grace <= MAX_SECRET_GRACE:
+            raise ServiceError(f"the old secret can work for at most {MAX_SECRET_GRACE.days} days")
         secret = SECRET_PREFIX + secrets.token_urlsafe(32)
         with self._store.unit() as conn:
-            changed = conn.execute(
-                "UPDATE oidc_service SET secret_hash = ? WHERE name = ?"
+            row = conn.execute(
+                "SELECT secret_hash, disabled_at FROM oidc_service WHERE name = ?"
                 " AND forward_host IS NULL AND redirect_uris <> '[]'",
-                (digest(secret), name),
-            ).rowcount
-        if not changed:
-            raise ServiceError(f"no service named {name} that can hold a secret")
+                (name,),
+            ).fetchone()
+            if row is None:
+                raise ServiceError(f"no service named {name} that can hold a secret")
+            if grace and row[0] is None:
+                raise NoOldSecret(f"{name} has no secret that could go on working")
+            if grace and row[1] is not None:
+                raise NoOldSecret(f"{name} is off, so its old secret does not work")
+            until = (datetime.now(UTC) + grace).isoformat(timespec="microseconds")
+            conn.execute(
+                "UPDATE oidc_service SET secret_hash = ?, old_secret_hash = ?,"
+                " old_secret_until = ? WHERE name = ?",
+                (digest(secret), row[0] if grace else None, until if grace else None, name),
+            )
         return secret
 
     def authenticate_client(self, client_id: str, secret: str | None) -> Service:
@@ -900,7 +947,8 @@ class OIDC:
         failure = OAuthError("invalid_client", "client authentication failed", 401)
         with self._store.reading() as conn:
             row = conn.execute(
-                "SELECT name, secret_hash, disabled_at, forward_host FROM oidc_service"
+                "SELECT name, secret_hash, disabled_at, forward_host, old_secret_hash,"
+                " old_secret_until FROM oidc_service"
                 " WHERE client_id = ?",
                 (client_id,),
             ).fetchone()
@@ -910,10 +958,13 @@ class OIDC:
         if row[1] is None:
             matches = secret is None
         else:
+            good = [str(row[1])]
+            if row[4] is not None and _ahead(row[5]):
+                good.append(str(row[4]))
             matches = (
                 secret is not None
                 and len(secret) <= MAX_TOKEN_LENGTH
-                and hmac.compare_digest(digest(secret), str(row[1]))
+                and any(hmac.compare_digest(digest(secret), one) for one in good)
             )
         found = self.service(str(row[0]))
         if not matches or found is None:

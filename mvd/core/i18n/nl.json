@@ -2550,6 +2550,8 @@
   "services.no_url": "Nog geen adres",
   "services.nobody": "Nog niemand.",
   "services.off_warning": "Opslaan beëindigt nu elke inlog bij deze dienst, en het geheim werkt niet meer.",
+  "services.old_secret": "Oude geheim",
+  "services.old_secret.until": "Werkt nog tot {when}, of tot je een nieuw maakt.",
   "services.public": "De dienst kan geen geheim bewaren (een app in de browser of op een telefoon)",
   "services.redirects": "Terugkeeradressen",
   "services.redirects_hint": "Eén per regel, precies zoals de dienst ze opgeeft.",

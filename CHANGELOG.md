@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- A new secret for a service can leave the old one working for up to seven days (`grace_hours`), so the service can switch over without a gap. The Services page says until when ([how](docs/sso.md)).
+- Bij een nieuw geheim voor een dienst kan het oude nog hooguit zeven dagen blijven werken (`grace_hours`), zodat de dienst zonder onderbreking kan overstappen. De pagina Diensten zegt tot wanneer ([hoe](docs/sso.md)).
 - Google (Gemini) and xAI (Grok) are a choice for the Concierge, also as the fallback, each with a key of its own. The models come from their own list ([how](docs/domains/concierge.md#google-and-xai)).
 - Google (Gemini) en xAI (Grok) zijn een keuze voor de Concierge, ook als terugval, elk met een eigen sleutel. De modellen komen uit hun eigen lijst ([hoe](docs/domains/concierge.md#google-and-xai)).
 - Muse is a choice for the Concierge, also as the fallback, through a server of your own that already talks with it. You sign in there once, and choose one side chat; MVD uses only that one and never makes or picks another. Only the questions of whoever signed in go to Muse: for everybody else, and for what the Concierge does by itself, there is the fallback ([how](docs/domains/concierge.md#muse)).
