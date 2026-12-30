@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -37,8 +37,14 @@ def world(tmp_path: Path) -> Iterator[tuple[Core, TestClient]]:
     core.store.close()
 
 
-def seen(core: Core, ago: timedelta, certificates: list[dict[str, object]] | None = None) -> None:
-    report = json.dumps({"version": "0.1", "certificates": certificates or []})
+def seen(
+    core: Core,
+    ago: timedelta,
+    certificates: list[dict[str, object]] | None = None,
+    sites: Iterable[str] = (),
+) -> None:
+    caddy = {"sites": [{"host": host} for host in sites]}
+    report = json.dumps({"version": "0.1", "certificates": certificates or [], "caddy": caddy})
     with core.store.transaction() as conn:
         conn.execute(
             "UPDATE system_machine SET last_seen = ?, report = ? WHERE name = 'server-a'",
@@ -193,6 +199,13 @@ def test_cases_of_a_name_or_a_machine_that_is_gone_close(world: tuple[Core, Test
     about = {("system.certificate", f"host:{h}.example.test@server-a") for h in ("old", "app")}
     assert set(open_cases(core)) == about
     seen(core, timedelta(minutes=1))  # nothing read: that says nothing about the names
+    watch(core, NOW)
+    assert set(open_cases(core)) == about
+    many = [f"s{n}.example.test" for n in range(500)]
+    seen(core, timedelta(minutes=1), [kept], many)  # as many as an agent sends: maybe not all
+    watch(core, NOW)
+    assert set(open_cases(core)) == about
+    seen(core, timedelta(minutes=1), [kept], ["*.example.test"])  # still served, by the wildcard
     watch(core, NOW)
     assert set(open_cases(core)) == about
     unread: dict[str, object] = {"host": "app.example.test", "not_after": None}

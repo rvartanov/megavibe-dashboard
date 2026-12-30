@@ -23,14 +23,16 @@ from mvd.system.runtime import expiry_state
 ACTOR = "operator:cli"
 SILENT_AFTER = timedelta(minutes=15)
 TOKEN_WITHIN = timedelta(days=7)
+MAX_SITES = 500  # what an agent sends at most
 
 
 def _hosts(report: dict[str, Any]) -> list[str]:
     """Every host name in a report. Empty when no certificate was read: the web server was away
-    then, or the report is of another shape, and that says nothing about which names are gone."""
+    then, or the report is of another shape, and that says nothing about which names are gone.
+    Nor does a full list: an agent sends the first 500 names only."""
     certificates = report.get("certificates") or []
     sites = (report.get("caddy") or {}).get("sites") or []
-    if not certificates:
+    if not certificates or len(sites) >= MAX_SITES:
         return []
     return sorted(
         {str(x["host"]) for x in [*certificates, *sites] if isinstance(x, dict) and "host" in x}

@@ -705,7 +705,9 @@ def listen(cases: Cases, subscribe: Any) -> None:
             host, _, machine = subject.removeprefix("host:").rpartition("@")
             if machine not in machines:
                 cases.clear(CERTIFICATE, subject, key="case.signal.machine_removed")
-            elif machine in hosts and host not in hosts[machine]:
+            elif machine in hosts and not {host, f"*.{host.partition('.')[2]}"} & set(
+                hosts[machine]
+            ):
                 cases.clear(CERTIFICATE, subject, key="case.signal.host_gone")
 
     def inventory_new(event: Event) -> None:
