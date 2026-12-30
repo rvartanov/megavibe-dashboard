@@ -37,14 +37,12 @@ from mvd.security.vault import Vault
 
 __all__ = ["client", "core", "settings", "vault"]  # fixtures
 
-NOW = datetime.now(UTC)
 
-
-def later(core: Core, vault: Vault, days: int) -> dict[str, list[str]]:
+def later(core: Core, vault: Vault, days: int, now: datetime | None = None) -> dict[str, list[str]]:
     """What a person who may see everything finds after so many days."""
     boss = core.identities.by_name("boss")
     assert boss is not None
-    found = look(core, boss, Places(core, vault), datetime.now(UTC) + timedelta(days=days))
+    found = look(core, boss, Places(core, vault), (now or datetime.now(UTC)) + timedelta(days=days))
     return {f"{i['folder']}/{i['name']}": i["why"] for i in found["items"]}
 
 
@@ -101,8 +99,9 @@ def test_the_end_date(
     core: Core, client: TestClient, vault: Vault, days: int, why: list[str] | None
 ) -> None:
     person(core, client, LIST)
-    vault.describe(**ITEM, changes={"expires": (NOW + timedelta(days=days)).date().isoformat()})
-    assert later(core, vault, 0).get("demo/example-service") == why
+    now = datetime.now(UTC)  # one and the same, also when it is midnight in between
+    vault.describe(**ITEM, changes={"expires": (now + timedelta(days=days)).date().isoformat()})
+    assert later(core, vault, 0, now).get("demo/example-service") == why
 
 
 def test_the_age_follows_writes_and_moves_and_not_details(
