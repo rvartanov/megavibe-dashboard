@@ -90,6 +90,7 @@ function ago(ctx, value) {
   const minutes = Math.max(0, Math.round((Date.now() - Date.parse(value)) / 60000));
   if (minutes < 1) return ctx.t("access.ago.now");
   if (minutes < 60) return ctx.t("access.ago.minutes", { n: minutes });
+  if (Math.round(minutes / 60) === 1) return ctx.t("access.ago.hour");
   if (minutes < 48 * 60) return ctx.t("access.ago.hours", { n: Math.round(minutes / 60) });
   return ctx.t("access.ago.days", { n: Math.round(minutes / 1440) });
 }

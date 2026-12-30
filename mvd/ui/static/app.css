@@ -508,11 +508,11 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 /* Files with a message or a task. Tokens only. */
 .mvd-files{list-style:none;margin:var(--space-2) 0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-2)}
 .mvd-files:empty{display:none}
-.mvd-concierge__log .mvd-files li{padding:0;background:none;border:0;max-width:none;margin:0}
+.mvd-concierge__log :is(.mvd-files,.mvd-request) li{padding:0;background:none;border:0;max-width:none;margin:0}
 .mvd-picker{display:grid;gap:var(--space-2);margin-bottom:var(--space-3)}
 .mvd-picker .ds-field{margin:0}
-.mvd-picker input[type=file]{height:auto;padding:var(--space-2)}
-.mvd-picker input::file-selector-button{font:inherit;margin-inline-end:var(--space-2)}
+.mvd-picker input[type=file],.ds-field input[type=file]{height:auto;padding:var(--space-2)}
+.mvd-picker input::file-selector-button,.ds-field input::file-selector-button{font:inherit;margin-inline-end:var(--space-2)}
 .mvd-file{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3)}
 .mvd-file__name{flex:1 1 12rem;min-width:0;overflow-wrap:anywhere}
 .mvd-file__picture{display:block;max-width:100%;max-height:20rem;object-fit:contain;border:1px solid var(--subtle)}

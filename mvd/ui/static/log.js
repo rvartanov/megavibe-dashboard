@@ -194,7 +194,7 @@ async function showAudit(ctx) {
     } catch (error) {
       if (error.signin) return; // the sign-in page is there already
       more.disabled = false;
-      document.getElementById("log-more-status").textContent = t("error.load");
+      document.getElementById("log-more-status").textContent = t("error.step");
     }
   });
 }

@@ -47,6 +47,7 @@ and update the row (`sha256sum`) and the date in the same pull request.
 | A long list shows its first 50 rows, with a button for the next | `longList` in `mvd/ui/static/long_list.js` | `tools/pages/going.mjs` |
 | Leaving with text that is not saved asks first; saving, searching and an empty field do not | `mvd/ui/static/leave.js`; a form that only looks something up carries `data-nothing-lost` | `tools/pages/leaving.mjs` |
 | Going from page to page: nothing typed is lost, a slow page stays away, the keyboard has a place | `mvd/ui/static/app.js` | `tools/pages/going.mjs` |
+| A step that fails says why in sight, keeps what was typed and leaves the keyboard where it was | `mvd/ui/static/app.js` and the page itself | `tools/pages/failing.mjs` |
 | Versions, a changelog and release steps (6) | [releases.md](releases.md) | `tests/test_release.py` |
 | Own artwork, MegaVibe as umbrella (rule 46) | [brand/](../brand/README.md) | `tests/test_brand.py` |
 

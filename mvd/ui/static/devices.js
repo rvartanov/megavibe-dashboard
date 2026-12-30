@@ -43,7 +43,7 @@ export async function showDevices(box, { t, json, signin, remember }) {
     } catch (error) {
       if (error.signin) return signin();
       button.disabled = false;
-      box.querySelector("#devices-status").textContent = t("error.load");
+      box.querySelector("#devices-status").textContent = t("error.step");
     }
   };
   box.querySelector("[data-remember]")?.addEventListener("click", (event) =>
