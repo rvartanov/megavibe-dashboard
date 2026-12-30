@@ -7,7 +7,9 @@ check, approval rule and audit entry as the web interface, so the command line c
 nothing that person could not do in the browser. A secret or token never goes to the
 screen: it is written once to a new file that only the operator can read (``0600``).
 
-- ``service``: register a service for sign-in and agent tokens (``core.service.manage``).
+- ``service``: register a service for sign-in and agent tokens (``core.service.manage``), or
+  give one that exists a new secret (``--new-secret``) or switch it ``--off`` and ``--on``.
+  These three only say what they would do until ``--apply``.
 - ``role``: create a role if missing and give it grants (``core.role.manage``,
   ``core.grant.manage``). Run again, it only adds what is missing. ``--rename`` and
   ``--alias`` change what it is called.
@@ -63,16 +65,22 @@ def add_parsers(commands: Any, t: Callable[[str], str]) -> None:
     service.add_argument(
         "--redirect-uri",
         action="append",
-        required=True,
         metavar="URL",
         help=t("cli.help.operator_redirect_uri"),
     )
     kind = service.add_mutually_exclusive_group()
     kind.add_argument("--forward", action="store_true", help=t("cli.help.operator_forward"))
     kind.add_argument("--no-secret", action="store_true", help=t("cli.help.operator_no_secret"))
+    kind.add_argument("--new-secret", action="store_true", help=t("cli.help.operator_new_secret"))
+    kind.add_argument("--off", action="store_true", help=t("cli.help.operator_service_off"))
+    kind.add_argument("--on", action="store_true", help=t("cli.help.operator_service_on"))
     service.add_argument(
         "--secret-file", type=Path, metavar="PATH", help=t("cli.help.operator_secret_file")
     )
+    service.add_argument(
+        "--grace-hours", type=int, metavar="HOURS", help=t("cli.help.operator_secret_grace")
+    )
+    service.add_argument("--apply", action="store_true", help=t("cli.help.operator_service_apply"))
     service.set_defaults(func=_service)
 
     role = sub.add_parser("role", help=t("cli.help.operator_role"))
@@ -158,9 +166,14 @@ def add_parsers(commands: Any, t: Callable[[str], str]) -> None:
 
 
 def _service(args: argparse.Namespace, lang: str) -> int:
+    if args.new_secret or args.off or args.on:
+        return _service_change(args, lang)
+
     def step(core: Any, admin: Any) -> str:
         from mvd.core.oidc import service_scope
 
+        if not args.redirect_uri or args.apply or args.grace_hours is not None:
+            raise Refused(i18n.translate("cli.operator.service_register_args", lang))
         confidential = not (args.forward or args.no_secret)
         if confidential and args.secret_file is None:
             raise Refused(i18n.translate("cli.operator.secret_file_needed", lang))
@@ -170,7 +183,8 @@ def _service(args: argparse.Namespace, lang: str) -> int:
         if found is not None:
             if sorted(found.redirect_uris) != sorted(args.redirect_uri):
                 raise Refused(i18n.translate("cli.operator.service_differs", lang, name=args.name))
-            return i18n.translate("cli.operator.service_exists", lang, name=args.name)
+            said = i18n.translate("cli.operator.service_exists", lang, name=args.name)
+            return f"{said}\n{_is_off(args.name, lang)}" if found.disabled else said
         try:
             scope = service_scope(args.name)
         except ValueError as exc:
@@ -208,6 +222,123 @@ def _service(args: argparse.Namespace, lang: str) -> int:
         return i18n.translate(
             "cli.operator.service_done", lang, name=service.name, client=service.client_id
         )
+
+    return _run(args, lang, step)
+
+
+def _is_off(name: str, lang: str) -> str:
+    return i18n.translate("cli.operator.service_is_off", lang, name=name)
+
+
+def _service_change(args: argparse.Namespace, lang: str) -> int:
+    """A new secret for a service that exists, or switching it off or on: the same step as on
+    the Services page. It first says what it will do, and does it only with ``--apply``."""
+
+    def step(core: Any, admin: Any) -> str:
+        from datetime import timedelta
+
+        from mvd.core.oidc import MAX_SECRET_GRACE, service_scope
+        from mvd.core.permissions import Mode
+
+        def say(key: str, **values: Any) -> str:
+            return i18n.translate(f"cli.operator.{key}", lang, **values)
+
+        def named(key: str, **values: Any) -> str:
+            return say(key, name=args.name, **values)
+
+        action = "core.service.manage"
+        most = int(MAX_SECRET_GRACE.total_seconds() // 3600)
+        hours = args.grace_hours or 0
+        if args.redirect_uri or (
+            not args.new_secret and (args.secret_file or args.grace_hours is not None)
+        ):
+            raise Refused(say("service_change_args"))
+        if not 0 <= hours <= most:
+            raise Refused(say("bad_secret_grace", most=most))
+        try:
+            scope = service_scope(args.name)
+        except ValueError as exc:
+            raise Refused(str(exc)) from None
+        until = f" grace_hours={hours}" if hours else ""
+        what = f"rotate-secret{until}" if args.new_secret else "disable" if args.off else "enable"
+        detail = f"{what} {VIA}"
+        # The right first: a dry run is no way to learn what a person may not see.
+        mode = core.permissions.mode(admin, action, scope)
+        if mode is None:
+            # Through ``perform``, so that the refusal is in the audit log.
+            _perform(core, admin, lang, action, lambda: None, scope=scope, detail=detail)
+            raise Refused(say("forbidden", action=action))
+        if mode is Mode.APPROVE and not args.apply:
+            raise Refused(say("needs_approval", action=action))
+        found = core.oidc.service(args.name)
+        if found is None:
+            raise Refused(named("no_service"))
+
+        if args.new_secret:
+            if args.secret_file is None:
+                raise Refused(say("secret_file_needed"))
+            if found.sign_in != "oidc":
+                raise Refused(named("service_holds_no_secret"))
+            if hours and not found.confidential:
+                raise Refused(named("service_no_old_secret"))
+            if hours and found.disabled:
+                raise Refused(f"{_is_off(args.name, lang)}\n{say('service_off_no_grace')}")
+            # Said before the plan; the file itself is made with O_EXCL further on.
+            path, reason = args.secret_file, None
+            if path.exists() or path.is_symlink():
+                reason = os.strerror(errno.EEXIST)
+            elif not path.parent.is_dir():
+                reason = os.strerror(errno.ENOENT)
+            if reason is not None:
+                raise Refused(say("file_unusable", path=str(path), reason=reason))
+            plan = named("secret_plan_later", hours=hours) if hours else named("secret_plan_now")
+            if not found.confidential:
+                plan = named("secret_plan_first")
+            elif found.old_secret_until is not None:
+                plan = f"{plan}\n{say('secret_plan_older')}"
+            if found.disabled:
+                plan = f"{plan}\n{_is_off(args.name, lang)}"
+        elif found.disabled == args.off:
+            return _is_off(args.name, lang) if args.off else named("service_is_on")
+        elif args.off:
+            plan = named("service_off_plan")
+        else:
+            plan = named("service_on_plan")
+            if found.confidential:
+                plan = f"{plan}\n{say('service_on_secret')}"
+        if not args.apply:
+            return f"{plan}\n{say('service_dry')}"
+        print(plan, flush=True)
+
+        if not args.new_secret:
+            change = core.oidc.disable if args.off else core.oidc.enable
+            _perform(
+                core,
+                admin,
+                lang,
+                action,
+                lambda: change(args.name),
+                scope=scope,
+                detail=detail,
+            )
+            return named("service_off_done" if args.off else "service_on_done")
+
+        with new_private_file(args.secret_file, lang) as write:
+
+            def rotate() -> None:
+                # Inside the transaction: if the file cannot be written, the old one stays.
+                write(core.oidc.rotate_secret(args.name, grace=timedelta(hours=hours)))
+
+            _perform(
+                core,
+                admin,
+                lang,
+                action,
+                rotate,
+                scope=scope,
+                detail=detail,
+            )
+        return named("secret_done", path=str(args.secret_file))
 
     return _run(args, lang, step)
 

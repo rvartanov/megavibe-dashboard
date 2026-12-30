@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- `mvd operator service` can give a service that exists a new secret (`--new-secret`) and switch it `--off` and `--on`. It says what will happen first, and does it with `--apply` ([how](docs/sso.md)).
+- `mvd operator service` kan een bestaande dienst een nieuw geheim geven (`--new-secret`) en hem uitzetten (`--off`) en weer aanzetten (`--on`). Het zegt eerst wat er gaat gebeuren, en doet het met `--apply` ([hoe](docs/sso.md)).
 - A new secret for a service can leave the old one working for up to seven days (`grace_hours`), so the service can switch over without a gap. The Services page says until when ([how](docs/sso.md)).
 - Bij een nieuw geheim voor een dienst kan het oude nog hooguit zeven dagen blijven werken (`grace_hours`), zodat de dienst zonder onderbreking kan overstappen. De pagina Diensten zegt tot wanneer ([hoe](docs/sso.md)).
 - Google (Gemini) and xAI (Grok) are a choice for the Concierge, also as the fallback, each with a key of its own. The models come from their own list ([how](docs/domains/concierge.md#google-and-xai)).
