@@ -1318,3 +1318,25 @@ def test_the_name_of_the_chat_stays_with_whose_it_is(
     assert not [line for line in lines if CHAT in line]
     with core.store.reading() as conn:
         assert [r[0] for r in conn.execute("SELECT model FROM concierge_ai_job")] == ["muse"] * 2
+
+
+def test_a_renewal_that_waited_too_long_for_its_turn_does_not_start(
+    core: Core, gate: Gate, maintainer: Principal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    there = signed_in(core, gate, maintainer)
+    before = there.pair()
+    assert before is not None
+    asked: list[httpx.Request] = []
+
+    def count(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        return gate(request)
+
+    monkeypatch.setattr(wire, "TRANSPORT", httpx.MockTransport(count))
+    monkeypatch.setattr(muse_sign_in, "PATIENCE", 0.3)
+    with there._alone(), pytest.raises(ModelError):  # another one has the lock
+        there.fresh(maintainer.id, used=before.access)
+    time.sleep(1)  # its thread gets the lock now, and lets go of it
+    assert asked == []
+    with there._alone():
+        assert there.pair() == before

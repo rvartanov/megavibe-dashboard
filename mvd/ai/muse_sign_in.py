@@ -153,11 +153,11 @@ class SignIn:
         """Nobody waits long for it, but it goes on by itself and keeps the lock: a new pair that
         comes late is the only one that works then, so it may not get lost."""
         try:
-            return patiently(lambda _: self._renewed(needed), _always, seconds=PATIENCE)
+            return patiently(lambda left: self._renewed(needed, left), _always, seconds=PATIENCE)
         except ModelError as exc:
             raise ModelError(exc.code, free=True) from None  # no question was in it
 
-    def _renewed(self, needed: Callable[[Pair], bool]) -> Pair | None:
+    def _renewed(self, needed: Callable[[Pair], bool], left: threading.Event) -> Pair | None:
         with self._alone():
             pair = self.pair()  # somebody else can have done it meanwhile
             if pair is not None and pair is self._unkept:
@@ -166,6 +166,8 @@ class SignIn:
                 self._unkept = None
             if pair is None or pair.over or not needed(pair):
                 return pair
+            if left.is_set():  # it waited for the lock too long: signing out may be next in line
+                raise ModelError("provider_unreachable", free=True)
             try:
                 new = _tokens(
                     pair.renews,
