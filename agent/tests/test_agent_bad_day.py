@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mvd_agent import cli, client, collect
+from mvd_agent import cli, client, collect, logs
 from mvd_agent.apply import Applier, run_program
 from mvd_agent.checks import host
 
@@ -147,3 +147,14 @@ def test_a_fault_in_one_round_does_not_end_the_agent(
     naps.clear()
     with pytest.raises(RuntimeError):  # asked for by a person: they see what went wrong
         cli.main([*argv, "--once"])
+
+
+def test_a_key_file_left_empty_by_a_power_cut_is_made_again(tmp_path: Path) -> None:
+    path = tmp_path / "key"
+    path.touch()
+    key = logs.secret_key(path)
+    assert len(key) == 32
+    assert logs.secret_key(path) == key
+    path.write_text("ab\n")  # something else is wrong: a person has to look
+    with pytest.raises(ValueError, match="damaged"):
+        logs.secret_key(path)

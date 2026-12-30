@@ -13,6 +13,8 @@
 - Veiliger: een sessie van een onthouden apparaat telt nooit op een openbare of lokale ingang, hoe de cookie ook is geschreven, en een beperkt token kan alleen zichzelf uitzetten, niet de andere tokens van dezelfde deelnemer.
 - When a step does not work, the page says so truly and in sight. A wrong password keeps your name, a server that does not answer is no longer called a wrong password, a wrong mail code or address says what to do, quiet hours and "Check now" answer next to their button, and the keyboard stays where it was. A few texts and buttons on a phone are put right as well.
 - Als een stap niet lukt, zegt de pagina dat naar waarheid en in beeld. Bij een fout wachtwoord blijft je naam staan, een server die niet antwoordt heet geen fout wachtwoord meer, bij een verkeerde mailcode of een verkeerd adres staat wat je kunt doen, stille uren en "Nu controleren" antwoorden bij hun knop, en het toetsenbord blijft waar het was. Ook zijn een paar teksten en knoppen op een telefoon rechtgezet.
+- A power cut just after the installation no longer stops the error counts of a machine for good: an empty key file is made again.
+- Een stroomstoring vlak na de installatie stopt de fouttelling van een machine niet meer voorgoed: een leeg sleutelbestand wordt opnieuw gemaakt.
 - A message that comes in while an agent asks for its inbox stays unread. It could be marked as seen with the rest, without ever being counted.
 - Een bericht dat binnenkomt terwijl een agent zijn postvak opvraagt, blijft ongelezen. Het kon met de rest als gezien worden gemarkeerd zonder ooit te zijn meegeteld.
 - Something new on a machine is told again with the next report when the case for it could not be made, for example because the database was busy.
