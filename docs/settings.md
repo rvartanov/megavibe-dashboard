@@ -183,3 +183,7 @@ nothing; `null` is back to the default; never a secret), `DELETE /settings/{key}
 `people` also lists the active people who can be picked (name and whether a confirmed mail
 address exists, never the address) and the default. A domain declares its settings in its domain contract
 (`Domain.settings`) and its status lines in `Domain.setup`.
+
+As a tool (`core_settings`, for agents and the Concierge) the same list is shorter, so that it fits: a field
+that is empty or `false` is left out, except `value` and `present`. A field that is not there therefore means "none"
+or "no"; a `0` is always there. The API itself leaves nothing out.
