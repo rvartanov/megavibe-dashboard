@@ -96,7 +96,8 @@ at Anthropic: MVD cannot hold that back itself.
 
 ### Muse
 
-1. Make a new chat in Muse, only for the Concierge. Do not take your main chat.
+1. Make a new chat in Muse, only for the Concierge. Do not take your main chat. It does not show up in MVD by itself: ask
+   the administrator of the server that talks with Muse to add it there.
 2. Choose Muse in MVD, enter the address of the server that talks with Muse and press **Save**.
 3. Press **Sign in at Muse**. Sign in there and allow only that one chat.
 4. Choose that chat at **Side chat at Muse** and press **Save** again.

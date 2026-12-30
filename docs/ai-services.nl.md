@@ -97,7 +97,8 @@ extra gebruik uit in je account bij Anthropic: MVD kan dat zelf niet tegenhouden
 
 ### Muse
 
-1. Maak in Muse een nieuwe chat, alleen voor de Concierge. Neem niet je hoofdchat.
+1. Maak in Muse een nieuwe chat, alleen voor de Concierge. Neem niet je hoofdchat. Hij verschijnt niet vanzelf in MVD: vraag
+   de beheerder van de server die met Muse praat om hem daar toe te voegen.
 2. Kies Muse in MVD, vul het adres in van de server die met Muse praat en druk op **Opslaan**.
 3. Druk op **Aanmelden bij Muse**. Meld je daar aan en sta alleen die ene chat toe.
 4. Kies die chat bij **Zijchat bij Muse** en druk weer op **Opslaan**.
