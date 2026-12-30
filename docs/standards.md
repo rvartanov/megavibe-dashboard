@@ -41,6 +41,7 @@ and update the row (`sha256sum`) and the date in the same pull request.
 | Supply chain: locks with hashes, pinned Actions, secret scan, dependency audit | `.github/` | `tests/test_workflows.py`, `tests/test_standards.py` |
 | One notification model (1p): MVD is the reference | [push.md](push.md), [mail.md](mail.md), [wake.md](wake.md) | `tests/test_push.py`, `tests/test_push_events.py`, `tests/test_wake.py` |
 | House style through tokens only, texts in NL and EN | `mvd/ui/static/ds/`, `mvd/core/i18n/` | `tests/test_raw_colours.py`, `tests/test_i18n.py` |
+| A refusal of the server that a page shows (rights, connecting, services) has a text in NL and EN | `mvd/ui/static/refusals.js`, `refusal.*` in `mvd/core/i18n/` | `tests/test_refusals.py`, `tools/pages/services.mjs` |
 | WCAG 2.2 AA, checked by a machine before merge (rule 29) | axe on every page, phone and desktop | `tools/pages/walk.mjs` |
 | One "Updated" control per page, and Compact or all open (rules 3 and 48) | `mvd/ui/static/page_tools.js` | `tools/pages/tools.mjs` |
 | New messages show in an open conversation, and what is being written stays | `mvd/ui/static/thread_rows.js` | `tools/pages/messages.mjs` |

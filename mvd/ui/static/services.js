@@ -1,6 +1,7 @@
 // The Services page (product design 2.5): every service of the estate with a link to it, and
 // whether people sign in there through MVD (ADR 0005). Forms stay behind a tap.
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
+import { refusalReason } from "/static/refusals.js";
 import { groupAttr } from "/static/ds/js/sections.js";
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
@@ -25,7 +26,7 @@ function errorText(ctx, error) {
   if (error?.status === 422) return ctx.t("services.error.fields");
   // The server says this one in English only; it is what goes wrong most.
   if (error?.status === 400 && /^a service named \S+ exists$/.test(error.detail)) return ctx.t("services.error.taken");
-  if (error?.status === 400 && typeof error.detail === "string") return ctx.t("services.error.refused", { reason: error.detail });
+  if (error?.status === 400 && typeof error.detail === "string") return ctx.t("services.error.refused", { reason: refusalReason(ctx, error.detail) });
   return ctx.t("services.error.generic");
 }
 

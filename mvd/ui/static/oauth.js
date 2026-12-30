@@ -2,6 +2,7 @@
 // signed-in person picks the role it gets, or says no. The server builds the address to go
 // back to from what it checked; this page only follows it.
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
+import { refusalReason } from "/static/refusals.js";
 import { esc } from "/static/ds/js/nav.js";
 import { figurePage } from "/static/brand.js";
 import { agentChoice, optional, refusalText } from "/static/access.js";
@@ -30,7 +31,7 @@ function errorText(ctx, error) {
   if (refusal) return refusal;
   if (error?.status === 404) return ctx.t("oauth.error.expired");
   if (error?.status === 403) return ctx.t("oauth.error.forbidden");
-  if (error?.status === 400 && typeof error.detail === "string") return ctx.t("oauth.error.refused", { reason: error.detail });
+  if (error?.status === 400 && typeof error.detail === "string") return ctx.t("oauth.error.refused", { reason: refusalReason(ctx, error.detail) });
   return ctx.t("oauth.error.generic");
 }
 
