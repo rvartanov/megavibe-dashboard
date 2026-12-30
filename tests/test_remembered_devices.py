@@ -248,7 +248,7 @@ def test_a_remembered_session_does_not_count_on_a_public_entrance(core: Core) ->
         f"{SESSION_COOKIE}\xa0={sid}",
         f"{SESSION_COOKIE}=x; {SESSION_COOKIE} ={sid}",
     ):
-        sent = {"Cookie": cookie.encode("latin-1")}
+        sent = {b"Cookie": cookie.encode("latin-1")}
         assert outside.get("/api/core/me", headers=sent).status_code == 401, cookie
     assert client.get("/api/core/me").status_code == 200
     # A session that is not remembered is as before.

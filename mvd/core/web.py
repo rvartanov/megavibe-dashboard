@@ -1593,6 +1593,14 @@ def router(core: Core) -> APIRouter:
             core.identities.lookup(token.strip()) if scheme.lower() == "bearer" and token else None
         )
 
+    def carried_token(request: Request) -> str | None:
+        """The id of the token of this request, or of the one its browser session came from."""
+        if request.headers.get("authorization") is not None:
+            found = bearer_token(request)
+            return found[0] if found else None
+        live = core.sessions.lookup(request.cookies.get(COOKIE) or "")
+        return live.token_id if live else None
+
     def presented_token(request: Request) -> tuple[str, Principal]:
         """The bearer token of this request and its principal; 401 otherwise."""
         found = bearer_token(request)
@@ -1666,8 +1674,7 @@ def router(core: Core) -> APIRouter:
         # Revoking your own token needs no grant: anyone may switch their own key off. A narrowed
         # token does that with itself only; for the others it stays as narrow as it is.
         action_scope = f"principal:{owner}"
-        itself = bearer_token(request) if who.restriction is not None else None
-        if owner == who.id and (who.restriction is None or (itself and itself[0] == token_id)):
+        if owner == who.id and (who.restriction is None or carried_token(request) == token_id):
             if core.passkeys.owns_token(token_id):
                 core.audit.append(
                     who.actor, "core.token.revoke", f"{action_scope} token={token_id}", "denied"

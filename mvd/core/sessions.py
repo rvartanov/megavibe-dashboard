@@ -123,6 +123,7 @@ class LiveSession:
     by_link: bool = False
     remembered: bool = False
     lapsed: bool = False
+    token_id: str = ""  # the token behind it
 
     @property
     def strong(self) -> bool:
@@ -381,6 +382,7 @@ class Sessions:
             bool(row[6]),
             remembered,
             lapsed,
+            str(row[1]),
         )
 
     def _method(self, token_id: str) -> Method:

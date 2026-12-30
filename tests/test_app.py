@@ -18,6 +18,7 @@ from mvd.core.context import Core
 from mvd.core.domain import NavItem
 from mvd.core.i18n import catalogue
 from mvd.core.identity import Kind, Restriction
+from mvd.core.sessions import COOKIE
 from mvd.security.details import KINDS
 from mvd.ui import STATIC
 from mvd.ui.pages import Release
@@ -268,6 +269,14 @@ def test_a_narrowed_token_switches_off_only_itself(core: Core, client: TestClien
     assert core.audit.entries()[-1].outcome == "denied"
     done = client.delete(f"/api/core/tokens/{itself}", headers=_auth(narrow))
     assert done.json() == {"revoked": True}
+    # A browser session from a narrowed token is just as narrow.
+    second, narrow = core.identities.issue_token(who.id, "second", restriction=limit)
+    client.cookies.set(COOKIE, core.sessions.start_with_token(narrow)[0])
+    here = {"Origin": str(client.base_url)}
+    assert client.delete(f"/api/core/tokens/{other}", headers=here).status_code == 403
+    done = client.delete(f"/api/core/tokens/{second}", headers=here)
+    assert done.json() == {"revoked": True}
+    client.cookies.clear()
     done = client.delete(f"/api/core/tokens/{other}", headers=_auth(whole))
     assert done.json() == {"revoked": True}
 
