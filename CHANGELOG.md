@@ -3,6 +3,8 @@
 ## Unreleased / Niet uitgebracht
 - Cases about a machine that was removed, or about the certificate of a name it no longer serves, close by themselves. They stayed open for good.
 - Zaken over een verwijderde machine, of over het certificaat van een naam die zij niet meer bedient, sluiten vanzelf. Ze bleven voorgoed open.
+- A mail that the mail server accepted is no longer sent again when only closing the connection goes wrong.
+- Een mail die de mailserver heeft aangenomen, gaat niet nog eens de deur uit als alleen het sluiten van de verbinding misgaat.
 - The Concierge answers in the language of the page you write on, also when you never picked one under Account. Until now it took English then.
 - De Concierge antwoordt in de taal van de pagina waarop je schrijft, ook als je bij Account nooit een taal koos. Tot nu toe nam hij dan Engels.
 - Concierge with Muse: the settings and the guide now say that the administrator of the Muse server has to add a new chat before it can be chosen.

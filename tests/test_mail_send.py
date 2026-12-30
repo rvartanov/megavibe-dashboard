@@ -4,6 +4,7 @@ address, quiet hours, the limit, retries and what the mail says. Synthetic data 
 from __future__ import annotations
 
 import json
+import smtplib
 import sqlite3
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -618,3 +619,51 @@ def test_a_dropped_mail_is_in_the_audit(core: Core) -> None:
     assert (last.actor, last.action, last.outcome) == ("agent:agent-a", "core.mail.send", "failed")
     assert rows(core)[0]["id"] in last.target
     assert "Report" not in last.target
+
+
+@pytest.mark.parametrize("security", ["starttls", "tls"])
+def test_a_mail_the_server_took_counts_as_sent_when_the_goodbye_fails(
+    monkeypatch: pytest.MonkeyPatch, security: str
+) -> None:
+    taken: list[str] = []
+    refuse = False
+
+    class Server(smtplib.SMTP):
+        def __init__(self, *_: Any, **__: Any) -> None:
+            pass
+
+        def starttls(self, *_: Any, **__: Any) -> tuple[int, bytes]:
+            return 220, b"go on"
+
+        def login(self, *_: Any, **__: Any) -> Any:
+            pass
+
+        def send_message(self, msg: Any, *_: Any, **__: Any) -> Any:
+            if refuse:
+                raise smtplib.SMTPDataError(451, b"later")
+            taken.append(msg["Subject"])
+
+        def docmd(self, *_: Any) -> tuple[int, bytes]:
+            return 421, b"closing"  # the answer to QUIT
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(smtplib, "SMTP", Server)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", Server)
+    send = mail.smtp_sender(
+        mail.MailSettings(
+            host="mail.example.test",
+            port=587,
+            user="u",
+            sender="mvd@example.test",
+            password_file=None,
+            security=security,
+            password_reader=lambda: "x",
+        )
+    )
+    send(ADDRESS, "once", "text")
+    assert taken == ["once"]
+    refuse = True
+    with pytest.raises(mail.MailError):  # not taken, so it still counts as failed
+        send(ADDRESS, "refused", "text")

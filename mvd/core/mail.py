@@ -181,6 +181,7 @@ def deliver(settings: MailSettings, msg: EmailMessage) -> None:
         msg["From"] = settings.sender
     if msg["Message-ID"] is None:
         msg["Message-ID"] = make_msgid(domain=parseaddr(settings.sender)[1].rsplit("@", 1)[-1])
+    accepted = False
     try:
         if settings.password_reader is not None:
             password = settings.password_reader() or ""
@@ -196,13 +197,17 @@ def deliver(settings: MailSettings, msg: EmailMessage) -> None:
                 smtp.starttls(context=context)
                 smtp.login(settings.user, password)
                 smtp.send_message(msg)
+                accepted = True
         else:
             with smtplib.SMTP_SSL(
                 settings.host, settings.port, context=context, timeout=30
             ) as smtp:
                 smtp.login(settings.user, password)
                 smtp.send_message(msg)
+                accepted = True
     except (OSError, smtplib.SMTPException) as exc:
+        if accepted:  # only the goodbye failed: sending it again would deliver it twice
+            return
         raise MailError(f"sending failed: {type(exc).__name__}") from exc
 
 
