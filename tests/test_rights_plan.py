@@ -73,7 +73,10 @@ def test_several_keys_are_the_same_or_differ(core: Core) -> None:
     plan = _plan(core)
     assert ("keys_same", "agent-a") in plan
     assert [line["label"] for line in plan["keys_differ", "agent-b"].lines] == ["key-0", "key-1"]
-    assert all(line["ends"] for line in plan["ends", "agent-b"].lines)
+    # Only the key of a role makes itself last longer today.
+    [renews] = plan["ends", "agent-c"].lines
+    assert renews["ends"]
+    assert ("ends", "agent-b") not in plan
     assert ("keys_differ", "agent-c") in plan
     assert {x["label"] for x in plan["keys_of_person", "person-a"].lines} == {"script", "init"}
 
@@ -124,6 +127,25 @@ def test_a_role_that_is_off_is_said(core: Core) -> None:
     plan = _plan(core)
     assert plan["role_off", "agent-a"].lines == ({"name": "keeps-the-wiki"},)
     assert ("folded", "agent-a") not in plan
+
+
+def test_a_role_that_is_off_or_past_through_a_group(core: Core) -> None:
+    admin = _admin(core)
+    group = core.roles.create_group("group-a", by=admin)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.roles.add_member(group.id, agent, by=admin)
+    off = core.roles.create_role("is-off", by=admin)
+    past = core.roles.create_role("is-past", by=admin)
+    core.roles.assign(off.id, by=admin, group_id=group.id)
+    given = core.roles.assign(past.id, by=admin, group_id=group.id)
+    core.roles.set_role_active(off.id, False, by=admin)
+    core.roles.set_role_active(past.id, False, by=admin)
+    with core.store.transaction() as conn:
+        past_end = ("2026-01-01T00:00:00+00:00", given.id)
+        conn.execute("UPDATE assignment SET ends_at = ? WHERE id = ?", past_end)
+    plan = _plan(core)
+    assert plan["role_off", "agent-a"].lines == ({"name": "is-off"},)
+    assert plan["group", "group-a"].lines == ({"member": "agent-a"}, {"role": "is-off"})
 
 
 def test_who_talks_in_one_place_or_asks_first_gains_too(core: Core) -> None:
@@ -197,7 +219,14 @@ def test_what_the_concierge_no_longer_approves(core: Core) -> None:
     role = core.roles.create_role("concierge", by=admin)
     core.permissions.grant_holder(role.holder, by=admin, pattern=risky)
     core.permissions.grant_holder(role.holder, by=admin, pattern=WRITE)
-    core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    # What another role of it gives never counted for deciding.
+    other = core.roles.create_role("writes-secrets", by=admin)
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern="security.secret.write")
+    core.permissions.grant_holder(other.holder, by=admin, pattern="security.secret.write")
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE principal SET created_by = NULL WHERE id = ?", (agent.id,))
+    core.roles.assign(other.id, by=admin, principal=agent)
     assert _plan(core)["decides", "agent-a"].lines == ({"action": risky},)
 
 

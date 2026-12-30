@@ -72,7 +72,7 @@ def _plan(args: argparse.Namespace, lang: str) -> int:
     try:
         with new_private_file(args.out, lang) as write:
             found, migrated = rights_plan(args.data)
-            write(told(found, lang))
+            write(told(found, lang, migrated=migrated))
     except Refused as exc:
         print(str(exc), file=sys.stderr)
         return EXIT_PROBLEMS
@@ -86,13 +86,15 @@ def _plan(args: argparse.Namespace, lang: str) -> int:
     return EXIT_OK
 
 
-def told(found: Sequence[Item], lang: str) -> str:
+def told(found: Sequence[Item], lang: str, *, migrated: bool = False) -> str:
     """The dry run as text: per step what changes, one heading for each kind."""
 
     def t(key: str, **params: object) -> str:
         return i18n.translate(key, lang, **params)
 
     text = [t("cli.plan.title"), "", t("cli.plan.about")]
+    if migrated:
+        text += ["", t("cli.plan.migrated")]
     for step in (3, 4, 5):
         text += ["", f"## {t(f'cli.plan.step.{step}')}"]
         mine = [item for item in found if item.step == step]

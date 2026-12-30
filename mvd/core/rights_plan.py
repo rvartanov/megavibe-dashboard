@@ -19,7 +19,7 @@ from mvd.core.actions import ActionRegistry, Risk
 from mvd.core.identity import MACHINE, Identities, Kind, Principal, same_name
 from mvd.core.oauth import OAuth
 from mvd.core.permissions import Answer, Grant, Holder, HolderGrant, Mode, Permissions
-from mvd.core.proposals import is_concierge
+from mvd.core.proposals import CONCIERGE
 from mvd.core.roles import Roles
 from mvd.core.storage import Store
 
@@ -114,16 +114,26 @@ def _label(all_: _All, way: Way) -> dict[str, Any]:
     return {"way": way[1], "label": label, "ends": all_.ends.get(way[0], "")[:10]}
 
 
-def _off(all_: _All) -> dict[str, list[str]]:
-    """The roles that somebody has and that are switched off."""
-    found: dict[str, list[str]] = {}
+def _given(all_: _All) -> list[tuple[str | None, str | None, str, bool]]:
+    """``(who, group, role, whether the role is on)`` of every role that is given and not past."""
     with all_.store.reading() as conn:
         rows = conn.execute(
-            "SELECT DISTINCT a.principal, r.name FROM assignment a JOIN role r ON r.id = a.role"
-            " WHERE a.principal IS NOT NULL AND a.ended_at IS NULL AND r.active = 0 ORDER BY r.name"
+            "SELECT a.principal, a.grp, r.name, r.active FROM assignment a"
+            " JOIN role r ON r.id = a.role WHERE a.ended_at IS NULL"
+            " AND (a.ends_at IS NULL OR datetime(a.ends_at) > datetime('now')) ORDER BY r.name"
         ).fetchall()
-    for who, role in rows:
-        found.setdefault(str(who), []).append(str(role))
+    return [(r[0], r[1], str(r[2]), bool(r[3])) for r in rows]
+
+
+def _off(all_: _All) -> dict[str, list[str]]:
+    """The roles that somebody has, also through a group, and that are switched off."""
+    given = [(who, group, role) for who, group, role, on in _given(all_) if not on]
+    found: dict[str, list[str]] = {}
+    for one in all_.everyone if given else []:
+        groups = {group.id for group in all_.roles.groups_of(one)}
+        roles = {role for who, group, role in given if who == one.id or group in groups}
+        if roles:
+            found[one.id] = sorted(roles)
     return found
 
 
@@ -221,10 +231,14 @@ def _connections(all_: _All, open_tasks: Callable[[Collection[str]], int]) -> It
 
 def _double(all_: _All) -> Iterator[Item]:
     shown = all_.identities.display_names()
-    roles = [role.name for role in all_.roles.roles()]
+    roles = {r.name: [r.name, *filter(None, [r.display_name])] for r in all_.roles.roles()}
     for who in all_.identities.all():
         names = [who.name, *([shown[who.id]] if who.id in shown else [])]
-        same = tuple({"name": r} for r in roles if any(same_name(r, name) for name in names))
+        same = tuple(
+            {"name": role}
+            for role, called in roles.items()
+            if any(same_name(one, other) for one in called for other in names)
+        )
         if same:
             yield Item(3, "double", who.name, {"count": len(same)}, same, asks=True)
 
@@ -236,7 +250,8 @@ def _decides(all_: _All) -> Iterator[Item]:
         if who.kind is Kind.PERSON:
             continue
         ways = all_.ways.get(who.id, [])
-        concierge = [way for way in ways if is_concierge(way[3])]
+        # It decides by that role alone, whatever other roles it has.
+        concierge = [way for way in ways if way[1] == "role" and way[3].role == CONCIERGE]
         free = {
             action.name
             for way in concierge
@@ -271,7 +286,8 @@ def _addresses(all_: _All) -> Iterator[Item]:
 def _renews(all_: _All) -> Iterator[Item]:
     """Decision 29: a key that replaces itself keeps its end."""
     for who in all_.everyone:
-        keys = [way for way in _keys(all_, who) if way[1] in ("key", "address")]
+        # Only the key of a role can.
+        keys = [w for w in _keys(all_, who) if w[1] == "key" and w[3].assignment is not None]
         if who.kind is not Kind.PERSON and keys:
             yield Item(4, "ends", who.name, lines=tuple(_label(all_, way) for way in keys))
 
@@ -340,15 +356,11 @@ def _together(
 
 def _groups(all_: _All) -> Iterator[Item]:
     groups = {group.id: group.name for group in all_.roles.groups()}
-    with all_.store.reading() as conn:
-        roles = conn.execute(
-            "SELECT a.grp, r.name FROM assignment a JOIN role r ON r.id = a.role"
-            " WHERE a.grp IS NOT NULL AND a.ended_at IS NULL ORDER BY r.name"
-        ).fetchall()
+    given = _given(all_)
     for id_, name in groups.items():
         inside = sorted(all_.names.get(m) or groups.get(m, m) for m in all_.roles.members(id_))
         lines: list[dict[str, Any]] = [{"member": m} for m in inside]
-        lines += [{"role": str(role)} for group, role in roles if str(group) == id_]
+        lines += [{"role": role} for _, group, role, _ in given if group == id_]
         for grant in all_.permissions.holder_grants(Holder("group", id_)):
             lines.append({"gives": grant.pattern or grant.role, "place": grant.scope or ""})
         yield Item(5, "group", name, {"count": len(inside)}, tuple(lines), asks=True)
