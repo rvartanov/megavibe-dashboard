@@ -23,6 +23,7 @@ from mvd.communication.conversations import (
     TASK_ASSIGN,
     TASK_STATUS,
     WRITE,
+    Conversations,
     mention_key,
 )
 from mvd.core.context import Core
@@ -580,6 +581,29 @@ def test_hub_wait_me_participants_and_attention_act(core: Core, admin: Principal
         _tool(core, b, "hub_attention_act", {"item": f"conv:{cid}", "action": "later"})
     with pytest.raises(ToolError, match="scope"):
         _tool(core, b, "hub_wait", {"scope": "everything", "timeout_seconds": 1})
+
+
+def test_a_message_during_the_inbox_is_not_marked_seen_with_it(
+    core: Core, admin: Principal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lead, _ = _someone(core, admin, "agent-lead", (*MEMBER, TASK_ASSIGN))
+    b, _ = _someone(core, admin, "agent-b")
+    cid = _tool(core, lead, "hub_start", {"domain": "ops", "title": "Ops", "members": [b.id]})[
+        "conversation"
+    ]["id"]
+    real = Conversations.unread
+
+    def meanwhile(self: Conversations, *args: Any) -> Any:
+        found = real(self, *args)
+        _tool(core, lead, "hub_post", {"conversation": cid, "text": "just now"})
+        return found
+
+    monkeypatch.setattr(Conversations, "unread", meanwhile)
+    inbox = _tool(core, b, "hub_inbox", {})
+    monkeypatch.setattr(Conversations, "unread", real)
+    assert inbox["conversations"] == []
+    _tool(core, b, "hub_mark_seen", {"up_to": inbox["up_to"]})
+    assert [c["unread"] for c in _tool(core, b, "hub_inbox", {})["conversations"]] == [1]
 
 
 def test_hub_wait_reads_every_batch_before_it_sleeps(

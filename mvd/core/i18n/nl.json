@@ -3340,6 +3340,7 @@
   "system.machine_routes.error.file_invalid": "het bestand van MVD was niet geldig",
   "system.machine_routes.error.managed_foreign": "het beheerde bestand op de machine is niet door MVD geschreven",
   "system.machine_routes.error.reload_failed": "Caddy herlaadde niet",
+  "system.machine_routes.error.restore_failed": "de wijziging mislukte en het vorige bestand kon niet terug; de agent blijft het proberen (is de schijf vol?)",
   "system.machine_routes.file": "Het bestand dat de agent schrijft",
   "system.machine_routes.hand_confirm": "Ik heb een kopie, en de naam is uit de Caddyfile (zonder herladen) als dit wordt toegepast",
   "system.machine_routes.hand_steps": "De eigen Caddyfile van de machine bedient {names} nog. Bewaar een kopie van dat bestand, haal de naam uit zijn blok (of het hele blok weg als het niets anders bedient) en herlaad Caddy niet: toepassen wisselt beide in één keer om. Heeft deze wijziging eerst goedkeuring nodig? Pas het bestand dan pas na de goedkeuring aan. Mislukt het toepassen, zet het blok dan terug en herlaad Caddy.",

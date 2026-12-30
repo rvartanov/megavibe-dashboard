@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -13,6 +14,7 @@ from strong import strong_headers
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
+from mvd.core.events import Event
 from mvd.core.identity import Kind
 from mvd.system.inventory import names
 
@@ -438,3 +440,23 @@ def test_only_a_fingerprint_gets_in(world: World, wrong: str) -> None:
     body = {"version": "0.1", "errors": errors(wrong)}
     answer = world.client.post(f"{BASE}/agent/report", json=body, headers=world.agent)
     assert answer.status_code == 400
+
+
+def test_news_that_nobody_took_in_is_told_again(world: World) -> None:
+    """The database can be busy at that moment: the report counts, and so must the news."""
+    busy = [True]
+
+    def listener(event: Event) -> None:
+        if busy:
+            busy.clear()
+            raise sqlite3.OperationalError("database is locked")
+        heard.append(event.data["name"])
+
+    heard: list[object] = []
+    world.core.events.subscribe("system.inventory.new", listener)
+    world.report()
+    world.report(services=service("web.service", "odd.service"))
+    assert heard == []
+    world.report(services=service("web.service", "odd.service"))
+    world.report(services=service("web.service", "odd.service"))
+    assert heard == ["odd.service"]

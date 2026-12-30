@@ -104,4 +104,5 @@ def should_notify(
     if state.last_notified is None:
         return True
     minutes = policy.remind_minutes if severity == 1 else policy.remind_calm_minutes
-    return now - state.last_notified >= timedelta(minutes=minutes)
+    # A notice from the future was sent while the clock ran ahead: do not wait for that day.
+    return abs(now - state.last_notified) >= timedelta(minutes=minutes)

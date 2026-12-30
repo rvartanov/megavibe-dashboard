@@ -537,6 +537,8 @@ def _write(path: Path, content: str, mode: int) -> None:
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         os.fchmod(fh.fileno(), mode)
         fh.write(content)
+        fh.flush()
+        os.fsync(fh.fileno())
     os.replace(tmp, path)
 
 
@@ -546,6 +548,8 @@ def secret_key(path: Path) -> bytes:
     try:
         found = bytes.fromhex(path.read_text(encoding="ascii").strip())
     except FileNotFoundError:
+        found = b""
+    if not found:  # or an empty file, after a power cut in the first minute
         found = secrets.token_bytes(32)
         _write(path, found.hex() + "\n", 0o600)
     if len(found) != 32:

@@ -25,6 +25,7 @@ import argparse
 import json
 import sys
 import time
+import traceback
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -309,6 +310,15 @@ def report(args: argparse.Namespace) -> int:
                 if not measured:
                     rounds.again()
                 rounds.undelivered()
+        except Exception as exc:  # one bad round never ends the agent
+            if args.once:
+                raise
+            # Where, but not the message: that can hold what was read.
+            here = Path(__file__).parent
+            frames = traceback.extract_tb(exc.__traceback__)
+            at = [f for f in frames if here in Path(f.filename).parents][-1]
+            where = f"{type(exc).__name__} at {Path(at.filename).name}:{at.lineno}"
+            print(f"mvd-agent: {where}", file=sys.stderr, flush=True)
         _sleep(args.interval)
 
 

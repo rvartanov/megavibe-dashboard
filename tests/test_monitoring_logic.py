@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import smtplib
 import ssl
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 from email.message import EmailMessage
@@ -810,3 +811,121 @@ def test_closed_incidents_come_by_when_they_ended(ledger: Ledger) -> None:
     ledger.close_incident("b.http", T0 + timedelta(hours=2), by="monitoring", reason="recovered")
     ledger.close_incident("a.http", T0 + timedelta(days=3), by="monitoring", reason="recovered")
     assert ledger.incidents("closed", 1)[0].id == long
+
+
+# -- a month of measurements, and a clock that jumped ---------------------------------------
+
+
+def steps(ledger: Ledger, ask: Callable[[], object]) -> int:
+    """How much work the database has with ``ask``, in thousands of its own steps."""
+    count = 0
+
+    def tick() -> int:
+        nonlocal count
+        count += 1
+        return 0
+
+    with ledger._store.reading() as conn:
+        conn.set_progress_handler(tick, 1000)
+    ask()
+    with ledger._store.reading() as conn:
+        conn.set_progress_handler(None, 0)
+    return count
+
+
+def test_a_month_of_measurements_is_not_read_for_every_report(ledger: Ledger) -> None:
+    rows = 5000
+    times = [(T0 - timedelta(minutes=rows - n)).isoformat() for n in range(rows)]
+    with ledger._store.transaction() as conn:
+        conn.executemany(
+            "INSERT INTO monitoring_observation"
+            " (check_id, observed_at, status, body, generated, received_at)"
+            " VALUES (?, ?, 'healthy', '{}', 0, ?)",
+            [(check, at, at) for at in times for check in ("a", "b")],
+        )
+    found: list[object] = []
+
+    def ask() -> None:
+        found.append(ledger.last_received("a", T0 - timedelta(seconds=90), T0))
+        found.append(ledger.last_received("a", T0 - timedelta(seconds=30), T0))
+        ago, minute = T0 - timedelta(days=1), timedelta(minutes=1)
+        found.append(ledger.silent_at("a", ago, minute, minute / 2))
+        found.append(ledger.prune(T0 - timedelta(minutes=rows - 2)))
+
+    assert steps(ledger, ask) < 10
+    assert found == [T0 - timedelta(minutes=1), None, False, 4]
+
+
+def test_prune_drops_the_old_rows_of_every_check(ledger: Ledger) -> None:
+    for check in ("a", "b", "c"):
+        for days in (40, 35, 1) if check != "c" else (40, 35):
+            ledger.add_observation(check, obs(Status.HEALTHY, T0 - timedelta(days=days)))
+    assert ledger.prune(T0 - timedelta(days=30)) == 5
+    kept = {check: ledger.latest(check) for check in ("a", "b", "c")}
+    assert {c: (T0 - o.observed_at).days for c, o in kept.items() if o} == {"a": 1, "b": 1, "c": 35}
+    assert ledger.prune(T0) == 0
+
+
+def test_an_empty_history_can_be_pruned(ledger: Ledger) -> None:
+    assert ledger.prune(T0) == 0
+
+
+def test_a_clock_that_ran_ahead_does_not_stop_the_measuring(ledger: Ledger) -> None:
+    ahead = T0 + timedelta(days=2)
+    assert len(run_once(ledger, ahead)) == 2
+    # The clock is right again: measured at once, not in two days.
+    assert len(run_once(ledger, T0)) == 2
+    assert len(run_once(ledger, T0 + timedelta(seconds=30))) == 0
+    assert len(run_once(ledger, T0 + timedelta(minutes=10))) == 2
+    latest = ledger.latest(PULL_CHECK.id, T0 + timedelta(minutes=10))
+    assert latest is not None
+    assert latest.observed_at == T0 + timedelta(minutes=10)
+
+
+def test_measuring_goes_on_when_the_time_of_the_clock_that_ran_ahead_comes(ledger: Ledger) -> None:
+    """The rows of that clock are still there when their time comes."""
+    for minute in range(40):
+        run_once(ledger, T0 + timedelta(minutes=60 + minute))
+    every = timedelta(seconds=PULL_CHECK.interval_seconds)
+    now = T0 + timedelta(minutes=40)
+    while now < T0 + timedelta(minutes=125):
+        assert PULL_CHECK.id in {o.check.id for o in run_once(ledger, now)}, now
+        latest = ledger.latest(PULL_CHECK.id, now)
+        assert latest is not None
+        assert latest.observed_at == now
+        now += every
+
+
+def test_late_results_do_not_push_the_current_one_aside(ledger: Ledger) -> None:
+    run_once(ledger, T0)
+    for hours in (4, 3):
+        # As the agents' late results are stored: without a moment of receipt.
+        ledger.add_observation(PULL_CHECK.id, obs(Status.FAILED, T0 - timedelta(hours=hours)))
+    latest = ledger.latest(PULL_CHECK.id, T0)
+    assert latest is not None
+    assert latest.observed_at == T0
+
+
+def test_a_clock_that_fell_back_does_not_hide_the_last_measurement(ledger: Ledger) -> None:
+    run_once(ledger, T0)
+    run_once(ledger, T0 - timedelta(days=5))  # for one round
+    later = T0 + timedelta(minutes=1)
+    assert len(run_once(ledger, later)) == 2
+    latest = ledger.latest(PULL_CHECK.id, later)
+    assert latest is not None
+    assert latest.observed_at == later
+
+
+def test_a_clock_that_ran_ahead_does_not_hold_back_the_reminders(ledger: Ledger) -> None:
+    state = CheckState(incident_open=True, last_notified=T0 + timedelta(days=2))
+    assert should_notify(state, [], T0, P, 1)
+    assert not should_notify(replace(state, last_notified=T0), [], T0, P, 1)
+
+
+def test_a_notice_claimed_by_a_clock_that_ran_ahead_is_still_sent(ledger: Ledger) -> None:
+    ledger.add_notice("web-app.http", None, "opened", 2, obs(Status.FAILED), T0)
+    (notice,) = ledger.pending_notices()
+    stale = timedelta(minutes=10)
+    assert ledger.claim_notices([notice.id], T0 + timedelta(days=2), stale) == [notice.id]
+    assert ledger.claim_notices([notice.id], T0, stale) == [notice.id]
+    assert ledger.claim_notices([notice.id], T0 + timedelta(minutes=1), stale) == []

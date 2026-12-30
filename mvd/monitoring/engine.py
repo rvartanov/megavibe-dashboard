@@ -13,10 +13,7 @@ from datetime import datetime
 from mvd.monitoring.model import MAX_AGE_SECONDS, Observation, ObservationError, Status
 from mvd.monitoring.registry import Check
 from mvd.monitoring.rules import Event, Policy, should_notify, step
-from mvd.monitoring.store import RECOVERY_ACTOR, Incident, Ledger
-
-# A source may run a little ahead; more than this is a clock fault, not a fact.
-MAX_CLOCK_SKEW = 300
+from mvd.monitoring.store import MAX_CLOCK_SKEW, RECOVERY_ACTOR, Incident, Ledger
 
 
 @dataclass(frozen=True)
@@ -29,7 +26,7 @@ class Applied:
 
 def apply(ledger: Ledger, check: Check, obs: Observation, now: datetime, policy: Policy) -> Applied:
     """Store one observation and update the check."""
-    if (obs.observed_at - now).total_seconds() > MAX_CLOCK_SKEW:
+    if obs.observed_at - now > MAX_CLOCK_SKEW:
         raise ObservationError("observed_at lies in the future; check the clock of the source")
     if (now - obs.observed_at).total_seconds() > MAX_AGE_SECONDS:
         raise ObservationError("observed_at lies more than 7 days in the past")

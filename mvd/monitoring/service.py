@@ -594,7 +594,7 @@ class Service:
         by_check = {i.check_id: i.id for i in open_incidents}
         checks: dict[str, list[dict[str, Any]]] = {sid: [] for sid in registry.systems}
         for check in registry.checks.values():
-            obs = self.ledger.latest(check.id)
+            obs = self.ledger.latest(check.id, now)
             # What a machine that may be away said last still counts, with its own time.
             away = obs is not None and now - obs.observed_at <= check.away
             stale = obs is not None and not away and obs.is_stale(now)
@@ -877,7 +877,7 @@ class Service:
             latest = (
                 None
                 if kept
-                else self.ledger.latest(incident.check_id)
+                else self.ledger.latest(incident.check_id, self.now())
                 if incident.closed_at is None
                 else self.ledger.last_bad_until(incident.check_id, incident.closed_at)
             )
@@ -1019,10 +1019,10 @@ class Service:
         domain received them, so a source cannot flood the store or speed up the incident
         rules by choosing its own dates."""
         spacing = max(MIN_PUSH_SPACING, check.interval_seconds // 10)
-        last = self.ledger.last_received(check.id)
+        now = self.now()
+        last = self.ledger.last_received(check.id, now - timedelta(seconds=spacing), now)
         if last is None:
             return
-        now = self.now()
         due = last + timedelta(seconds=spacing)
         if now < due:
             wait = max(1, math.ceil((due - now).total_seconds()))
@@ -1058,7 +1058,7 @@ class Service:
                 incident_status=Status.HEALTHY,
             ),
         )
-        last = self.ledger.latest(incident.check_id)
+        last = self.ledger.latest(incident.check_id, self.now())
         if self.agents_first() and last is not None:
             # An agent that closes it by hand solved it: people hear how.
             self.ledger.add_notice(
@@ -1267,7 +1267,7 @@ class Service:
 
     def _ask(self, incident: Incident, now: datetime) -> list[Notice]:
         """A notice for an incident that people heard of before and that now waits for them."""
-        last = self.ledger.latest(incident.check_id)
+        last = self.ledger.latest(incident.check_id, self.now())
         if last is None:
             return []
         self.ledger.add_notice(
@@ -1314,13 +1314,21 @@ class Service:
         try:
             for person in self._people():
                 complete = True
+
+                def unpushed(notice: Notice, who: str = person.id) -> bool:
+                    """Whether a notice that cannot be pushed is one this person wants."""
+                    always = notice.severity == 1
+                    return any(self.core.push.ways(who, "monitoring", always=always))
+
                 for notice in due:
                     check = registry.checks.get(notice.check_id)
                     if check is None:
+                        # Removed since; the mail still names the problem.
+                        complete = complete and not unpushed(notice)
                         continue
                     if check.type == DEVICE:
                         # By mail only: MVD keeps every push message, and could not erase it.
-                        complete = False
+                        complete = complete and not unpushed(notice)
                         continue
                     name = registry.systems[check.system].name
                     asks = notice.id in stories and stories[notice.id].needs is not None

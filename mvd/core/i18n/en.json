@@ -3340,6 +3340,7 @@
   "system.machine_routes.error.file_invalid": "the file from MVD was not valid",
   "system.machine_routes.error.managed_foreign": "the managed file on the machine was not written by MVD",
   "system.machine_routes.error.reload_failed": "Caddy did not reload",
+  "system.machine_routes.error.restore_failed": "the change failed and the earlier file could not be put back; the agent keeps trying (is the disk full?)",
   "system.machine_routes.file": "The file the agent writes",
   "system.machine_routes.hand_confirm": "I have a copy, and the name is out of the Caddyfile (without a reload) when this is applied",
   "system.machine_routes.hand_steps": "The machine's own Caddyfile still serves {names}. Keep a copy of that file, take the name out of its block (or remove the block if it serves nothing else) and do not reload Caddy: applying switches both at once. Does this change need approval first? Then change the file only after the approval. If applying fails, put the block back and reload Caddy.",

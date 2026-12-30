@@ -613,7 +613,7 @@ own. On a new revision the agent writes the file in one step (never over a file 
 header: `managed_foreign`), runs `caddy validate`, `caddy reload --address <admin>`, and checks
 that the running configuration serves every host and that every changed route answers through the local Caddy (a 502, 503 or 504, or no answer, counts as broken; for a new `local_https` name it waits up to five seconds for the local certificate). When a step fails it puts the previous file
 back, reloads, and reports the failure (`caddy_invalid`, `reload_failed`, `check_failed`,
-`file_invalid`); MVD then pauses changes to the machine until a person resumes them. The agent sends a result again on every poll until MVD has it, and a file it finds on disk with the desired revision (an earlier run may have stopped halfway) is validated, reloaded and checked before it counts as applied. The agent
+`file_invalid`, or `apply_failed` when the file cannot be written, for example on a full disk, and `restore_failed` when the previous file could not be put back; the agent then tries that again every round); MVD then pauses changes to the machine until a person resumes them. The agent sends a result again on every poll until MVD has it, and a file it finds on disk with the desired revision (an earlier run may have stopped halfway) is validated, reloaded and checked before it counts as applied. The agent
 user needs write access to the managed file's folder and must be able to run `caddy validate`
 on the Caddyfile (for example through the `caddy` group; not where [visitors are
 counted](#visitors-from-the-access-logs) with logs that this group can read).

@@ -699,7 +699,9 @@ that failed, is audited with its outcome; a pass in which nothing was due writes
 not audited. `record` is always audited, a refused report as `failed`, as the actor
 `operator:cli`. Observations older than 30 days are dropped on each run,
 except the latest of every check. Each observation also adds one to a count per check, UTC day
-and status; those day counts feed the uptime history and are kept 400 days.
+and status; those day counts feed the uptime history and are kept 400 days. An
+observation from more than five minutes ahead, stored while the clock of the server ran ahead,
+does not count as the last one, also not when its time comes: the check is measured again at once.
 
 The history of one system (`GET /systems/{system}/history`, MCP tool `monitoring_history`)
 covers it and everything under it: per day over 90 days the worst state and how often it was

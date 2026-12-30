@@ -118,8 +118,8 @@ def call(base: str, method: str, path: str, body: Any = None, token: str | None 
             detail = json.loads(exc.read(64 * 1024)).get("detail")
             if isinstance(detail, dict):
                 code = str(detail.get("code") or "")
-        except (ValueError, AttributeError):
-            pass
+        except (OSError, ValueError, AttributeError, http.client.HTTPException):
+            pass  # not our answer, or it broke off: the status alone says enough
         raise AgentError("error.http", status=exc.code, code=code) from None
     except (OSError, ValueError, http.client.HTTPException) as exc:
         raise AgentError("error.unreachable", kind=type(exc).__name__) from None

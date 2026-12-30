@@ -26,7 +26,7 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -205,6 +205,10 @@ def _write(path: Path, text: str) -> bool:
     return True
 
 
+def _listing(names: Iterable[str]) -> str:
+    return json.dumps({"files": sorted(names)}, indent=2, ensure_ascii=False) + "\n"
+
+
 def _ours(name: object) -> PurePosixPath | None:
     """A file named in an earlier manifest, when it is one this export could have written."""
     if not isinstance(name, str) or "\\" in name:
@@ -320,11 +324,13 @@ def export(
                 " and would be replaced; move them away first"
             )
         out.mkdir(parents=True, exist_ok=True)
+        # First the list with the new names in it: an export that stops halfway (a full disk)
+        # leaves files that the next one knows as its own.
+        listed = _write(manifest, _listing(ours | set(files))) if set(files) - ours else False
         for name, text in files.items():
             changed += _write(out.joinpath(*PurePosixPath(name).parts), text)
         removed = _remove_stale(out, before, set(files))
-        listing = json.dumps({"files": sorted(files)}, indent=2, ensure_ascii=False) + "\n"
-        changed += _write(manifest, listing)
+        changed += _write(manifest, _listing(files)) or listed
         outcome = "ok"
     finally:
         core.audit.append(

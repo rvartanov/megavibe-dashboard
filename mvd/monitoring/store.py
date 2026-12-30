@@ -241,6 +241,12 @@ def ts(value: datetime) -> str:
     return value.astimezone(UTC).isoformat()
 
 
+# A clock may run a little ahead; more than this is a clock fault, not a fact.
+MAX_CLOCK_SKEW = timedelta(seconds=300)
+# How many rows show whether the newest ones were stored by a clock that ran ahead: more than
+# a check gives in twice that time.
+LOOK_BACK = 50
+
 RECOVERY_ACTOR = "monitoring"
 """Who closes an incident when its check recovers; any other closer closed it by hand."""
 
@@ -352,7 +358,7 @@ class Ledger:
     def note_change(self, check_id: str, note: Observation) -> None:
         """Put a note of changed settings (source :data:`CHANGED`) over the last reading. It
         is no measurement: it counts for no day and is left out of the history."""
-        last = self.latest(check_id)
+        last = self.latest(check_id, note.observed_at)
         if last is not None and last.source != CHANGED:
             self.add_observation(check_id, note, count=False)
 
@@ -388,16 +394,24 @@ class Ledger:
                 (check_id, ts(obs.observed_at)[:10], obs.status.value),
             )
 
-    def latest(self, check_id: str) -> Observation | None:
+    def latest(self, check_id: str, now: datetime | None = None) -> Observation | None:
+        """The last observation of a check; with ``now`` not one that was stored while the
+        clock of this machine ran ahead: that would put off the next one. It lies in the
+        future, or a row that came in later was received before its time."""
+        until = "9" if now is None else ts(now + MAX_CLOCK_SKEW)
         with self._store.reading() as conn:
-            row = conn.execute(
-                "SELECT body, generated FROM monitoring_observation WHERE check_id = ?"
-                " ORDER BY observed_at DESC, id DESC LIMIT 1",
-                (check_id,),
-            ).fetchone()
-        if row is None:
-            return None
-        return replace(Observation.from_dict(json.loads(row[0])), generated=bool(row[1]))
+            rows = conn.execute(
+                "SELECT id, observed_at, received_at, body, generated"
+                " FROM monitoring_observation WHERE check_id = ? AND observed_at <= ?"
+                " ORDER BY observed_at DESC, id DESC LIMIT ?",
+                (check_id, until, 1 if now is None else LOOK_BACK),
+            ).fetchall()
+        for row in rows:
+            # A late result of an agent has no moment of receipt: it says nothing about the clock.
+            if not any(later[0] > row[0] and (later[2] or "9") < row[1] for later in rows):
+                found = Observation.from_dict(json.loads(row[3]))
+                return replace(found, generated=bool(row[4]))
+        return None  # no rows: the one that was stored last is never passed over
 
     def knows(self, check_id: str) -> bool:
         """Whether anything is kept about a check, also one that is no longer there."""
@@ -410,38 +424,47 @@ class Ledger:
             ).fetchone()
         return bool(row[0])
 
-    def last_received(self, check_id: str) -> datetime | None:
-        """When the domain last received a pushed (not generated) observation of a check."""
+    def last_received(self, check_id: str, since: datetime, now: datetime) -> datetime | None:
+        """When the domain last received an observation of a check, if that was after ``since``.
+
+        Read backwards from the newest row to the first one received before ``since``: this is
+        asked for every report, and a check keeps a month of rows."""
         with self._store.reading() as conn:
             row = conn.execute(
-                "SELECT COALESCE(received_at, observed_at) AS at FROM monitoring_observation"
-                " WHERE check_id = ? AND generated = 0 ORDER BY at DESC LIMIT 1",
-                (check_id,),
+                "SELECT MAX(received_at) FROM monitoring_observation WHERE +check_id = :check"
+                " AND generated = 0 AND received_at > :since AND received_at <= :now"
+                " AND id > COALESCE((SELECT id FROM monitoring_observation"
+                " WHERE received_at <= :since ORDER BY id DESC LIMIT 1), 0)",
+                {"check": check_id, "since": ts(since), "now": ts(now)},
             ).fetchone()
-        return None if row is None else datetime.fromisoformat(row[0])
+        return None if row[0] is None else datetime.fromisoformat(row[0])
 
     def silent_at(
         self, check_id: str, at: datetime, silence: timedelta, distance: timedelta
     ) -> bool:
         """Whether ``at`` lies between two received observations more than ``silence`` apart,
         with no measurement within ``distance`` of it."""
+        received = (
+            "SELECT observed_at FROM monitoring_observation WHERE check_id = ?"
+            " AND generated = 0 AND received_at IS NOT NULL AND observed_at"
+        )
         with self._store.reading() as conn:
-            before, after, near = conn.execute(
-                "SELECT MAX(CASE WHEN received_at IS NOT NULL AND observed_at <= :at"
-                " THEN observed_at END), MIN(CASE WHEN received_at IS NOT NULL"
-                " AND observed_at > :at THEN observed_at END),"
-                " COALESCE(SUM(observed_at > :from AND observed_at < :to), 0)"
-                " FROM monitoring_observation WHERE check_id = :check AND generated = 0",
-                {
-                    "check": check_id,
-                    "at": ts(at),
-                    "from": ts(at - distance),
-                    "to": ts(at + distance),
-                },
+            near = conn.execute(
+                "SELECT 1 FROM monitoring_observation WHERE check_id = ? AND generated = 0"
+                " AND observed_at > ? AND observed_at < ? LIMIT 1",
+                (check_id, ts(at - distance), ts(at + distance)),
             ).fetchone()
-        if before is None or after is None or near:
+            if near is not None:
+                return False
+            before = conn.execute(
+                received + " <= ? ORDER BY observed_at DESC LIMIT 1", (check_id, ts(at))
+            ).fetchone()
+            after = conn.execute(
+                received + " > ? ORDER BY observed_at LIMIT 1", (check_id, ts(at))
+            ).fetchone()
+        if before is None or after is None:
             return False
-        return datetime.fromisoformat(after) - datetime.fromisoformat(before) > silence
+        return datetime.fromisoformat(after[0]) - datetime.fromisoformat(before[0]) > silence
 
     def state(self, check_id: str) -> CheckState:
         with self._store.reading() as conn:
@@ -583,11 +606,19 @@ class Ledger:
         """Drop observations older than ``before``, but always keep the latest per check."""
         with self._store.transaction() as conn:
             cursor = conn.execute(
+                # Per check, along the index on its time: this runs every minute, and all rows
+                # together are millions.
+                "DELETE FROM monitoring_observation WHERE id IN ("
+                "WITH RECURSIVE known (check_id) AS ("
+                " SELECT MIN(check_id) FROM monitoring_observation UNION ALL"
+                " SELECT (SELECT MIN(check_id) FROM monitoring_observation"
+                " WHERE check_id > known.check_id) FROM known WHERE known.check_id IS NOT NULL)"
+                " SELECT old.id FROM known CROSS JOIN monitoring_observation AS old"
+                " ON old.check_id = known.check_id AND old.observed_at < ?"
                 # Newest by its own time: a late result is stored after a newer one.
-                "DELETE FROM monitoring_observation AS old WHERE observed_at < ? AND EXISTS"
-                " (SELECT 1 FROM monitoring_observation AS newer"
+                " WHERE EXISTS (SELECT 1 FROM monitoring_observation AS newer"
                 " WHERE newer.check_id = old.check_id"
-                " AND (newer.observed_at, newer.id) > (old.observed_at, old.id))",
+                " AND (newer.observed_at, newer.id) > (old.observed_at, old.id)))",
                 (ts(before),),
             )
             return int(cursor.rowcount)
@@ -697,15 +728,16 @@ class Ledger:
 
     def claim_notices(self, ids: list[int], at: datetime, stale_after: timedelta) -> list[int]:
         """Take notices for sending. Only notices that are unsent and not claimed by someone
-        else (or claimed longer ago than ``stale_after``) are taken; the rest of the ids are
-        left out of the answer, so two senders never mail the same notice."""
+        else (or claimed longer ago than ``stale_after``, or by a clock that ran ahead) are
+        taken; the rest of the ids are left out of the answer, so two senders never mail the
+        same notice."""
         taken = []
         with self._store.transaction() as conn:
             for notice_id in ids:
                 cursor = conn.execute(
                     "UPDATE monitoring_notice SET claimed_at = ? WHERE id = ? AND sent_at IS NULL"
-                    " AND (claimed_at IS NULL OR claimed_at < ?)",
-                    (ts(at), notice_id, ts(at - stale_after)),
+                    " AND (claimed_at IS NULL OR claimed_at < ? OR claimed_at > ?)",
+                    (ts(at), notice_id, ts(at - stale_after), ts(at + stale_after)),
                 )
                 if cursor.rowcount:
                     taken.append(notice_id)

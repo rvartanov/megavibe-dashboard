@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -299,6 +299,25 @@ def test_a_push_that_cannot_be_queued_becomes_a_mail(
     monkeypatch.setattr(watch.core.push, "event", locked)
     assert watch.go("failed") == "sent"
     assert watch.mails == ["boss@example.test"]
+
+
+@pytest.mark.parametrize(("choice", "mails"), [("push", ["boss@example.test"]), ("none", [])])
+def test_a_notice_of_a_check_that_was_removed_meanwhile_goes_by_mail(
+    tmp_path: Path, choice: str, mails: list[str]
+) -> None:
+    watch = Watch(tmp_path)
+    _device(watch.core, watch.boss, Browser())
+    watch.core.push.set_choice(watch.boss, "monitoring", choice)
+    watch.world.now = datetime(2026, 12, 11, 23, 30, tzinfo=UTC)  # quiet hours: it waits
+    watch.go("failed")
+    registry = tmp_path / "monitoring.toml"
+    head, _, rest = registry.read_text().partition('id = "web-app.http"')
+    registry.write_text(head + 'id = "web-app.other"' + rest)
+    watch.world.now = datetime(2026, 12, 12, 7, 30, tzinfo=UTC)
+    watch.go("healthy", 1)
+    # No push can name its system any more; without the mail nobody would ever hear of it.
+    # Who chose no notices still gets none.
+    assert watch.mails == mails
 
 
 def test_the_maintainer_who_stands_in_is_told_their_own_way(tmp_path: Path) -> None:

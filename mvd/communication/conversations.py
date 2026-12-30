@@ -717,6 +717,9 @@ class Conversations:
 
     def inbox(self, who: Principal, conversations: Iterable[Conversation]) -> dict[str, Any]:
         """Unread counts per conversation, no message text (``hub_inbox``)."""
+        # Before counting: a message that comes in meanwhile is not in the counts, and
+        # ``hub_mark_seen`` with this number may not mark it as read.
+        newest = self.last_seq()
         listed: list[dict[str, Any]] = []
         direct = 0
         for conversation, messages, upto in self.unread(who, conversations):
@@ -735,7 +738,7 @@ class Conversations:
                     "up_to": upto,
                 }
             )
-        return {"up_to": self.last_seq(), "direct": direct, "conversations": listed}
+        return {"up_to": newest, "direct": direct, "conversations": listed}
 
     def _holds(self, who: Principal, task: Message) -> bool:
         """Whether a task given to ``who`` is still theirs: on the board it may have been

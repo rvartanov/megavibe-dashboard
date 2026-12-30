@@ -5,6 +5,7 @@ only."""
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
 import urllib.request
@@ -314,3 +315,16 @@ def test_without_a_provider_dns_is_not_configured(
         assert answer.json() == {"configured": False, "zones": []}
     finally:
         core.store.close()
+
+
+def test_an_answer_that_breaks_off_is_a_provider_that_is_away(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Opener:
+        def open(self, *_: object, **__: object) -> Any:
+            raise http.client.IncompleteRead(b"{")
+
+    monkeypatch.setattr(dns, "_OPENER", Opener())
+    with pytest.raises(StateError) as told:
+        dns._fetch(urllib.request.Request("https://api.example.test/domains"))
+    assert told.value.code == "dns_unavailable"
