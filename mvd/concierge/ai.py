@@ -344,7 +344,7 @@ class Ai:
         picked = provider == ANTHROPIC or model.source is not SettingSource.DEFAULT
         return Choice(provider, str(model.value) if picked else "", "" if level == OWN else level)
 
-    def _second(self) -> Choice | None:
+    def second(self) -> Choice | None:
         settings = self._core.settings
         provider, level = settings.text(FALLBACK), settings.text(FALLBACK_LEVEL)
         if provider == OFF or self._same():
@@ -353,24 +353,30 @@ class Ai:
             return Choice(provider, settings.text(SIDE_CHAT))
         return Choice(provider, settings.text(FALLBACK_MODEL), "" if level == OWN else level)
 
-    def fallback(self) -> Source | None:
-        """Who goes on when the first choice cannot, if somebody chose one that can be asked."""
-        second = self._second()
-        found = None if second is None or self.waits_for_yes() else self.port.source(second)
+    def fallback(self, began: Choice | None = None) -> Source | None:
+        """Who goes on when the first choice cannot, if somebody chose one that can be asked.
+        ``began``: with whom the work began, when the choice can be another one by now."""
+        second = self.second()
+        found = None if second is None or self.waits_for_yes(began) else self.port.source(second)
         return None if found is None or found.over else found
 
     def _fallback_over(self) -> bool:
-        second = self._second()
+        second = self.second()
         found = None if second is None else self.port.source(second)
         return found is not None and found.over
 
-    def waits_for_yes(self) -> bool:
+    def waits_for_yes(self, began: Choice | None = None) -> bool:
         """Whether the fallback costs dollars and the first choice does not, and nobody said yes
         to that (ADR 0029 decision 14)."""
-        second = self._second()
+        second = self.second()
         if second is None or not second.model or self._core.settings.text(FALLBACK_PAID) == "yes":
             return False
-        return self.port.most(self.choice(), 0) == 0 < self.port.most(second, 0)
+        first = [self.choice(), *([] if began is None else [began])]
+        return min(self.port.most(one, 0) for one in first) == 0 < self.port.most(second, 1)
+
+    def still_first(self, ready: Ready) -> bool:
+        """Whether that first choice, with its key, is still what somebody chose."""
+        return self._about_key() == ready.about
 
     def _same(self) -> bool:
         """Whether the fallback is the first choice itself, which cannot help."""
@@ -441,7 +447,7 @@ class Ai:
             return "starting" if agent_id(self._core) is None else "no_role"
         # Not even the smallest request fits any more.
         room = self.limit() - self.spent()
-        return "limit" if max(room, 0) < self.port.most(self.choice(), 0) else "ready"
+        return "limit" if max(room, 0) < self.port.most(self.choice(), 1) else "ready"
 
     def status(self) -> TopicStatus:
         state = self.state()
@@ -714,7 +720,7 @@ class Ai:
             (_iso(now - HOUR),),
         ).fetchone()
         half = int(self._core.settings.value(PER_HOUR)) // 2
-        most = self.port.most(choice, 0)
+        most = self.port.most(choice, 1)
         if busy or hour >= half:
             return False
         if not most:

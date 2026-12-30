@@ -47,6 +47,7 @@ from mvd.concierge import own
 from mvd.concierge.ai import (
     AGAIN,
     LANGUAGE,
+    MUSE,
     OFF,
     UNDOABLE,
     Ai,
@@ -70,7 +71,7 @@ from mvd.concierge.threads import (
     Threads,
 )
 from mvd.core import letter
-from mvd.core.aiport import Answer, ModelError, Stopped, as_given, renumber, size
+from mvd.core.aiport import Answer, Choice, ModelError, Stopped, as_given, renumber, size
 from mvd.core.context import Core
 from mvd.core.i18n import DEFAULT_LANGUAGE, LANGUAGES, catalogue, translate
 from mvd.core.identity import Principal, Restriction
@@ -565,7 +566,7 @@ def run_once(
     if decided or told:
         return True  # look again before the next thing: the stop, the role
     for thread, message in unanswered:
-        job = ai.take(thread, message.seq, ready.source.choice.model)
+        job = ai.take(thread, message.seq, _known(ready.source.choice))
         if job is None:
             continue
         mine = ai.ready_for(ready, threads.get(thread).principal)
@@ -983,6 +984,11 @@ TAKES_OVER = {
 BUSY_WAIT = 3.0  # seconds, before a provider that was only busy is asked once more
 
 
+def _known(choice: Choice) -> str:
+    """The model as it is written down where others read it: not the name of somebody's chat."""
+    return MUSE if choice.provider == MUSE else choice.model
+
+
 class _Work:
     """The work on one message, case or task: the conversation with the model and its tools."""
 
@@ -1017,6 +1023,8 @@ class _Work:
         self.ending = ending
         self.source = ready.source  # who is asked now
         self.moved = ready.moved  # who could not, and why, once the fallback took over
+        # Which key and model the fallback was when it took over.
+        self.about = ai.port.about(ready.source.choice) if ready.moved else ""
         self.waited = False  # for a provider that was busy, on this request
         self.lost = 0  # set aside for the request that the first choice broke off
         # Every action the model's tools are for, and no other.
@@ -1025,7 +1033,7 @@ class _Work:
 
     def go(self) -> None:
         outcome, said = "failed", "concierge.ai.failed"
-        note = f"ai {self.ref} model={self.ready.source.choice.model}"
+        note = f"ai {self.ref} model={_known(self.ready.source.choice)}"
         try:
             self.core.audit.append(self.ready.who.actor, self.action, note, "started")
             text = self._answer()
@@ -1039,7 +1047,11 @@ class _Work:
         finally:
             cost = dollars(self.ai.cost_of(self.job))
             done = self.ai.end(self.job, outcome)
-            by = f"by={self.source.name}" + (f" moved={self.moved!r}" if self.moved else "")
+            moved = self.moved
+            if moved.startswith(f"{MUSE}/"):
+                moved = f"{MUSE} {moved.rpartition(' ')[2]}"
+            by = MUSE if self.source.choice.provider == MUSE else self.source.name
+            by = f"by={by}" + (f" moved={moved!r}" if moved else "")
             self.core.audit.append(
                 self.ready.who.actor,
                 self.action,
@@ -1157,7 +1169,7 @@ class _Work:
         last: bool,
     ) -> Answer:
         self._go_on()
-        if self.moved and not self._still_wanted():
+        if not (self._still_wanted() if self.moved else self.ai.still_first(self.ready)):
             raise Ended("stopped", "concierge.ai.was_stopped")
         most = self.ai.port.most(
             self.source.choice, fixed + size(as_given(messages, self.source.name))
@@ -1202,8 +1214,12 @@ class _Work:
 
     def _still_wanted(self) -> bool:
         """Whether the fallback it moved to is still the one that is chosen."""
-        fallback = self.ai.fallback()
-        return fallback is not None and fallback.name == self.source.name
+        fallback = self.ai.fallback(self.ready.source.choice)
+        return (
+            fallback is not None
+            and fallback.name == self.source.name
+            and self.ai.port.about(fallback.choice) == self.about
+        )
 
     def _another_way(self, exc: ModelError) -> bool:
         """Whether to ask again: once the same model when it was only busy, and then the fallback,
@@ -1217,18 +1233,22 @@ class _Work:
             return True
         if self.moved or exc.code not in TAKES_OVER:
             return False
-        fallback = self.ai.fallback()
+        began = self.ready.source.choice
+        about = self.ai.port.about(second) if (second := self.ai.second()) else ""
+        fallback = self.ai.fallback(began)
         if fallback is None or fallback.name == self.source.name:
             return False
         if fallback.person not in ("", self._person()):
             return False
+        if not self.ai.still_first(self.ready):
+            raise Ended("stopped", "concierge.ai.was_stopped")
         # Work that began because the first choice costs nothing still keeps to the day's share.
         costs = self.ai.port.most
-        turned = not costs(self.source.choice, 0) and costs(fallback.choice, 0)
+        turned = not costs(self.source.choice, 0) and costs(fallback.choice, 1)
         if self.job.alone and turned and not self.ai.share_left():
             raise Ended("stopped", "concierge.ai.limit")
         self.moved = f"{self.source.name} {exc.code}"
-        self.source, self.waited = fallback, False
+        self.source, self.waited, self.about = fallback, False, about
         log.info("the Concierge goes on with its fallback: %s", exc.code)
         return True
 

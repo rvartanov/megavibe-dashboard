@@ -5,6 +5,7 @@ Muse is a made-up one with the same tools; no test reaches the real one."""
 from __future__ import annotations
 
 import base64
+import gzip
 import hashlib
 import json
 import re
@@ -30,6 +31,7 @@ from test_concierge_ai import (
     _agent,
     _answer,
     _ask,
+    _audit,
     _case,
     _later,
     _on,
@@ -224,7 +226,8 @@ class Way(httpx2.AsyncBaseTransport):
                 request.method, f"http://127.0.0.1:{self.port}/mcp", headers=headers, content=body
             )
         kept = {k: v for k, v in answer.headers.items() if k in ("content-type", "mcp-session-id")}
-        return httpx2.Response(answer.status_code, headers=kept, content=answer.content)
+        come = httpx2.ByteStream(answer.content)
+        return httpx2.Response(answer.status_code, headers=kept, stream=come)
 
 
 def code_in(text: str) -> str:
@@ -1115,3 +1118,225 @@ def test_the_card_says_that_the_chat_is_gone_until_it_is_back(
     later = _later(core)
     later.check_key()
     assert later.state() == "ready"
+
+
+# -- what goes wrong around a question ---------------------------------------------------
+
+
+class Ends(Way):
+    """A server with sessions where the access ends while the question is there: the request
+    after it is refused, and that says nothing about the question. ``shut``: neither is this."""
+
+    shut = ""
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        body = await request.aread()
+        said = json.loads(body) if body else {}
+        asked = (said.get("params") or {}).get("name") == "muse_ask"
+        request.headers.pop("mcp-session-id", None)
+        answer = await super().handle_async_request(request)
+        if said.get("method") == self.shut:  # and the client goes on without it
+            return httpx2.Response(401, json={"error": "invalid_token"}, request=request)
+        if said.get("method") == "initialize":
+            answer.headers["mcp-session-id"] = "made-up-session"
+        if asked and len(self.gate.asked) == 1:
+            self.gate.access = {"ended": next(iter(self.gate.access.values()))}
+            begun = b"id: 1\nretry: 10\ndata: \n\n"  # and then it breaks off
+            kind = {"content-type": "text/event-stream"}
+            return httpx2.Response(200, headers=kind, content=begun, request=request)
+        return answer
+
+
+@pytest.mark.parametrize("shut", ["", "notifications/initialized"])
+def test_a_question_that_arrived_is_not_asked_again(
+    core: Core, gate: Gate, maintainer: Principal, monkeypatch: pytest.MonkeyPatch, shut: str
+) -> None:
+    signed_in(core, gate, maintainer)
+    monkeypatch.setattr(Ends, "shut", shut)
+    assert isinstance(muse.TRANSPORT, Way)
+    monkeypatch.setattr(muse, "TRANSPORT", Ends(gate, muse.TRANSPORT.port))
+    with pytest.raises(ModelError) as caught:
+        ask(core)
+    assert (caught.value.code, caught.value.free) == ("provider_unreachable", False)
+    assert len(gate.asked) == 1
+    assert "muse_history" in gate.calls  # it looked for the answer
+
+
+def test_too_much_is_no_answer(
+    core: Core, gate: Gate, maintainer: Principal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    signed_in(core, gate, maintainer)
+    monkeypatch.setattr(muse, "MAX_ANSWER", 100_000)
+    gate.says = lambda code, text: {"code": code, "answer": "x" * 200_000}
+    begun = time.monotonic()
+    with pytest.raises(ModelError) as caught:
+        ask(core)
+    assert (caught.value.code, caught.value.free) == ("provider_unreachable", False)
+    assert time.monotonic() - begun < 20
+    assert len(gate.asked) == 1
+
+
+def test_a_sign_in_that_drips_does_not_hold_everything_up(
+    core: Core, gate: Gate, maintainer: Principal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    there = signed_in(core, gate, maintainer)
+
+    class Drips(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            for _ in range(100):
+                time.sleep(0.1)
+                yield b" "
+
+    monkeypatch.setattr(muse_sign_in, "PATIENCE", 0.5)
+    slow = httpx.MockTransport(lambda _: httpx.Response(200, stream=Drips()))
+    monkeypatch.setattr(wire, "TRANSPORT", slow)
+    there._now = lambda: time.time() + 90_000
+    begun = time.monotonic()
+    there.tend()
+    assert time.monotonic() - begun < 5
+    pair = there.pair()
+    assert pair is not None
+    assert not pair.over
+
+
+def test_a_new_pair_that_comes_late_is_kept(
+    core: Core, gate: Gate, maintainer: Principal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    there = signed_in(core, gate, maintainer)
+    before = there.pair()
+    assert before is not None
+
+    class Slow(httpx.SyncByteStream):
+        def __init__(self, content: bytes) -> None:
+            self.content = content
+
+        def __iter__(self) -> Iterator[bytes]:
+            time.sleep(1.5)
+            yield self.content
+
+    def late(request: httpx.Request) -> httpx.Response:
+        # Also when it says nothing at all for that long, which this stand-in does not feel.
+        assert request.extensions["timeout"]["read"] == muse_sign_in.LATE
+        made = gate(request)
+        return httpx.Response(made.status_code, stream=Slow(made.read()))
+
+    monkeypatch.setattr(muse_sign_in, "PATIENCE", 0.5)
+    monkeypatch.setattr(wire, "TRANSPORT", httpx.MockTransport(late))
+    with pytest.raises(ModelError) as caught:
+        there.fresh(maintainer.id, used=before.access)
+    assert (caught.value.code, caught.value.free) == ("provider_unreachable", True)
+    assert muse_sign_in.LATE < muse_sign_in.LOCK_WAIT  # so signing out can wait for it
+    end = time.monotonic() + 10
+    while there.pair() == before and time.monotonic() < end:
+        time.sleep(0.05)
+    after = there.pair()
+    assert after is not None
+    assert not after.over
+    assert ask(core).text == "Hello."
+
+
+def test_a_packed_refusal_is_a_refusal(
+    core: Core, gate: Gate, maintainer: Principal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Packs(Way):
+        async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+            answer = await super().handle_async_request(request)
+            if answer.status_code != 401:
+                return answer
+            packed = httpx2.ByteStream(gzip.compress(b"{}"))
+            kind = {"content-encoding": "gzip", "content-type": "application/json"}
+            return httpx2.Response(401, headers=kind, stream=packed, request=request)
+
+    signed_in(core, gate, maintainer)
+    assert isinstance(muse.TRANSPORT, Way)
+    monkeypatch.setattr(muse, "TRANSPORT", Packs(gate, muse.TRANSPORT.port))
+    gate.access = {"other": next(iter(gate.access.values()))}
+    assert ask(core).text == "Hello."
+    assert len(gate.asked) == 1
+
+
+def test_what_cannot_be_read_is_not_logged(
+    core: Core,
+    gate: Gate,
+    maintainer: Principal,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class Odd(Way):
+        async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+            answer = await super().handle_async_request(request)
+            if b"tools/call" not in await request.aread():
+                return answer
+            odd = httpx2.ByteStream(json.dumps({"chats": [{"name": CHAT}]}).encode())
+            kind = {"content-type": "application/json"}
+            return httpx2.Response(200, headers=kind, stream=odd, request=request)
+
+    signed_in(core, gate, maintainer)
+    assert isinstance(muse.TRANSPORT, Way)
+    monkeypatch.setattr(muse, "TRANSPORT", Odd(gate, muse.TRANSPORT.port))
+    monkeypatch.setattr(muse, "CALL", 3.0)
+    with pytest.raises(ModelError):
+        ask(core)
+    assert CHAT not in caplog.text
+
+
+def test_another_chat_ends_the_work_that_began_with_this_one(
+    core: Core, gate: Gate, maintainer: Principal
+) -> None:
+    _agent(core, maintainer)
+    mine = _person(core, maintainer, "person-a")
+    on_muse(core, gate, mine)
+
+    def says(code: str, _: str) -> Any:
+        core.settings.save(SIDE_CHAT, "Another one", maintainer.id)
+        return {"code": code, "tool": "mvd_concierge_cases", "arguments": {}}
+
+    gate.says = says
+    thread = _ask(core, mine)
+    assert runner.run_once(core)
+    assert [chat for chat, _ in gate.asked] == [CHAT]
+    assert _said(core, thread) == [translate("concierge.ai.was_stopped", "en")]
+
+
+def test_the_name_of_the_chat_stays_with_whose_it_is(
+    core: Core, gate: Gate, maintainer: Principal, fake: Callable[..., Fake]
+) -> None:
+    _agent(core, maintainer)
+    mine = _person(core, maintainer, "person-a")
+    more = {FALLBACK: "anthropic", FALLBACK_MODEL: "claude-sonnet-5-6", FALLBACK_PAID: "yes"}
+    on_muse(core, gate, mine, **more)
+    _ask(core, mine)
+    assert runner.run_once(core)
+    gate.chats = []  # gone: now the fallback answers
+    fake(_answer("From the other one."))
+    thread = _ask(core, mine)
+    assert runner.run_once(core)
+    assert _said(core, thread) == ["From the other one."]
+    lines = [detail for _, _, detail, _ in _audit(core)]
+    assert any("by=muse" in line for line in lines)
+    assert any("moved='muse no_chat'" in line for line in lines)
+    assert not [line for line in lines if CHAT in line]
+    with core.store.reading() as conn:
+        assert [r[0] for r in conn.execute("SELECT model FROM concierge_ai_job")] == ["muse"] * 2
+
+
+def test_a_renewal_that_waited_too_long_for_its_turn_does_not_start(
+    core: Core, gate: Gate, maintainer: Principal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    there = signed_in(core, gate, maintainer)
+    before = there.pair()
+    assert before is not None
+    asked: list[httpx.Request] = []
+
+    def count(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        return gate(request)
+
+    monkeypatch.setattr(wire, "TRANSPORT", httpx.MockTransport(count))
+    monkeypatch.setattr(muse_sign_in, "PATIENCE", 0.3)
+    with there._alone(), pytest.raises(ModelError):  # another one has the lock
+        there.fresh(maintainer.id, used=before.access)
+    time.sleep(1)  # its thread gets the lock now, and lets go of it
+    assert asked == []
+    with there._alone():
+        assert there.pair() == before

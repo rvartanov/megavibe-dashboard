@@ -6,14 +6,16 @@ code of its own, and only an answer with that code belongs to it. Nothing is eve
 from __future__ import annotations
 
 import json
+import logging
 import re
 import secrets
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from typing import Any
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
+from typing import Any, cast
 
 import anyio
+import anyio.lowlevel
 import httpx2
 from mcp.client.client import Client
 from mcp.client.streamable_http import streamable_http_client
@@ -27,9 +29,13 @@ MAX_TEXT = 100_000  # bytes of UTF-8, as that server takes them
 CALL = 150.0  # seconds: longer than that server waits itself
 ANSWER = 240.0  # for an answer that comes later than the first wait
 LIST_PATIENCE = 45.0
+MAX_ANSWER = 8 * 1024 * 1024  # as of every other provider
 LOOK_AGAIN = 5.0
 HISTORY = 12  # messages
 CHATS = 500
+# On an answer it cannot read this library logs the answer itself: names of chats, or what was said.
+for _name in ("mcp.client", "client"):  # it has both
+    logging.getLogger(_name).setLevel(logging.CRITICAL + 1)
 # Replaced in tests; None is the real network.
 TRANSPORT: httpx2.AsyncBaseTransport | None = None
 
@@ -337,35 +343,66 @@ class _Server:
     ) -> dict[str, Any]:
         if self.given_up.is_set():
             raise ModelError("provider_unreachable", free=True)
-        statuses: list[int] = []
-        begun = False
+        sent = refused = False
+        size = 0
+        scope: anyio.CancelScope | None = None
+
+        async def going(request: httpx2.Request) -> None:
+            nonlocal sent, refused
+            if _asks(request):
+                sent, refused = True, False  # what was refused before it did not stop it
 
         async def seen(answer: httpx2.Response) -> None:
-            statuses.append(answer.status_code)
+            nonlocal refused
+            # Only at the door of the question itself, or before it: a refusal of something
+            # after it says nothing about whether the question was taken.
+            if answer.status_code == 401 and (not sent or _asks(answer.request)):
+                refused = True
+            packed = answer.headers.get("content-encoding", "identity") != "identity"
+            answer.stream = _Counted(
+                cast(httpx2.AsyncByteStream, answer.stream), too_much if packed else count
+            )
+
+        def count(more: int) -> None:
+            nonlocal size
+            size += more
+            if size > MAX_ANSWER:
+                too_much()
+
+        def too_much(_: int = 0) -> None:
+            if scope is not None:
+                scope.cancel()
 
         async def run() -> Any:
-            nonlocal begun
-            with anyio.fail_after(CALL):
+            nonlocal scope
+            with anyio.fail_after(CALL) as scope:
                 async with (
                     httpx2.AsyncClient(
-                        headers={"Authorization": f"Bearer {access}"},
+                        headers={
+                            "Authorization": f"Bearer {access}",
+                            "Accept-Encoding": "identity",  # else a small one can unpack to a lot
+                        },
                         timeout=httpx2.Timeout(CALL, connect=10.0),
                         follow_redirects=False,
                         trust_env=False,
                         transport=TRANSPORT,
-                        event_hooks={"response": [seen]},
+                        event_hooks={"request": [going], "response": [seen]},
                     ) as http,
                     Client(streamable_http_client(address, http_client=http)) as client,
                 ):
-                    begun = True
                     return await client.call_tool(tool, dict(arguments))
+            return None  # too much came
 
         try:
             result = anyio.run(run)
         except Exception:  # noqa: BLE001 (whatever went wrong on the way; its text stays here)
-            if statuses and statuses[-1] == 401:
-                raise _Refused from None  # refused at the door: nothing was done
-            raise ModelError("provider_unreachable", free=not begun) from None
+            if refused:
+                raise _Refused from None  # nothing was done
+            raise ModelError("provider_unreachable", free=not sent) from None
+        if refused:
+            raise _Refused
+        if result is None:
+            raise ModelError("provider_failed", free=not sent)
         found = result.structured_content
         if not isinstance(found, dict):
             try:
@@ -375,6 +412,31 @@ class _Server:
         if not isinstance(found, dict):
             raise ModelError("provider_failed", free=False)
         return found
+
+
+def _asks(request: httpx2.Request) -> bool:
+    """Whether this is the request that calls the tool, and not one around it."""
+    try:
+        said = json.loads(request.content)
+    except (ValueError, RecursionError, httpx2.RequestNotRead):
+        return False
+    return isinstance(said, dict) and said.get("method") == "tools/call"
+
+
+class _Counted(httpx2.AsyncByteStream):
+    """What comes back, counted while it comes."""
+
+    def __init__(self, stream: httpx2.AsyncByteStream, count: Callable[[int], None]) -> None:
+        self._stream, self._count = stream, count
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        async for chunk in self._stream:
+            self._count(len(chunk))
+            await anyio.lowlevel.checkpoint()  # where it stops when it was too much
+            yield chunk
+
+    async def aclose(self) -> None:
+        await self._stream.aclose()
 
 
 class _Refused(Exception):

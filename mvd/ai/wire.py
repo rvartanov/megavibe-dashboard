@@ -112,11 +112,11 @@ def _headers(key: str) -> dict[str, str]:
     return {**headers, "Authorization": f"Bearer {key}"} if key else headers
 
 
-def _refusal(answer: httpx.Response) -> str:
+def _refusal(answer: httpx.Response, given_up: threading.Event) -> str:
     raw = bytearray()
     for chunk in answer.iter_raw():
         raw += chunk
-        if len(raw) > MAX_REFUSAL:
+        if len(raw) > MAX_REFUSAL or given_up.is_set():
             break
     try:
         said = json.loads(bytes(raw[:MAX_REFUSAL]))
@@ -150,7 +150,7 @@ def events(
             http.stream("POST", url, headers=headers, json=dict(body)) as answer,
         ):
             if answer.status_code != 200:
-                raise ModelError(_refusal(answer), free=answer.status_code not in GAVE_UP)
+                raise ModelError(_refusal(answer, given_up), free=answer.status_code not in GAVE_UP)
             if answer.headers.get("content-encoding", "identity") != "identity":
                 raise ModelError("provider_failed")
             yield from _events(answer, given_up)
@@ -206,7 +206,7 @@ def _get(
     try:
         with _client(patience) as http, http.stream("GET", url, headers=dict(headers)) as answer:
             if answer.status_code != 200:
-                raise ModelError(_refusal(answer), free=True)
+                raise ModelError(_refusal(answer, given_up), free=True)
             raw = bytearray()
             for chunk in answer.iter_raw():
                 raw += chunk

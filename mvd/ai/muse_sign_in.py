@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import secrets
+import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -24,6 +25,7 @@ from urllib.parse import urlencode, urlsplit
 import httpx
 
 from mvd.ai import wire
+from mvd.ai.patience import patiently
 from mvd.core.aiport import ModelError
 from mvd.core.paths import ensure_private_file
 from mvd.core.settings import NoSecretStore, SettingError, Settings
@@ -34,8 +36,9 @@ ADDRESS = "ai.muse.address"
 SIGN_IN = "ai.muse.sign_in"
 LOCK_FILE = "ai-muse.lock"
 PATIENCE = 20.0
+LATE = 40.0  # for a new pair that comes after whoever asked stopped waiting; under LOCK_WAIT
 LOCK_WAIT = 45.0  # above what a renewal of somebody else takes
-SOON = 120  # an access that ends within this is renewed first
+SOON = 180  # an access that ends within this is renewed first: longer than a call can take
 DAILY = 86_400  # also when nobody asks anything: an old pair ends after a while
 LOOK = 3600.0  # how often is looked whether that day is over
 MINUTES = 600  # to sign in and say yes there
@@ -147,6 +150,14 @@ class SignIn:
                 log.warning("the sign-in at Muse was not renewed: %s", exc.code)
 
     def _renew(self, needed: Callable[[Pair], bool]) -> Pair | None:
+        """Nobody waits long for it, but it goes on by itself and keeps the lock: a new pair that
+        comes late is the only one that works then, so it may not get lost."""
+        try:
+            return patiently(lambda left: self._renewed(needed, left), _always, seconds=PATIENCE)
+        except ModelError as exc:
+            raise ModelError(exc.code, free=True) from None  # no question was in it
+
+    def _renewed(self, needed: Callable[[Pair], bool], left: threading.Event) -> Pair | None:
         with self._alone():
             pair = self.pair()  # somebody else can have done it meanwhile
             if pair is not None and pair is self._unkept:
@@ -155,6 +166,8 @@ class SignIn:
                 self._unkept = None
             if pair is None or pair.over or not needed(pair):
                 return pair
+            if left.is_set():  # it waited for the lock too long: signing out may be next in line
+                raise ModelError("provider_unreachable", free=True)
             try:
                 new = _tokens(
                     pair.renews,
@@ -164,6 +177,7 @@ class SignIn:
                         "client_id": pair.client,
                         "resource": pair.address,
                     },
+                    LATE,
                 )
             except ModelError as exc:
                 if exc.code == "signed_out":
@@ -397,8 +411,8 @@ def _here(place: str, home: str) -> bool:
     return re.fullmatch(re.escape(home) + r"/[A-Za-z0-9._~/-]*", place) is not None
 
 
-def _tokens(place: str, form: Mapping[str, str]) -> dict[str, Any]:
-    said = _post(place, form=form)
+def _tokens(place: str, form: Mapping[str, str], seconds: float | None = None) -> dict[str, Any]:
+    said = _post(place, form=form, seconds=seconds)
     access, refresh = said.get("access_token"), said.get("refresh_token")
     lasts = said.get("expires_in")
     if not isinstance(lasts, int) or isinstance(lasts, bool) or not 0 < lasts <= 366 * DAILY:
@@ -410,12 +424,38 @@ def _tokens(place: str, form: Mapping[str, str]) -> dict[str, Any]:
 
 
 def _post(
-    place: str, *, form: Mapping[str, str] | None = None, body: Mapping[str, Any] | None = None
+    place: str,
+    *,
+    form: Mapping[str, str] | None = None,
+    body: Mapping[str, Any] | None = None,
+    seconds: float | None = None,
 ) -> dict[str, Any]:
-    """What the server answers; its words never go further than this."""
+    """What the server answers, within ``PATIENCE`` (or ``seconds``) also when it sends a little at
+    a time; its words never go further than this."""
+    try:
+        return patiently(
+            lambda given_up: _posted(place, form, body, given_up, seconds or PATIENCE),
+            _always,
+            seconds=seconds or PATIENCE,
+        )
+    except ModelError as exc:
+        raise ModelError(exc.code, free=True) from None  # no question was in it
+
+
+def _always() -> bool:
+    return True
+
+
+def _posted(
+    place: str,
+    form: Mapping[str, str] | None,
+    body: Mapping[str, Any] | None,
+    given_up: threading.Event,
+    patience: float,
+) -> dict[str, Any]:
     try:
         with (
-            wire._client(PATIENCE) as http,
+            wire._client(patience) as http,
             http.stream(
                 "POST",
                 place,
@@ -427,7 +467,7 @@ def _post(
             raw = bytearray()
             for chunk in answer.iter_raw():
                 raw += chunk
-                if len(raw) > wire.MAX_REFUSAL:
+                if len(raw) > wire.MAX_REFUSAL or given_up.is_set():
                     raise ModelError("provider_failed", free=True)
             status = answer.status_code
     except (httpx.HTTPError, httpx.InvalidURL, UnicodeError):
