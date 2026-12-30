@@ -3,6 +3,8 @@
 ## Unreleased / Niet uitgebracht
 - The Concierge answers in the language of the page you write on, also when you never picked one under Account. Until now it took English then.
 - De Concierge antwoordt in de taal van de pagina waarop je schrijft, ook als je bij Account nooit een taal koos. Tot nu toe nam hij dan Engels.
+- Concierge with Muse: the settings and the guide now say that the administrator of the Muse server has to add a new chat before it can be chosen.
+- Concierge met Muse: de instellingen en de handleiding zeggen nu dat de beheerder van de Muse-server een nieuwe chat eerst moet toevoegen voordat je hem kunt kiezen.
 - The card and the page of the Concierge say what is really going on: that a provider does not answer or has no credit left, that the fallback cannot either, that too little is left of the monthly limit, and that Claude Code is not installed. The texts say per provider what it costs, and an address that does not fit says how it should look.
 - De kaart en de pagina van de Concierge zeggen wat er echt aan de hand is: dat een dienst niet antwoordt of geen tegoed meer heeft, dat de terugval ook niet kan, dat er te weinig over is van de maandlimiet, en dat Claude Code niet is geïnstalleerd. De teksten zeggen per dienst wat het kost, en bij een adres dat niet past staat hoe het wel moet.
 - The Concierge's AI is stricter about money and about doing things once: a question that may have reached Muse is never sent there again, work that began on a plan does not move to paid credit without your yes, a model of GatewaySynergy that is free by its name and sends a bill counts for the monthly limit, and another provider, model, key or side chat ends the work that was going on.
