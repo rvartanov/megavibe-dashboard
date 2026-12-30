@@ -30,7 +30,7 @@ from mvd.security import github, github_copy, github_manage
 from mvd.security.web import ManageRequest, github_manage_one
 
 URL = "/api/security/github/manage"
-SAID = {"words": "yes, delete it", "where": "project chat, 23-12-2026 16:15"}
+SAID = {"words": "yes, do it", "where": "project chat, 23-12-2026 16:15"}
 PUBLIC = "ssh-ed25519 " + "A" * 68 + " person-a"
 STORAGE = "https://release-assets.githubusercontent.com/one?sig=x"
 
@@ -246,6 +246,9 @@ def test_a_yes_is_for_the_repository_not_for_its_name(
     right = github_manage.OPERATIONS[operation].asks
     assert right is not None
     auth = agent(core, "a", may(right.rpartition(".")[2]))
+    in_mvd = operation == "person.give" or more.get("body") == {"visibility": "public"}
+    if in_mvd:
+        said = None  # it does not count for this step at all
     # Without the number nobody is asked; the refusal says it.
     unnamed = do(client, auth, operation, repository_id=None, said=said, **more)
     assert why(unnamed) == (409, "github_id_first")
@@ -259,7 +262,8 @@ def test_a_yes_is_for_the_repository_not_for_its_name(
     hub.about["id"] = 8
     ahead = {**auth, "MVD-Approval": ident}
     assert why(do(client, ahead, operation, **more)) == (409, "github_id_first")
-    assert why(do(client, auth, operation, said=SAID, **more)) == (409, "github_id_first")
+    if not in_mvd:
+        assert why(do(client, auth, operation, said=SAID, **more)) == (409, "github_id_first")
     assert do(client, ahead, operation, repository_id=8, **more).status_code == 403
     assert hub.done == []
     # The yes was not used up, and still holds for the one it was for.
@@ -386,9 +390,12 @@ def test_a_deletion_that_nobody_checked_is_not_done(
 ) -> None:
     auth = agent(core, "a", may("delete"), may("manage"))
     body = copied(client, auth)
+    ident = do(client, auth, "repository.delete", body=body).json()["detail"]["approval"]
+    core.approvals.decide(ident, approver(core), approve=True)
+    ahead = {**auth, "MVD-Approval": ident}
     # The right arrives between the check and the step.
     monkeypatch.setattr(core.permissions, "allowed", lambda *_: False)
-    assert do(client, auth, "repository.delete", said=SAID, body=body).status_code == 409
+    assert do(client, ahead, "repository.delete", body=body).status_code == 409
     assert hub.done == []
 
 
@@ -439,8 +446,49 @@ def test_a_yes_from_elsewhere_is_written_down(
 
 def test_a_grant_can_leave_it_to_mvd_only(core: Core, client: TestClient, hub: Hub) -> None:
     auth = agent(core, "a", may("access", mode=Mode.APPROVE))
-    assert do(client, auth, "person.give", name="someone", said=SAID).status_code == 202
+    assert do(client, auth, "person.remove", name="someone", said=SAID).status_code == 202
     assert hub.done == []
+
+
+@pytest.mark.parametrize("mode", list(Mode))
+@pytest.mark.parametrize(
+    ("right", "operation", "more"),
+    [
+        ("delete", "repository.delete", {"body": {"copy": "x"}}),
+        ("visibility", "repository.visibility", {"body": {"visibility": "public"}}),
+        ("access", "person.give", {"name": "someone"}),
+        (
+            "access",
+            "key.give",
+            {"body": {"title": "deploy", "public": PUBLIC, "read_only": True}},
+        ),
+        ("access", "hook.give", {"body": {"config": {"url": "https://example.test"}}}),
+        ("access", "hook.change", {"number": 5, "body": {"active": False}}),
+    ],
+)
+def test_what_is_hard_to_undo_takes_the_yes_in_mvd(
+    core: Core,
+    client: TestClient,
+    hub: Hub,
+    mode: Mode,
+    right: str,
+    operation: str,
+    more: dict[str, Any],
+) -> None:
+    auth = agent(core, "a", may(right, mode=mode))
+    assert why(do(client, auth, operation, said=SAID, **more)) == (400, "yes_only_in_mvd")
+    assert hub.calls == []
+    assert core.approvals.requested_by(core.identities.by_name("a")) == []  # type: ignore[arg-type]
+    assert trail(core)[-1][2] == "denied"
+    if operation != "repository.delete":
+        assert do(client, auth, operation, **more).status_code == 202
+
+
+def test_making_private_may_be_said_elsewhere(core: Core, client: TestClient, hub: Hub) -> None:
+    auth = agent(core, "a", may("visibility"))
+    asked = {"body": {"visibility": "private"}, "said": SAID}
+    assert do(client, auth, "repository.visibility", **asked).status_code == 200
+    assert hub.done == [("PATCH", "", {"visibility": "private"})]
 
 
 @pytest.mark.parametrize(
@@ -456,22 +504,20 @@ def test_words_cannot_look_like_the_log(
     assert hub.calls == []
 
 
-def test_a_yes_from_elsewhere_goes_around_nothing_else(
+def test_a_deletion_goes_around_nothing(
     core: Core, client: TestClient, hub: Hub, code: Path
 ) -> None:
     auth = agent(core, "a", may("delete"), may("manage"))
-    asked = {"said": SAID, "body": {"copy": "x"}}
+    asked = {"body": {"copy": "x"}}
     assert why(do(client, auth, "repository.delete", **asked)) == (409, "github_copy_first")
     body = copied(client, auth)
     less = {**body, "without": []}
-    answer = do(client, auth, "repository.delete", said=SAID, body=less)
+    answer = do(client, auth, "repository.delete", body=less)
     assert why(answer) == (409, "github_copy_misses")
     hub.about["pushed_at"] = "2026-12-03T00:00:00Z"
-    answer = do(client, auth, "repository.delete", said=SAID, body=body)
+    answer = do(client, auth, "repository.delete", body=body)
     assert why(answer) == (409, "github_copy_first")
-    assert (
-        do(client, agent(core, "b"), "repository.delete", said=SAID, body=body).status_code == 403
-    )
+    assert do(client, agent(core, "b"), "repository.delete", body=body).status_code == 403
     assert hub.done == []
 
 
@@ -900,7 +946,7 @@ def test_a_push_while_the_copy_is_checked_is_seen(
 
     with monkeypatch.context() as patch:
         patch.setattr(github_copy, "_files", slow)
-        answer = do(client, auth, "repository.delete", said=SAID, body=body)
+        answer = do(client, auth, "repository.delete", body=body)
         assert why(answer) == (409, "github_copy_first")
     git(code, "branch", "-D", "meanwhile")
 
@@ -910,7 +956,7 @@ def test_a_push_while_the_copy_is_checked_is_seen(
         return found
 
     monkeypatch.setattr(github_copy, "marks", late)
-    answer = do(client, auth, "repository.delete", said=SAID, body=body)
+    answer = do(client, auth, "repository.delete", body=body)
     assert why(answer) == (409, "github_copy_first")
     assert hub.done == []
 
