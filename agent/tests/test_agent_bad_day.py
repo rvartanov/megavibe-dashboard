@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import errno
 import http.client
+import os
 import sys
 import urllib.error
 from email.message import Message
@@ -102,6 +103,65 @@ def test_a_full_disk_is_told_as_a_change_that_did_not_work(
     assert list(tmp_path.iterdir()) == [applier.managed]
 
 
+def test_an_earlier_file_that_cannot_go_back_is_put_back_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    applier = _applier(tmp_path)
+    applier.step(_desired(1))
+    applier.delivered()
+    before = applier.managed.read_bytes() + b"# caf\xc3\n"  # a byte that is no text stays as it is
+    applier.managed.write_bytes(before)
+    real, writes = os.fsync, 0
+
+    def full(fd: int) -> None:
+        nonlocal writes
+        writes += 1
+        if writes in (2, 3):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real(fd)
+
+    monkeypatch.setattr("mvd_agent.apply.os.fsync", full)
+    ran: list[str] = []
+
+    def refuses(argv: list[str]) -> tuple[int, str]:
+        ran.append(argv[1])
+        return (1 if argv[1] == "validate" else 0), ""
+
+    applier.run = refuses
+    assert applier.step(_desired(2)) == (2, False, "restore_failed")
+    applier.delivered()
+    assert applier.step(_desired(3)) is None  # first the earlier file, and the disk is still full
+    ran.clear()
+    applier.step(_desired(2))
+    assert applier.managed.read_bytes() == before
+    assert ran == ["reload"]
+
+
+def test_an_earlier_file_never_goes_over_what_somebody_else_wrote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    applier = _applier(tmp_path)
+    applier.step(_desired(1))
+    applier.delivered()
+    real, writes = os.fsync, 0
+
+    def full(fd: int) -> None:
+        nonlocal writes
+        writes += 1
+        if writes == 2:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real(fd)
+
+    monkeypatch.setattr("mvd_agent.apply.os.fsync", full)
+    applier.run = lambda _: (1, "")
+    assert applier.step(_desired(2)) == (2, False, "restore_failed")
+    applier.delivered()
+    applier.managed.write_text("by hand\n")
+    assert applier.step(_desired(2)) is None
+    assert applier.step(_desired(3)) == (3, False, "managed_foreign")
+    assert applier.managed.read_text() == "by hand\n"
+
+
 def test_a_managed_file_that_is_no_text_is_someone_elses(tmp_path: Path) -> None:
     applier = _applier(tmp_path)
     applier.managed.write_bytes(b"\xff\xfe odd")
@@ -143,7 +203,7 @@ def test_a_fault_in_one_round_does_not_end_the_agent(
     with pytest.raises(Stop):
         cli.main(argv)
     assert "/api/system/agent/report" in sent  # the second round
-    assert "RuntimeError" in capsys.readouterr().err
+    assert "RuntimeError at cli.py:" in capsys.readouterr().err
     naps.clear()
     with pytest.raises(RuntimeError):  # asked for by a person: they see what went wrong
         cli.main([*argv, "--once"])

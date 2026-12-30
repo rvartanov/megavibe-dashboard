@@ -243,6 +243,9 @@ def ts(value: datetime) -> str:
 
 # A clock may run a little ahead; more than this is a clock fault, not a fact.
 MAX_CLOCK_SKEW = timedelta(seconds=300)
+# How many rows show whether the newest ones were stored by a clock that ran ahead: more than
+# a check gives in twice that time.
+LOOK_BACK = 50
 
 RECOVERY_ACTOR = "monitoring"
 """Who closes an incident when its check recovers; any other closer closed it by hand."""
@@ -392,18 +395,23 @@ class Ledger:
             )
 
     def latest(self, check_id: str, now: datetime | None = None) -> Observation | None:
-        """The last observation of a check; with ``now`` not one from the future. That was
-        stored while the clock of this machine ran ahead, and would put off the next one."""
+        """The last observation of a check; with ``now`` not one that was stored while the
+        clock of this machine ran ahead: that would put off the next one. It lies in the
+        future, or a row that came in later was received before its time."""
         until = "9" if now is None else ts(now + MAX_CLOCK_SKEW)
         with self._store.reading() as conn:
-            row = conn.execute(
-                "SELECT body, generated FROM monitoring_observation WHERE check_id = ?"
-                " AND observed_at <= ? ORDER BY observed_at DESC, id DESC LIMIT 1",
-                (check_id, until),
-            ).fetchone()
-        if row is None:
-            return None
-        return replace(Observation.from_dict(json.loads(row[0])), generated=bool(row[1]))
+            rows = conn.execute(
+                "SELECT id, observed_at, received_at, body, generated"
+                " FROM monitoring_observation WHERE check_id = ? AND observed_at <= ?"
+                " ORDER BY observed_at DESC, id DESC LIMIT ?",
+                (check_id, until, 1 if now is None else LOOK_BACK),
+            ).fetchall()
+        for row in rows:
+            # A late result of an agent has no moment of receipt: it says nothing about the clock.
+            if not any(later[0] > row[0] and (later[2] or "9") < row[1] for later in rows):
+                found = Observation.from_dict(json.loads(row[3]))
+                return replace(found, generated=bool(row[4]))
+        return None  # no rows: the one that was stored last is never passed over
 
     def knows(self, check_id: str) -> bool:
         """Whether anything is kept about a check, also one that is no longer there."""

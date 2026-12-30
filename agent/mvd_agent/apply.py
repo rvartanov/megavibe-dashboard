@@ -19,8 +19,10 @@ When step 3, 4 or 5 fails the old file goes back (or the new one is removed when
 none) and Caddy is reloaded with it, then the failure is reported; MVD pauses changes to the
 machine until a person resumes them. A revision that failed is not tried again by this
 process; a restart tries it once more. A file that cannot be written (a full disk) is such a
-failure too, so the agent goes on reporting. A file already on disk with the desired revision (an
-earlier run may have stopped halfway) is validated, reloaded and checked before it counts.
+failure too, so the agent goes on reporting. When the old file cannot go back, it says so
+(``restore_failed``) and tries again every round, before anything else. A file already on disk
+with the desired revision (an earlier run may have stopped halfway) is validated, reloaded and
+checked before it counts.
 """
 
 from __future__ import annotations
@@ -90,19 +92,21 @@ class Applier:
     reported: int | None = None
     pending: tuple[int, bool, str | None] | None = None
     last_routes: list[dict[str, Any]] | None = None
+    # The earlier file and the one written over it, when the earlier one could not go back yet.
+    undo: tuple[bytes | None, bytes | None] | None = None
 
-    def _read(self) -> str | None:
+    def _read(self) -> bytes | None:
         try:
-            return self.managed.read_text(encoding="utf-8", errors="replace")
+            return self.managed.read_bytes()
         except FileNotFoundError:
             return None
 
-    def _write(self, text: str) -> None:
+    def _write(self, content: bytes) -> None:
         folder = self.managed.parent
         handle, name = tempfile.mkstemp(prefix=".mvd-", suffix=".tmp", dir=folder)
         try:
-            with os.fdopen(handle, "w", encoding="utf-8") as out:
-                out.write(text)
+            with os.fdopen(handle, "wb") as out:
+                out.write(content)
                 out.flush()
                 os.fsync(out.fileno())
             os.chmod(name, 0o644)  # Caddy reads it as its own user
@@ -111,11 +115,29 @@ class Applier:
             Path(name).unlink(missing_ok=True)
             raise
 
-    def _restore(self, old: str | None) -> None:
+    def _restore(self, old: bytes | None) -> None:
+        self.undo = (old, self._read())
         if old is None:
             self.managed.unlink(missing_ok=True)
         else:
             self._write(old)
+        self.undo = None
+
+    def _restored(self) -> bool:
+        """Put the earlier file back when that did not work before (a full disk), but never
+        over what somebody else put there since."""
+        if self.undo is None:
+            return True
+        old, written = self.undo
+        try:
+            if self._read() != written:
+                self.undo = None
+                return True
+            self._restore(old)
+        except OSError:
+            return False
+        self._caddy("reload")
+        return True
 
     def _caddy(self, command: str) -> bool:
         argv = [self.caddy, command, "--config", str(self.caddyfile), "--adapter", "caddyfile"]
@@ -152,7 +174,7 @@ class Applier:
     def step(self, desired: dict[str, Any]) -> tuple[int, bool, str | None] | None:
         """The result to report to MVD, or None when there is nothing to report. A result
         stays pending, and is returned again, until :meth:`delivered` is called."""
-        if self.pending is None:
+        if self._restored() and self.pending is None:
             self.pending = self._step(desired)
         return self.pending
 
@@ -167,13 +189,14 @@ class Applier:
         try:
             return self._put(revision, text, routes)
         except OSError:  # a full disk, or a folder that became read-only
-            return self._done(revision, routes, "apply_failed")
+            code = "apply_failed" if self.undo is None else "restore_failed"
+            return self._done(revision, routes, code)
 
     def _put(
         self, revision: int, text: str, routes: list[dict[str, Any]]
     ) -> tuple[int, bool, str | None] | None:
         old = self._read()
-        current = revision_of(old)
+        current = None if old is None else revision_of(old.decode("utf-8", errors="replace"))
         if old is not None and current is None:
             self.failed.add(revision)
             return (revision, False, "managed_foreign")
@@ -189,7 +212,7 @@ class Applier:
         if revision_of(text) != revision or len(text.encode("utf-8")) > MAX_FILE_BYTES:
             self.failed.add(revision)
             return (revision, False, "file_invalid")
-        self._write(text)
+        self._write(text.encode("utf-8"))
         code = self._activate(routes)
         if code is not None:
             self._restore(old)

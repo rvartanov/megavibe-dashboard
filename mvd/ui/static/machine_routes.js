@@ -42,7 +42,7 @@ export function machineRouteStatus(state) {
   return state.applied_revision === state.revision ? "applied" : "waiting";
 }
 
-const AGENT_CODES = new Set(["caddy_invalid", "reload_failed", "check_failed", "file_invalid", "managed_foreign", "apply_failed"]);
+const AGENT_CODES = new Set(["caddy_invalid", "reload_failed", "check_failed", "file_invalid", "managed_foreign", "apply_failed", "restore_failed"]);
 
 function statusHtml(ctx, state, can) {
   const t = ctx.t;

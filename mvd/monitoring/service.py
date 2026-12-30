@@ -1314,14 +1314,21 @@ class Service:
         try:
             for person in self._people():
                 complete = True
+
+                def unpushed(notice: Notice, who: str = person.id) -> bool:
+                    """Whether a notice that cannot be pushed is one this person wants."""
+                    always = notice.severity == 1
+                    return any(self.core.push.ways(who, "monitoring", always=always))
+
                 for notice in due:
                     check = registry.checks.get(notice.check_id)
                     if check is None:
-                        complete = False  # removed since; the mail still names the problem
+                        # Removed since; the mail still names the problem.
+                        complete = complete and not unpushed(notice)
                         continue
                     if check.type == DEVICE:
                         # By mail only: MVD keeps every push message, and could not erase it.
-                        complete = False
+                        complete = complete and not unpushed(notice)
                         continue
                     name = registry.systems[check.system].name
                     asks = notice.id in stories and stories[notice.id].needs is not None

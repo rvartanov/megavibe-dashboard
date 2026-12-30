@@ -882,6 +882,40 @@ def test_a_clock_that_ran_ahead_does_not_stop_the_measuring(ledger: Ledger) -> N
     assert latest.observed_at == T0 + timedelta(minutes=10)
 
 
+def test_measuring_goes_on_when_the_time_of_the_clock_that_ran_ahead_comes(ledger: Ledger) -> None:
+    """The rows of that clock are still there when their time comes."""
+    for minute in range(40):
+        run_once(ledger, T0 + timedelta(minutes=60 + minute))
+    every = timedelta(seconds=PULL_CHECK.interval_seconds)
+    now = T0 + timedelta(minutes=40)
+    while now < T0 + timedelta(minutes=125):
+        assert PULL_CHECK.id in {o.check.id for o in run_once(ledger, now)}, now
+        latest = ledger.latest(PULL_CHECK.id, now)
+        assert latest is not None
+        assert latest.observed_at == now
+        now += every
+
+
+def test_late_results_do_not_push_the_current_one_aside(ledger: Ledger) -> None:
+    run_once(ledger, T0)
+    for hours in (4, 3):
+        # As the agents' late results are stored: without a moment of receipt.
+        ledger.add_observation(PULL_CHECK.id, obs(Status.FAILED, T0 - timedelta(hours=hours)))
+    latest = ledger.latest(PULL_CHECK.id, T0)
+    assert latest is not None
+    assert latest.observed_at == T0
+
+
+def test_a_clock_that_fell_back_does_not_hide_the_last_measurement(ledger: Ledger) -> None:
+    run_once(ledger, T0)
+    run_once(ledger, T0 - timedelta(days=5))  # for one round
+    later = T0 + timedelta(minutes=1)
+    assert len(run_once(ledger, later)) == 2
+    latest = ledger.latest(PULL_CHECK.id, later)
+    assert latest is not None
+    assert latest.observed_at == later
+
+
 def test_a_clock_that_ran_ahead_does_not_hold_back_the_reminders(ledger: Ledger) -> None:
     state = CheckState(incident_open=True, last_notified=T0 + timedelta(days=2))
     assert should_notify(state, [], T0, P, 1)
