@@ -23,6 +23,23 @@ from mvd.system.runtime import expiry_state
 ACTOR = "operator:cli"
 SILENT_AFTER = timedelta(minutes=15)
 TOKEN_WITHIN = timedelta(days=7)
+MAX_SITES = 500  # what an agent sends at most
+# An agent halves the lists of a report over 240 KiB until it fits, without saying so. What is
+# left is then still far larger than this, so a smaller report is whole.
+WHOLE_REPORT = 64 * 1024
+
+
+def _hosts(report: dict[str, Any]) -> list[str]:
+    """Every host name in a report. Empty when no certificate was read: the web server was away
+    then, or the report is of another shape, and that says nothing about which names are gone.
+    Nor does a full list: an agent sends the first 500 names only."""
+    certificates = report.get("certificates") or []
+    sites = (report.get("caddy") or {}).get("sites") or []
+    if not certificates or len(sites) >= MAX_SITES:
+        return []
+    return sorted(
+        {str(x["host"]) for x in [*certificates, *sites] if isinstance(x, dict) and "host" in x}
+    )
 
 
 def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
@@ -34,6 +51,7 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
             " WHERE enrolled_at IS NOT NULL ORDER BY name"
         ).fetchall()
     counts = {"machines": 0, "silent": 0, "expiring": 0}
+    hosts: dict[str, list[str]] = {}
     for name, last_seen, body, away_days in rows:
         counts["machines"] += 1
         seen = when(last_seen)
@@ -49,6 +67,9 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
             report: dict[str, Any] = json.loads(body) if body else {}
         except ValueError:
             report = {}
+        served = _hosts(report) if body and len(body) < WHOLE_REPORT else []
+        if served:
+            hosts[name] = served
         for cert in report.get("certificates") or []:
             if not isinstance(cert, dict) or not isinstance(cert.get("host"), str):
                 continue
@@ -66,6 +87,10 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
                 )
             elif after is not None:
                 core.events.publish("system.certificate.renewed", ACTOR, data)
+    # What is left, for whoever still waits for a machine or a host name that is gone.
+    with core.store.reading() as conn:
+        known = [str(r[0]) for r in conn.execute("SELECT name FROM system_machine").fetchall()]
+    core.events.publish("system.machines.checked", ACTOR, {"machines": known, "hosts": hosts})
     # Orders for machines (ADR 0016): end what nobody fetched, tell what never came back.
     held = Orders(core, now=lambda: now)
     lost = held.tidy()

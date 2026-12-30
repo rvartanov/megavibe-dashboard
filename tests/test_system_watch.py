@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -16,6 +16,7 @@ from mvd.cli import main
 from mvd.concierge.cases import Cases
 from mvd.core.context import Core
 from mvd.core.identity import Kind
+from mvd.system.machines import Machines
 from mvd.system.watch import watch
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
@@ -36,8 +37,14 @@ def world(tmp_path: Path) -> Iterator[tuple[Core, TestClient]]:
     core.store.close()
 
 
-def seen(core: Core, ago: timedelta, certificates: list[dict[str, object]] | None = None) -> None:
-    report = json.dumps({"version": "0.1", "certificates": certificates or []})
+def seen(
+    core: Core,
+    ago: timedelta,
+    certificates: list[dict[str, object]] | None = None,
+    sites: Iterable[str] = (),
+) -> None:
+    caddy = {"sites": [{"host": host} for host in sites]}
+    report = json.dumps({"version": "0.1", "certificates": certificates or [], "caddy": caddy})
     with core.store.transaction() as conn:
         conn.execute(
             "UPDATE system_machine SET last_seen = ?, report = ? WHERE name = 'server-a'",
@@ -180,6 +187,42 @@ def test_an_expiry_missed_while_the_machine_was_silent_still_opens_a_case(
     seen(core, timedelta(minutes=1), [{**cert, **fresh, "verified": False}])
     watch(core, NOW)  # renewed by an authority this machine does not trust: expiry is over
     assert case not in open_cases(core)
+
+
+def test_cases_of_a_name_or_a_machine_that_is_gone_close(world: tuple[Core, TestClient]) -> None:
+    core, _ = world
+    ends = (NOW + timedelta(days=5)).isoformat()
+    old: dict[str, object] = {"host": "old.example.test", "not_after": ends}
+    kept: dict[str, object] = {"host": "app.example.test", "not_after": ends}
+    seen(core, timedelta(minutes=1), [old, kept])
+    watch(core, NOW)
+    about = {("system.certificate", f"host:{h}.example.test@server-a") for h in ("old", "app")}
+    assert set(open_cases(core)) == about
+    seen(core, timedelta(minutes=1))  # nothing read: that says nothing about the names
+    watch(core, NOW)
+    assert set(open_cases(core)) == about
+    many = [f"s{n}.example.test" for n in range(500)]
+    seen(core, timedelta(minutes=1), [kept], many)  # as many as an agent sends: maybe not all
+    watch(core, NOW)
+    assert set(open_cases(core)) == about
+    seen(core, timedelta(minutes=1), [{**kept, "issuer": "x" * 70_000}])  # maybe shortened
+    watch(core, NOW)
+    assert set(open_cases(core)) == about
+    seen(core, timedelta(minutes=1), [kept], ["*.example.test"])  # still served, by the wildcard
+    watch(core, NOW)
+    assert set(open_cases(core)) == about
+    unread: dict[str, object] = {"host": "app.example.test", "not_after": None}
+    seen(core, timedelta(minutes=20), [unread])
+    core.events.publish("system.inventory.new", "x", {"machine": "server-a", "count": 1})
+    core.events.publish("system.orders.differ", "x", {"machine": "server-a", "unknown": 1})
+    watch(core, NOW)
+    app = ("system.certificate", "host:app.example.test@server-a")
+    left = {(f"system.{kind}", "machine:server-a") for kind in ("silent", "inventory")}
+    differ = ("system.orders_differ", "machine:server-a")
+    assert set(open_cases(core)) == {app, differ, *left}
+    Machines(core).remove("server-a")
+    watch(core, NOW)
+    assert set(open_cases(core)) == {differ}  # somebody has to judge that one
 
 
 def test_the_command_line_watches(world: tuple[Core, TestClient], tmp_path: Path) -> None:

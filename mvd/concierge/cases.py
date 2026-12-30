@@ -691,6 +691,25 @@ def listen(cases: Cases, subscribe: Any) -> None:
         if isinstance(machine, str):
             cases.clear(SILENT, f"machine:{machine}", key="case.signal.back")
 
+    # A machine that was removed, or a host name it no longer serves, never tells that it is well
+    # again. What was wrong with orders stays: that is for a person or the Concierge to judge.
+    def machines_checked(event: Event) -> None:
+        machines, hosts = event.data.get("machines"), event.data.get("hosts")
+        if not isinstance(machines, list) or not isinstance(hosts, Mapping):
+            return
+        for kind in (APPLY, SILENT, INVENTORY, ERRORS, ORDERS_NOT_COMPARED):
+            for subject in cases.open_subjects(kind):
+                if subject.removeprefix("machine:") not in machines:
+                    cases.clear(kind, subject, key="case.signal.machine_removed")
+        for subject in cases.open_subjects(CERTIFICATE):
+            host, _, machine = subject.removeprefix("host:").rpartition("@")
+            if machine not in machines:
+                cases.clear(CERTIFICATE, subject, key="case.signal.machine_removed")
+            elif machine in hosts and not {host, f"*.{host.partition('.')[2]}"} & set(
+                hosts[machine]
+            ):
+                cases.clear(CERTIFICATE, subject, key="case.signal.host_gone")
+
     def inventory_new(event: Event) -> None:
         machine = event.data.get("machine")
         if isinstance(machine, str):
@@ -828,6 +847,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
     subscribe("core.token.renewed", token_renewed)
     subscribe("system.machine.silent", machine_silent)
     subscribe("system.machine.back", machine_back)
+    subscribe("system.machines.checked", machines_checked)
 
     def errors_new(event: Event) -> None:
         machine = event.data.get("machine")
