@@ -150,9 +150,9 @@ class MachineRoutes:
         new = self._next(name, old, change)
         file = render_caddyfile(new.routes, new.revision)
         with self._store.reading() as conn:
-            handwritten = take_over.handwritten(
-                conn, machine_name(name), {r.domain for r in new.routes}
-            )
+            domains = {r.domain for r in new.routes}
+            handwritten = take_over.handwritten(conn, machine_name(name), domains)
+            wildcards = take_over.wildcards(conn, machine_name(name), domains)
         return {
             "machine": machine_name(name),
             "revision": old.revision,
@@ -161,6 +161,7 @@ class MachineRoutes:
             "file": file,
             "public": model.exposed(old, new),
             "handwritten": handwritten,
+            "wildcards": wildcards,
             "plan_id": _digest(json.dumps([old.revision, file])),
         }
 

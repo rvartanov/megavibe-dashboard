@@ -194,7 +194,9 @@ def tools(core: Core, errors: Any, api: APIRouter) -> list[Tool]:
             "apply_machine",
             "machine_route_apply",
             "Change the routes on one machine, as previewed." + _APPLY + " When the preview says"
-            " handwritten, it replaces something made by hand and needs acknowledge_handwritten.",
+            " handwritten, it replaces something made by hand and needs acknowledge_handwritten."
+            " When it says wildcards, it takes the name away from a wildcard site and needs"
+            " acknowledge_wildcard.",
             action=actions.ROUTE_APPLY,
             read_only=False,
             called=machine,

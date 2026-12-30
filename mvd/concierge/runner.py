@@ -154,6 +154,7 @@ CHANGES: Mapping[str, tuple[str, ...]] = {
         "route_id",
         "acknowledge_public",
         "acknowledge_handwritten",
+        "acknowledge_wildcard",
     ),
     "machine_stop": ("order",),
     "mail_person": ("to", "subject", "urgent", "text"),

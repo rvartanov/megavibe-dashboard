@@ -111,6 +111,28 @@ def test_a_name_that_mvd_already_serves_or_nobody_serves_needs_none(
     assert preview(client, who, save(1, domain="new.example.test"))["handwritten"] == []
 
 
+def test_a_name_that_a_wildcard_site_answers_for_needs_a_confirmation(
+    world: tuple[Core, TestClient],
+) -> None:
+    core, client = world
+    agent = machine(core, client)
+    who = operator(core)
+    report(client, agent, "*.example.test", "*.other.test")
+    seen = preview(client, who, save(0))
+    assert (seen["handwritten"], seen["wildcards"]) == ([], ["*.example.test"])
+    refused = change(client, who, save(0))
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "acknowledge_wildcard"
+    # The word for a block of its own is not the word for this.
+    assert change(client, who, save(0), acknowledge_handwritten=True).status_code == 409
+    assert change(client, who, save(0), acknowledge_wildcard=True).status_code == 200
+    applied(client, agent, 1)
+    # Served by MVD now, so another path of the same name asks nothing.
+    assert preview(client, who, save(1, path="/b", port=8082))["wildcards"] == []
+    # A star stands for one label.
+    assert preview(client, who, save(1, domain="a.b.example.test"))["wildcards"] == []
+
+
 def test_going_back_to_a_route_whose_block_is_back_needs_a_confirmation(
     world: tuple[Core, TestClient],
 ) -> None:

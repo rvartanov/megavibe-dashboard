@@ -565,8 +565,9 @@ class Registers:
             visit(key, [])
         return done
 
-    def checks(self, today: date | None = None) -> list[dict[str, Any]]:
-        """What in the registers needs attention, by register and key."""
+    def checks(self, today: date | None = None, *, names: bool = False) -> list[dict[str, Any]]:
+        """What in the registers needs attention, by register and key. People are named only
+        with ``names``, for who may see who is here; else by id, as in the register itself."""
         today = today or date.fromisoformat(utc_now()[:10])
         with self._store.reading() as conn:
             people = {
@@ -606,7 +607,7 @@ class Registers:
                         if typ == "participant":
                             known = people.get(str(item))
                             if known is None or not known[1]:
-                                label = known[0] if known else str(item)
+                                label = known[0] if known and names else str(item)
                                 flag(
                                     name,
                                     entry.key,

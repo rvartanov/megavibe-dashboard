@@ -197,6 +197,7 @@ class MachineApply(MachineChange):
     plan_id: str = Field(max_length=64)
     acknowledge_public: StrictBool = False
     acknowledge_handwritten: StrictBool = False
+    acknowledge_wildcard: StrictBool = False
 
 
 class Applied(Strict):
@@ -484,6 +485,8 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
             found = wanted.plan(valid, _change(body), body.revision)
             if found["handwritten"] and not body.acknowledge_handwritten:
                 raise StateError("acknowledge_handwritten")
+            if found["wildcards"] and not body.acknowledge_wildcard:
+                raise StateError("acknowledge_wildcard")
             action, floor = base, Mode.FREE
             if found["public"]:
                 if not body.acknowledge_public:

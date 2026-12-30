@@ -135,6 +135,11 @@ function planCard(ctx, plan, can) {
     ? `<div class="ds-callout ds-callout--warning" role="status"><div class="ds-callout__body"><p>${esc(t("system.machine_routes.hand_steps", { names }))}</p></div></div>
        <label class="ds-check"><input type="checkbox" data-mr-hand-ack> <span>${esc(t("system.machine_routes.hand_confirm"))}</span></label>`
     : "";
+  const wild = (plan.wildcards || []).join(", ");
+  const wildBlock = wild
+    ? `<div class="ds-callout ds-callout--warning" role="status"><div class="ds-callout__body"><p>${esc(t("system.machine_routes.wildcard", { names: wild }))}</p></div></div>
+       <label class="ds-check"><input type="checkbox" data-mr-wild-ack> <span>${esc(t("system.machine_routes.wildcard_confirm"))}</span></label>`
+    : "";
   const publicBlock = plan.public
     ? `<label class="ds-check"><input type="checkbox" data-mr-ack> <span>${esc(t("system.preview.public_confirm"))}</span></label>
        ${can.publish ? "" : `<p class="ds-callout ds-callout--warning" role="status">${esc(t("system.preview.needs_publish"))}</p>`}`
@@ -146,8 +151,9 @@ function planCard(ctx, plan, can) {
     <details><summary>${esc(t("system.preview.details"))}</summary><pre class="mvd-diff" tabindex="0" role="group" aria-label="${esc(t("system.preview.details"))}">${esc(plan.diff)}</pre></details>
     <details><summary>${esc(t("system.machine_routes.file"))}</summary><pre class="mvd-diff" tabindex="0" role="group" aria-label="${esc(t("system.machine_routes.file"))}">${esc(plan.file)}</pre></details>
     ${handBlock}
+    ${wildBlock}
     ${publicBlock}
-    <p class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="button" data-mr-apply${plan.public || names ? " disabled" : ""}>${esc(t("system.preview.apply"))}</button>
+    <p class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="button" data-mr-apply${plan.public || names || wild ? " disabled" : ""}>${esc(t("system.preview.apply"))}</button>
       <button class="ds-btn" type="button" data-mr-discard>${esc(t("system.preview.discard"))}</button></p>
     <p data-mr-plan-error role="alert"></p></section>`;
 }
@@ -214,19 +220,21 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "", 
     const apply = planBox.querySelector("[data-mr-apply]");
     const ack = planBox.querySelector("[data-mr-ack]");
     const handAck = planBox.querySelector("[data-mr-hand-ack]");
-    const ready = () => { apply.disabled = Boolean((ack && !(ack.checked && can.publish)) || (handAck && !handAck.checked)); };
+    const wildAck = planBox.querySelector("[data-mr-wild-ack]");
+    const ready = () => { apply.disabled = Boolean((ack && !(ack.checked && can.publish)) || (handAck && !handAck.checked) || (wildAck && !wildAck.checked)); };
     ack?.addEventListener("change", ready);
     handAck?.addEventListener("change", ready);
+    wildAck?.addEventListener("change", ready);
     planBox.querySelector("[data-mr-discard]").addEventListener("click", () => { planBox.innerHTML = ""; });
     apply.addEventListener("click", async () => {
       apply.disabled = true;
-      const sent = { ...body, plan_id: plan.plan_id, acknowledge_public: Boolean(ack?.checked), acknowledge_handwritten: Boolean(handAck?.checked) };
+      const sent = { ...body, plan_id: plan.plan_id, acknowledge_public: Boolean(ack?.checked), acknowledge_handwritten: Boolean(handAck?.checked), acknowledge_wildcard: Boolean(wildAck?.checked) };
       try {
         await ctx.json(`${base}/apply`, { method: "POST", body: JSON.stringify(sent) });
       } catch (error) {
         if (error.signin) return ctx.signin();
         planBox.querySelector("[data-mr-plan-error]").textContent = errorText(ctx, error);
-        if (["stale", "plan_changed", "approval_required", "acknowledge_handwritten"].includes(error.detail?.code)) apply.hidden = true;
+        if (["stale", "plan_changed", "approval_required", "acknowledge_handwritten", "acknowledge_wildcard"].includes(error.detail?.code)) apply.hidden = true;
         else apply.disabled = false;
         return null;
       }

@@ -43,6 +43,10 @@ MESSAGES = {
         "The machine's Caddyfile has a block of its own for this name. Remove that block"
         " without reloading, then confirm."
     ),
+    "acknowledge_wildcard": (
+        "A wildcard site of the machine answers for this name until now. Confirm that this"
+        " route takes the name over."
+    ),
     "busy": "Another change is being applied. Try again in a moment.",
     "caddy_rejected": "Caddy rejects this configuration. Nothing was applied.",
     "public_not_enabled": "Direct public HTTPS is not enabled for this installation.",

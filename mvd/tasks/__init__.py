@@ -487,10 +487,17 @@ class Service:
         files = check_ids(ids)
         if not files:
             raise TaskError("name at least one file")
+
+        def run() -> None:
+            # The right was judged on the board of the task as it was read.
+            if self.store.get(parse_id(task.id)).board != task.board:
+                raise Conflict("the task changed meanwhile")
+            self._core.files.attach(who, files, FILE_KIND, task.id)
+
         self._do(
             who,
             [(UPDATE, task.scope)],
-            lambda: self._core.files.attach(who, files, FILE_KIND, task.id),
+            run,
             f"task={task.id}{in_audit(files)}",
         )
         return self.files(who, task)
