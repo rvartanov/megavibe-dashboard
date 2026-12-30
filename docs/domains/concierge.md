@@ -231,6 +231,9 @@ you do. Its key and address stand with the first choice's, and what goes to it i
 - When the first choice costs no dollars (a plan, or a machine of your own) and the fallback does,
   it works only after a yes to that on the same card. Until then the card says that it waits.
 - What costs no dollars goes on when the limit of the month is reached.
+- A plan at GatewaySynergy that sends a bill after all counts as paid: for an hour, or until it sends
+  an answer without costs, it needs room in the limit, and as a fallback behind a plan it needs that yes.
+- Another first choice, or its key taken away, ends what runs, also when the fallback took it over.
 - Under an answer in a thread stands which provider and model gave it, and when it moved, why. The
   audit log says it for cases and tasks too.
 
