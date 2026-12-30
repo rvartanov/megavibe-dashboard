@@ -112,7 +112,8 @@ const SENTENCES = [
   ["the old secret can work for at most {count} days", "service_old_secret"],
   ["no service named {name} that can hold a secret", "service_secret_gone"],
   ["a service name is needed", "service_name_needed"],
-  ["unknown {kind}", "unknown_other"],
+  ["the text holds half a character", "half_character"],
+  ["a number is too large", "number_large"],
 ];
 
 const plain = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

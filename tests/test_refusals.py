@@ -26,7 +26,7 @@ SOURCES = {
 # A page never meets these: they are about a token or a program, not a person in a browser.
 NOT_ON_A_PAGE = re.compile(
     r"a standing order |a narrowed key |a token digest |a token is presented |token times "
-    r"|the grace period |HTTP \0"
+    r"|the grace period |HTTP \0|unknown \0$"  # "unknown role" and "unknown group" are listed
 )
 
 

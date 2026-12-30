@@ -54,7 +54,7 @@ try {
   });
   assert.equal(said[0], "deze rol bestaat niet meer.");
   assert.ok(said[1].startsWith("de naam My Name kan niet."), said[1]);
-  assert.equal(said[2], "je hebt dit recht zelf niet: tasks.*.");
+  assert.equal(said[2], "je hebt dit recht zelf niet, of niet voor dit hele deel: tasks.*.");
   assert.equal(said[3], "something (new)");
 
   assert.deepEqual(problems, []);
