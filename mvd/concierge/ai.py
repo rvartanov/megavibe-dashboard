@@ -66,7 +66,18 @@ ANTHROPIC = "anthropic"
 OPENAI, COMPATIBLE = "openai", "compatible"
 GATEWAY, OPENROUTER, CLAUDE_CODE = "gateway", "openrouter", "claude_code"
 MUSE = "muse"
-PROVIDERS = (ANTHROPIC, CLAUDE_CODE, OPENAI, OPENROUTER, GATEWAY, MUSE, COMPATIBLE)
+GOOGLE, XAI = "google", "xai"
+PROVIDERS = (
+    ANTHROPIC,
+    CLAUDE_CODE,
+    OPENAI,
+    GOOGLE,
+    XAI,
+    OPENROUTER,
+    GATEWAY,
+    MUSE,
+    COMPATIBLE,
+)
 FIRST_MODEL = "claude-opus-5-6"  # until somebody picks one: of Anthropic, as from the start
 OWN = "own"  # as much as the model thinks by itself
 LEVELS = (OWN, "low", "medium", "high", "xhigh", "max")

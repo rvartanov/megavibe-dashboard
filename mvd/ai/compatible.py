@@ -24,7 +24,9 @@ def most(price: tuple[float, float], size: int) -> int:
     return int((size / 2 + 1000) * price[0] + MAX_TOKENS * price[1])
 
 
-def _items(messages: Sequence[Message], by: str) -> Iterable[dict[str, Any]]:
+def _items(
+    messages: Sequence[Message], by: str, unsigned: Mapping[str, Any] | None = None
+) -> Iterable[dict[str, Any]]:
     for message in messages:
         said = message["content"]
         blocks = [{"type": "text", "text": said}] if isinstance(said, str) else said
@@ -52,7 +54,13 @@ def _items(messages: Sequence[Message], by: str) -> Iterable[dict[str, Any]]:
             item: dict[str, Any] = {"role": message["role"], "content": "\n\n".join(texts)}
             own = message.get("own")
             if by and own and own["by"] == by:
-                item["reasoning_details"] = own["content"]["reasoning_details"]
+                if thoughts := own["content"]["reasoning_details"]:
+                    item["reasoning_details"] = thoughts
+                for call in calls:
+                    if signed := own["content"]["signed"].get(call["id"]):
+                        call["extra_content"] = signed
+            elif calls and unsigned:
+                calls[0]["extra_content"] = unsigned
             yield {**item, "tool_calls": calls} if calls else item
 
 
@@ -72,17 +80,18 @@ def ask(
     more: Mapping[str, str] | None = None,
     extra: Mapping[str, Any] | None = None,
     cost: Callable[[Any, Any], int | None] | None = None,
+    unsigned: Mapping[str, Any] | None = None,
 ) -> Answer:
     """One answer of the model; see :meth:`mvd.core.aiport.AiPort.ask`. ``more`` and ``extra``:
     headers and fields of this provider only. ``cost``: instead of ``price``, for a provider that
-    says it in its usage or its bill."""
+    says it in its usage or its bill. ``unsigned``: goes with a call that another model asked."""
     first = {"role": "system", "content": "\n\n".join(part["text"] for part in system)}
     request: dict[str, Any] = {
         "model": model,
         "stream": True,
         "stream_options": {"include_usage": True},
         "max_tokens": MAX_TOKENS,
-        "messages": [first, *_items(messages, by)],
+        "messages": [first, *_items(messages, by, unsigned)],
     }
     # Not every program knows ``tool_choice``, so without tools is the way to say: no tool now.
     if tools and not last:
@@ -116,8 +125,8 @@ def _request(
     counted: Callable[[Any, Any], int | None] | None,
 ) -> Answer:
     text, refused, finish = "", False, ""
-    calls: list[dict[str, str]] = []
-    places: dict[int, dict[str, str]] = {}  # the call each place in the answer is about now
+    calls: list[dict[str, Any]] = []
+    places: dict[int, dict[str, Any]] = {}  # the call each place in the answer is about now
     usage: Mapping[str, Any] | None = None
     bill: Any = None
     thoughts: list[Any] = []
@@ -130,7 +139,8 @@ def _request(
         choices = event.get("choices")
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
             continue
-        finish = str(choices[0].get("finish_reason") or finish)
+        # Google can say why behind it: "content_filter: RECITATION".
+        finish = str(choices[0].get("finish_reason") or finish).partition(":")[0]
         delta = choices[0].get("delta") or {}
         text += str(delta.get("content") or "")
         refused = refused or bool(delta.get("refusal"))
@@ -144,6 +154,10 @@ def _request(
         (call["id"] or f"call_{place}", call["name"], wire.arguments(call["arguments"]))
         for place, call in enumerate(calls)
     )
+    # Google signs a call, and wants that back with what the tool gave.
+    signed = {
+        made[0]: call["signed"] for made, call in zip(asked, calls, strict=True) if call["signed"]
+    }
     if refused or finish == "content_filter":
         stop = "refusal"
     elif finish == "length":
@@ -163,16 +177,21 @@ def _request(
     else:
         cost = int(tokens_in * price[0] + tokens_out * price[1]) + 1
     counts = (cost, tokens_in or 0, tokens_out or 0)
-    if not thoughts:  # then the blocks are all there is, for any model
+    if not thoughts and not (by and signed):  # then the blocks are all there is, for any model
         return Answer(stop, None, text.strip(), asked, *counts)
     # With the rest of the answer, so that its size is that of what goes back.
-    own = {"reasoning_details": openrouter.join(thoughts), "text": text, "calls": asked}
+    own = {
+        "reasoning_details": openrouter.join(thoughts),
+        "signed": signed,
+        "text": text,
+        "calls": asked,
+    }
     return Answer(stop, own, text.strip(), asked, *counts, by)
 
 
 def _add(
-    calls: list[dict[str, str]],
-    places: dict[int, dict[str, str]],
+    calls: list[dict[str, Any]],
+    places: dict[int, dict[str, Any]],
     place: int,
     part: Mapping[str, Any],
 ) -> None:
@@ -187,8 +206,10 @@ def _add(
     elif call is None or (name and (other or name != call["name"])):
         if len(calls) >= MAX_CALLS:
             raise ModelError("provider_failed")
-        call = places[place] = {"id": this, "name": name, "arguments": ""}
+        call = places[place] = {"id": this, "name": name, "arguments": "", "signed": None}
         calls.append(call)
+    if isinstance(part.get("extra_content"), dict):
+        call["signed"] = part["extra_content"]
     given = function.get("arguments")
     call["arguments"] += given if isinstance(given, str) else json.dumps(given) if given else ""
 

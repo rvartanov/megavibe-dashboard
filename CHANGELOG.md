@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Google (Gemini) and xAI (Grok) are a choice for the Concierge, also as the fallback, each with a key of its own. The models come from their own list ([how](docs/domains/concierge.md#google-and-xai)).
+- Google (Gemini) en xAI (Grok) zijn een keuze voor de Concierge, ook als terugval, elk met een eigen sleutel. De modellen komen uit hun eigen lijst ([hoe](docs/domains/concierge.md#google-and-xai)).
 - Muse is a choice for the Concierge, also as the fallback, through a server of your own that already talks with it. You sign in there once, and choose one side chat; MVD uses only that one and never makes or picks another. Only the questions of whoever signed in go to Muse: for everybody else, and for what the Concierge does by itself, there is the fallback ([how](docs/domains/concierge.md#muse)).
 - Muse is een keuze voor de Concierge, ook als terugval, via een eigen server die al met Muse praat. Je meldt je daar één keer aan en kiest één zijchat; MVD gebruikt alleen die en maakt of kiest nooit een andere. Alleen de vragen van wie zich aanmeldde gaan naar Muse: voor alle anderen, en voor wat de Concierge uit zichzelf doet, is er de terugval ([hoe](docs/domains/concierge.md#muse)).
 - `mvd rights plan` writes down what the next steps of ADR 0028 (who, role and right) would change, and for whom. It only reads ([how](docs/connect-ai.md#what-everybody-may-do-before-and-after-a-change)).

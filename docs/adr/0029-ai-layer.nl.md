@@ -129,7 +129,8 @@ Wie elders een abonnement heeft of een eigen model draait, kan dat niet gebruike
 18. **Eén limiet per maand voor alles samen,** in dollars, terugval inbegrepen: de limiet van ADR 0023. De Concierge is nu de enige functie, dus zijn
     kasboek is het kasboek; een tweede functie verhuist het naar de laag. Eerst wordt opzijgezet wat een vraag hooguit kan kosten. Van twee diensten
     in één antwoord tellen beide mee. Een abonnement kost geen dollars en staat er zo; de vragen tellen wel. Een adres zonder prijs telt als
-    onbekend, staat er als onbekend en nooit als nul, en heeft in plaats daarvan een grens op het aantal antwoorden nodig.
+    onbekend, staat er als onbekend en nooit als nul, en heeft in plaats daarvan een grens op het aantal antwoorden nodig. Bij xAI is er geen grens aan het denken om
+    mee te rekenen: daar wordt een ruime schatting opzijgezet, dus één heel lang antwoord kan over de limiet gaan. Wat het kostte telt daarna helemaal mee.
 19. **Sleutels en logins staan in de kluis,** nooit in een log, fout of antwoord. Een fout is een vast woord van MVD, nooit tekst van een dienst.
 20. **Geen nieuw recht.** Kiezen is `core.settings.manage`, en de lijst met modellen van een dienst bekijken ook. Het bestaat al.
 

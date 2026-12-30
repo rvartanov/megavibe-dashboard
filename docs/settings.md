@@ -143,6 +143,7 @@ the mail test:
 | `ai.muse.address`, `concierge.ai.side_chat` | Concierge | none | none; the server that talks with Muse, and the one chat to use there |
 | `ai.muse.sign_in` (secret) | Concierge | none | none; MVD keeps it after you sign in from the card; another address removes it |
 | `ai.openai.key` (secret) | Concierge | `MVD_AI_OPENAI_KEY_FILE` | none |
+| `ai.google.key`, `ai.xai.key` (secret) | Concierge | `MVD_AI_GOOGLE_KEY_FILE`, `MVD_AI_XAI_KEY_FILE` | none |
 | `ai.openrouter.key` (secret) | Concierge | `MVD_AI_OPENROUTER_KEY_FILE` | none |
 | `ai.compatible.address`, `.cents_in`, `.cents_out` | Concierge | `MVD_AI_COMPATIBLE_ADDRESS` (the address; needed when its key comes from the server) | none; an address with the OpenAI API and its price per million tokens, in dollar cents |
 | `ai.compatible.key` (secret) | Concierge | `MVD_AI_COMPATIBLE_KEY_FILE` | none; another address removes it |
