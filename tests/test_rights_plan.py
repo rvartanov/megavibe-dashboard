@@ -25,9 +25,11 @@ def core(tmp_path: Path) -> Iterator[Core]:
 
 
 def _plan(core: Core) -> dict[tuple[str, str], Item]:
-    found = rights_plan(core.store.path.parent)
-    assert len({(i.kind, i.name) for i in found}) == len(found)
-    return {(i.kind, i.name): i for i in found}
+    found, migrated = rights_plan(core.store.path.parent)
+    assert not migrated
+    known = {(i.kind, i.name, i.values.get("source")): i for i in found}
+    assert len(known) == len(found)
+    return {(kind, name): i for (kind, name, _), i in known.items()}
 
 
 def test_the_sort_is_asked_when_mvd_cannot_see_it(core: Core) -> None:
@@ -60,10 +62,81 @@ def test_several_keys_are_the_same_or_differ(core: Core) -> None:
         for n, limit in enumerate(limits):
             core.identities.issue_token(who.id, f"key-{n}", restriction=limit)
     core.identities.issue_token(admin.id, "script", restriction=Restriction((READ,)))
+    # Also one that is this person as themselves, as `mvd init` makes it.
+    core.identities.issue_token(admin.id, "init")
+    # The same rights, but one of them comes through a role.
+    role = core.roles.create_role("makes-tasks", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern=WRITE)
+    third, _, _ = core.roles.connect(role.id, "agent-c", by=admin, days=1)
+    core.permissions.grant(third, by=admin, pattern=WRITE)
+    core.identities.issue_token(third.id, "second")
     plan = _plan(core)
     assert ("keys_same", "agent-a") in plan
     assert [line["label"] for line in plan["keys_differ", "agent-b"].lines] == ["key-0", "key-1"]
-    assert plan["keys_of_person", "person-a"].values == {"count": 1}
+    assert all(line["ends"] for line in plan["ends", "agent-b"].lines)
+    assert ("keys_differ", "agent-c") in plan
+    assert {x["label"] for x in plan["keys_of_person", "person-a"].lines} == {"script", "init"}
+
+
+def test_what_sleeps_through_a_group_or_without_a_key(core: Core) -> None:
+    admin = _admin(core)
+    group = core.roles.create_group("group-a", by=admin)
+    core.permissions.grant_holder(group.holder, by=admin, pattern=WRITE)
+    through = core.roles.create_role("reads-pages", by=admin)
+    core.permissions.grant_holder(through.holder, by=admin, pattern=READ)
+    core.roles.assign(through.id, by=admin, group_id=group.id)
+    role = core.roles.create_role("keeps-the-wiki", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="docs.page.write")
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    given = core.roles.assign(role.id, by=admin, principal=agent)
+    core.identities.issue_token(agent.id, "key", assignment=given.id)
+    core.roles.add_member(group.id, agent, by=admin)
+    # One without a key, as MVD's own Concierge is.
+    inside = core.identities.add("agent-b", Kind.AGENT)
+    core.roles.assign(role.id, by=admin, principal=inside)
+    core.permissions.grant(inside, by=admin, pattern=WRITE)
+    plan = _plan(core)
+    assert [x["action"] for x in plan["asleep_groups", "agent-a"].lines] == [WRITE]
+    assert [x["action"] for x in plan["asleep_roles", "agent-a"].lines] == [READ]
+    assert [x["action"] for x in plan["asleep_rights", "agent-b"].lines] == [WRITE]
+    assert plan["group", "group-a"].lines == (
+        {"member": "agent-a"},
+        {"role": "reads-pages"},
+        {"gives": WRITE, "place": ""},
+    )
+
+
+def test_what_a_person_decides_asks_first_through_a_role(core: Core) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("manages-roles", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.role.manage")
+    who = core.identities.add("person-b", Kind.PERSON)
+    core.roles.assign(role.id, by=admin, principal=who)
+    [line] = _plan(core)["asleep_roles", "person-b"].lines
+    assert (line["before"], line["after"]) == ("no", "approve")
+
+
+def test_a_role_that_is_off_is_said(core: Core) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("keeps-the-wiki", by=admin)
+    core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    core.roles.set_role_active(role.id, False, by=admin)
+    plan = _plan(core)
+    assert plan["role_off", "agent-a"].lines == ({"name": "keeps-the-wiki"},)
+    assert ("folded", "agent-a") not in plan
+
+
+def test_who_talks_in_one_place_or_asks_first_gains_too(core: Core) -> None:
+    admin = _admin(core)
+    for name, rest in (
+        ("agent-a", {}),
+        ("agent-b", {"scope": "conversation:x"}),
+        ("agent-c", {"mode": Mode.APPROVE}),
+    ):
+        who = core.identities.add(name, Kind.AGENT)
+        core.permissions.grant(who, by=admin, pattern="communication.*", **rest)
+        core.identities.issue_token(who.id, "key")
+    assert {n for k, n in _plan(core) if k == "talks" and n != "person-a"} == {"agent-b", "agent-c"}
 
 
 def test_what_sleeps_and_what_a_yes_would_open(core: Core) -> None:
@@ -85,13 +158,13 @@ def test_what_sleeps_and_what_a_yes_would_open(core: Core) -> None:
     core.permissions.grant(other, by=admin, pattern="docs.page.write")
     core.identities.issue_token(other.id, "key")
     core.roles.assign(role.id, by=admin, principal=other)
-    assert ("asleep_roles_same", "agent-b") in _plan(core)
+    assert _plan(core)["asleep_same", "agent-b"].values == {"source": "roles"}
     # The limit of a key holds then too.
     third, _, _ = core.roles.connect(role.id, "agent-c", by=admin, days=1)
     core.permissions.grant(third, by=admin, pattern=WRITE)
     with core.store.transaction() as conn:
         conn.execute("UPDATE token SET patterns = '[\"docs.*\"]' WHERE principal = ?", (third.id,))
-    assert ("asleep_rights_same", "agent-c") in _plan(core)
+    assert _plan(core)["asleep_same", "agent-c"].values == {"source": "rights"}
 
 
 def test_connections_names_groups_deciding_and_addresses(core: Core) -> None:
@@ -112,9 +185,20 @@ def test_connections_names_groups_deciding_and_addresses(core: Core) -> None:
     assert connections.values == {"count": 1, "tasks": 0}
     assert connections.lines == ({"name": "agent-b"},)
     assert plan["double", "agent-a"].asks
-    assert ("decides", "agent-a") in plan
+    assert ("decides_nothing", "agent-a") in plan
     assert plan["address_risky", "agent-a"].lines == ({"action": "security.secret.read"},)
     assert plan["group", "group-a"].step == 5
+
+
+def test_what_the_concierge_no_longer_approves(core: Core) -> None:
+    admin = _admin(core)
+    risky = "monitoring.registry.manage"
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern=risky)
+    role = core.roles.create_role("concierge", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern=risky)
+    core.permissions.grant_holder(role.holder, by=admin, pattern=WRITE)
+    core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    assert _plan(core)["decides", "agent-a"].lines == ({"action": risky},)
 
 
 def test_the_command_only_reads_and_writes_text(
@@ -129,6 +213,7 @@ def test_the_command_only_reads_and_writes_text(
     agent, _, token = core.roles.connect(role.id, "agent-b", by=admin, days=1)
     core.permissions.grant(agent, by=admin, pattern=WRITE)
     core.roles.create_group("group-a", by=admin)
+    core.identities.issue_token(agent.id, "made\n## up")
     core.store.close()
     held = _files(data)
     capsys.readouterr()
@@ -140,7 +225,8 @@ def test_the_command_only_reads_and_writes_text(
         assert stat.S_IMODE(out.stat().st_mode) == 0o600
         text = out.read_text()
         assert "agent-b" in text
-        assert f"{WRITE}, " in text
+        assert f"({WRITE}), " in text
+        assert "made ## up" in text
         assert "cli." not in text
         assert "{" not in text
         assert token is not None

@@ -284,10 +284,11 @@ def rights_list(data_dir: Path, domains: Sequence[Domain] = DOMAINS) -> dict[str
         )
 
 
-def rights_plan(data_dir: Path) -> list[core_plan.Item]:
-    """What the next steps of ADR 0028 would change (:mod:`mvd.core.rights_plan`)."""
+def rights_plan(data_dir: Path) -> tuple[list[core_plan.Item], bool]:
+    """What the next steps of ADR 0028 would change (:mod:`mvd.core.rights_plan`), and whether
+    this version first had to bring the copy up to date."""
     with _private_copy(data_dir, DOMAINS) as copy:
-        return core_plan.everything(
+        found = core_plan.everything(
             copy.store,
             copy.permissions,
             copy.actions,
@@ -297,6 +298,7 @@ def rights_plan(data_dir: Path) -> list[core_plan.Item]:
             open_tasks=Tasks(copy.store).open_of,
             talks=communication.TALKS,
         )
+        return found, copy.migrated
 
 
 def build_core(

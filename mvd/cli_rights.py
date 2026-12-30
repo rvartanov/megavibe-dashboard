@@ -71,7 +71,7 @@ def _plan(args: argparse.Namespace, lang: str) -> int:
 
     try:
         with new_private_file(args.out, lang) as write:
-            found = rights_plan(args.data)
+            found, migrated = rights_plan(args.data)
             write(told(found, lang))
     except Refused as exc:
         print(str(exc), file=sys.stderr)
@@ -79,6 +79,8 @@ def _plan(args: argparse.Namespace, lang: str) -> int:
     except (OSError, sqlite3.Error, StorageError) as exc:
         print(i18n.translate("cli.rights.unreadable", lang, reason=str(exc)), file=sys.stderr)
         return EXIT_UNREADABLE
+    if migrated:
+        print(i18n.translate("cli.plan.migrated", lang), file=sys.stderr)
     asks = sum(item.asks for item in found)
     print(i18n.translate("cli.plan.written", lang, count=len(found), asks=asks, path=str(args.out)))
     return EXIT_OK
@@ -102,24 +104,50 @@ def told(found: Sequence[Item], lang: str) -> str:
             text += ["", f"### {t(f'cli.plan.kind.{kind}', count=len(some))}{mark}", ""]
             text += [t(f"cli.plan.why.{kind}"), ""]
             for item in some:
-                more = t(f"cli.plan.values.{kind}", **item.values) if item.values else ""
-                text.append(f"- {item.name}{more}")
+                more = _more(item, t)
+                text.append(f"- {_flat(item.name)}{more}")
                 text += [f"  - {_line(line, t)}" for line in item.lines]
     return "\n".join(text)
+
+
+def _flat(text: object) -> str:
+    """On one line: a name or a label is written by somebody else."""
+    return " ".join(str(text).split())
+
+
+def _more(item: Item, t: Callable[..., str]) -> str:
+    if "source" in item.values:
+        return f": {t('cli.plan.source.' + item.values['source'])}"
+    return t(f"cli.plan.values.{item.kind}", **item.values) if item.values else ""
+
+
+def _action(name: str, t: Callable[..., str]) -> str:
+    try:
+        return f"{t(f'action.{name}')} ({name})"
+    except i18n.MissingTranslationError:
+        return name
 
 
 def _line(line: Mapping[str, Any], t: Callable[..., str]) -> str:
     if "before" in line:
         return t(
             "cli.plan.line",
-            action=line["action"],
-            place=line["place"] or t("cli.rights.everywhere"),
+            action=_action(line["action"], t),
+            place=_flat(line["place"]) or t("cli.rights.everywhere"),
             before=t(f"cli.rights.mode.{line['before']}"),
             after=t(f"cli.rights.mode.{line['after']}"),
         )
     if "way" in line:
-        return f"{t('cli.rights.way.' + line['way'])}: {line['label']}"
-    return str(line.get("action") or line["name"])
+        said = f"{t('cli.rights.way.' + line['way'])}: {_flat(line['label'])}"
+        return said + (t("cli.plan.ends", date=line["ends"]) if line["ends"] else "")
+    if "gives" in line:
+        place = _flat(line["place"]) or t("cli.rights.everywhere")
+        return t("cli.plan.gives", right=_flat(line["gives"]), place=place)
+    if "role" in line:
+        return t("cli.plan.role", name=_flat(line["role"]))
+    if "member" in line:
+        return t("cli.plan.member", name=_flat(line["member"]))
+    return _action(line["action"], t) if "action" in line else _flat(line["name"])
 
 
 def _read(path: Path) -> Any:

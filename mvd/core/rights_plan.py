@@ -18,7 +18,8 @@ from mvd.core import rights_list
 from mvd.core.actions import ActionRegistry, Risk
 from mvd.core.identity import MACHINE, Identities, Kind, Principal, same_name
 from mvd.core.oauth import OAuth
-from mvd.core.permissions import Grant, HolderGrant, Permissions
+from mvd.core.permissions import Answer, Grant, Holder, HolderGrant, Mode, Permissions
+from mvd.core.proposals import is_concierge
 from mvd.core.roles import Roles
 from mvd.core.storage import Store
 
@@ -42,17 +43,17 @@ class Item:
 
 @dataclass(frozen=True)
 class _All:
+    store: Store
     permissions: Permissions
     actions: ActionRegistry
     identities: Identities
     roles: Roles
     ways: dict[str, list[Way]]
-    everyone: list[Principal]
+    everyone: list[Principal]  # who is on
     # What each way in may do.
     rights: dict[str, dict[str, rights_list.Places]]
-
-    def called(self, principal_id: str) -> str:
-        return next((p.name for p in self.everyone if p.id == principal_id), principal_id)
+    names: dict[str, str]  # of everybody, also who is off or removed
+    ends: dict[str, str]  # way in -> when its key ends
 
 
 def everything(
@@ -74,7 +75,10 @@ def everything(
         for some in ways.values()
         for way_id, _, _, who in some
     }
+    with store.reading() as conn:
+        ends = dict(conn.execute("SELECT 'token:' || id, expires_at FROM token").fetchall())
     all_ = _All(
+        store,
         permissions,
         actions,
         identities,
@@ -82,6 +86,8 @@ def everything(
         ways,
         [p for p in identities.all() if p.active],
         rights,
+        {p.id: p.name for p in identities.all(removed=True)},
+        {str(k): str(v or "") for k, v in ends.items()},
     )
     found = [
         *_sorts(all_),
@@ -90,6 +96,7 @@ def everything(
         *_double(all_),
         *_decides(all_),
         *_addresses(all_),
+        *_renews(all_),
         *_asleep(all_),
         *_groups(all_),
         *_talking(all_, talks),
@@ -102,14 +109,32 @@ def _keys(all_: _All, who: Principal) -> list[Way]:
     return [way for way in all_.ways.get(who.id, []) if way[1] != "role"]
 
 
-def _label(way: Way) -> dict[str, Any]:
-    return {"way": way[1], "label": way[2] or way[0].partition(":")[2][:8]}
+def _label(all_: _All, way: Way) -> dict[str, Any]:
+    label = way[2] or way[0].partition(":")[2][:8]
+    return {"way": way[1], "label": label, "ends": all_.ends.get(way[0], "")[:10]}
+
+
+def _off(all_: _All) -> dict[str, list[str]]:
+    """The roles that somebody has and that are switched off."""
+    found: dict[str, list[str]] = {}
+    with all_.store.reading() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT a.principal, r.name FROM assignment a JOIN role r ON r.id = a.role"
+            " WHERE a.principal IS NOT NULL AND a.ended_at IS NULL AND r.active = 0 ORDER BY r.name"
+        ).fetchall()
+    for who, role in rows:
+        found.setdefault(str(who), []).append(str(role))
+    return found
 
 
 def _sorts(all_: _All) -> Iterator[Item]:
+    off = _off(all_)
     for who in all_.identities.all():
         if not who.active:
             yield Item(3, "paused", who.name)
+        elif who.id in off:
+            lines = tuple({"name": role} for role in off[who.id])
+            yield Item(3, "role_off", who.name, {"count": len(lines)}, lines, asks=True)
     for who in all_.everyone:
         if who.kind is Kind.PERSON:
             continue
@@ -122,151 +147,221 @@ def _sorts(all_: _All) -> Iterator[Item]:
             yield Item(3, "sort_ask", who.name, asks=True)
         elif all_.ways.get(who.id):
             yield Item(3, "sort_no_key", who.name, asks=True)
-        else:
+        elif who.id not in off:
             yield Item(3, "folded", who.name)
 
 
 def _several(all_: _All) -> Iterator[Item]:
     """Decision 23: who has more than one key or app is split by hand."""
+    persons = _keys_of_persons(all_)
     for who in all_.everyone:
+        if who.kind is Kind.PERSON:
+            lines = [_label(all_, w) for w in _keys(all_, who) if w[1] != "person"]
+            lines += persons.get(who.id, [])
+            if lines:
+                yield Item(
+                    3, "keys_of_person", who.name, {"count": len(lines)}, tuple(lines), asks=True
+                )
+            continue
         keys = _keys(all_, who)
-        if who.kind is Kind.PERSON:
-            keys = [way for way in keys if way[1] != "person"]
-        elif len(keys) < 2:
+        if len(keys) < 2:
             continue
-        if not keys:
-            continue
-        first = all_.rights[keys[0][0]]
-        same = all(all_.rights[way[0]] == first for way in keys)
-        if who.kind is Kind.PERSON:
-            kind = "keys_of_person"
-        else:
-            kind = "keys_same" if same else "keys_differ"
+
+        def does(way: Way) -> Any:
+            # Not the rights only: what comes through a role is not handed on, for one.
+            return all_.rights[way[0]], way[3].assignment, way[3].roles, way[3].restriction
+
+        same = all(does(way) == does(keys[0]) for way in keys)
         yield Item(
-            3, kind, who.name, {"count": len(keys)}, tuple(_label(w) for w in keys), asks=True
+            3,
+            "keys_same" if same else "keys_differ",
+            who.name,
+            {"count": len(keys)},
+            tuple(_label(all_, way) for way in keys),
+            asks=True,
         )
+
+
+def _keys_of_persons(all_: _All) -> dict[str, list[dict[str, Any]]]:
+    """The keys that are a person as themselves, and that MVD did not make for a passkey, a
+    password or a link to sign in with."""
+    with all_.store.reading() as conn:
+        own = {
+            str(r[0])
+            for r in conn.execute(
+                "SELECT token FROM passkey UNION SELECT token FROM password_token"
+                " UNION SELECT token FROM web_session WHERE by_link = 1"
+            )
+        }
+    found: dict[str, list[dict[str, Any]]] = {}
+    for token, via, label, who in all_.identities.working_tokens():
+        if who.kind is not Kind.PERSON or who.restriction is not None or token in own:
+            continue
+        if who.assignment is None:
+            way = (f"token:{token}", "address" if via == "url" else "key", label, who)
+            found.setdefault(who.id, []).append(_label(all_, way))
+    return found
 
 
 def _connections(all_: _All, open_tasks: Callable[[Collection[str]], int]) -> Iterator[Item]:
     parties: dict[str, list[str]] = {}
     for one, head in all_.identities.connected().items():
         parties.setdefault(head, []).append(one)
-    for head, under in sorted(parties.items(), key=lambda p: all_.called(p[0])):
+    for head, under in sorted(parties.items(), key=lambda p: all_.names[p[0]]):
         shared = open_tasks([head, *under])
         yield Item(
             3,
             "connections",
-            all_.called(head),
+            all_.names[head],
             {"count": len(under), "tasks": shared},
-            tuple({"name": name} for name in sorted(all_.called(u) for u in under)),
+            tuple({"name": name} for name in sorted(all_.names[u] for u in under)),
             asks=shared > 0,
         )
 
 
 def _double(all_: _All) -> Iterator[Item]:
-    for role in all_.roles.roles():
-        for who in all_.everyone:
-            if same_name(role.name, who.name):
-                yield Item(3, "double", who.name, asks=True)
+    shown = all_.identities.display_names()
+    roles = [role.name for role in all_.roles.roles()]
+    for who in all_.identities.all():
+        names = [who.name, *([shown[who.id]] if who.id in shown else [])]
+        same = tuple({"name": r} for r in roles if any(same_name(r, name) for name in names))
+        if same:
+            yield Item(3, "double", who.name, {"count": len(same)}, same, asks=True)
 
 
 def _decides(all_: _All) -> Iterator[Item]:
-    """Decision 10: an AI approves no risky action any more."""
+    """Decision 10: an AI approves no risky action any more. Only in the Concierge's role can one
+    approve at all; the right to decide does nothing for another AI."""
     for who in all_.everyone:
-        held = {
-            action
-            for way in all_.ways.get(who.id, [])
-            for action in DECIDES
-            if action in all_.rights[way[0]]
+        if who.kind is Kind.PERSON:
+            continue
+        ways = all_.ways.get(who.id, [])
+        concierge = [way for way in ways if is_concierge(way[3])]
+        free = {
+            action.name
+            for way in concierge
+            for action in all_.actions
+            if action.risk is Risk.RISKY and action.proposable
+            if set(all_.rights[way[0]].get(action.name, {}).values())
+            & {Mode.FREE.value, Mode.REPORT.value}
         }
-        if held and who.kind is not Kind.PERSON:
-            yield Item(3, "decides", who.name)
+        if free:
+            lines = tuple({"action": name} for name in sorted(free))
+            yield Item(3, "decides", who.name, {"count": len(lines)}, lines)
+        elif not concierge and any(a in all_.rights[way[0]] for way in ways for a in DECIDES):
+            yield Item(3, "decides_nothing", who.name)
 
 
 def _addresses(all_: _All) -> Iterator[Item]:
     """Decision 9: no new address for who has a risky right. What works keeps working."""
     for who in all_.everyone:
-        risky = {
-            action
-            for way in all_.ways.get(who.id, [])
-            if way[1] == "address"
-            for action in all_.rights[way[0]]
-            if all_.actions.get(action).risk is Risk.RISKY
-        }
+        if not any(way[1] == "address" for way in all_.ways.get(who.id, [])):
+            continue
+        held = [grant for some in _sources(all_, who).values() for grant in some]
+        risky = sorted(
+            action.name
+            for action in all_.actions
+            if action.risk is Risk.RISKY and any(all_.permissions.gives(g, action) for g in held)
+        )
         if risky:
-            lines = tuple({"action": a} for a in sorted(risky))
+            lines = tuple({"action": name} for name in risky)
             yield Item(3, "address_risky", who.name, {"count": len(risky)}, lines)
+
+
+def _renews(all_: _All) -> Iterator[Item]:
+    """Decision 29: a key that replaces itself keeps its end."""
+    for who in all_.everyone:
+        keys = [way for way in _keys(all_, who) if way[1] in ("key", "address")]
+        if who.kind is not Kind.PERSON and keys:
+            yield Item(4, "ends", who.name, lines=tuple(_label(all_, way) for way in keys))
+
+
+def _sources(all_: _All, who: Principal) -> dict[str, list[Grant | HolderGrant]]:
+    """Every grant of somebody, by where it comes from, whether it counts or not."""
+    itself = replace(who, assignment=None, role=None, roles=(), restriction=None)
+    holders = [group.holder for group in all_.roles.groups_of(itself)]
+    roles = {role.id: role.holder for _, role in all_.roles.live_roles(itself)}
+    return {
+        "rights": list(all_.permissions.grants(itself)),
+        "groups": [g for h in holders for g in all_.permissions.holder_grants(h)],
+        "roles": [g for h in roles.values() for g in all_.permissions.holder_grants(h)],
+    }
 
 
 def _asleep(all_: _All) -> Iterator[Item]:
     """Decision 22: what does not count today stays asleep until a yes. What that yes would do."""
     for who in all_.everyone:
-        for kind in ("asleep_rights", "asleep_roles"):
+        # Who has no key acts in its role without one, as MVD's own Concierge does.
+        ways = _keys(all_, who) or all_.ways.get(who.id, [])
+        for source, grants in _sources(all_, who).items():
             before: dict[str, dict[str, Any]] = {}
             after: dict[str, dict[str, Any]] = {}
-            some = False
-            for way in _keys(all_, who):
-                acting = way[3]
-                if (acting.assignment is not None) != (kind == "asleep_rights"):
-                    continue
-                more = _other(all_, acting)
+            for way in ways:
+                counts = {g.id for g in all_.permissions.effective_grants(way[3])}
+                more = [g for g in grants if g.id not in counts]
                 if not more:
                     continue
-                some = True
                 named = {"name": who.name, "way": way[1], "label": way[2]}
                 before[way[0]] = {**named, "rights": all_.rights[way[0]]}
-                after[way[0]] = {**named, "rights": _together(all_, acting, more)}
-            if not some:
+                rights = _together(all_, way[3], more, role=source == "roles")
+                after[way[0]] = {**named, "rights": rights}
+            if not before:
                 continue
             lines: list[dict[str, Any]] = []
             for d in rights_list.between(before, after, [a.name for a in all_.actions]):
                 one = {"action": d.action, "place": d.place, "before": d.before, "after": d.after}
                 if one not in lines:
                     lines.append(one)
+            kind = f"asleep_{source}"
             if lines:
                 yield Item(4, kind, who.name, {"count": len(lines)}, tuple(lines), asks=True)
             else:
-                yield Item(4, f"{kind}_same", who.name)
-
-
-def _other(all_: _All, acting: Principal) -> list[Grant | HolderGrant]:
-    """The grants of who acts like this that do not count for this way in."""
-    itself = replace(acting, assignment=None, role=None, roles=())
-    if acting.assignment is not None:
-        return all_.permissions.effective_grants(itself)
-    found: dict[str, Grant | HolderGrant] = {}
-    for _, role in all_.roles.live_roles(itself):
-        for grant in all_.permissions.holder_grants(role.holder):
-            found[grant.id] = grant
-    return list(found.values())
+                yield Item(4, "asleep_same", who.name, {"source": source})
 
 
 def _together(
-    all_: _All, acting: Principal, more: Iterable[Grant | HolderGrant]
+    all_: _All, acting: Principal, more: Iterable[Grant | HolderGrant], *, role: bool
 ) -> dict[str, rights_list.Places]:
     held = [*all_.permissions.effective_grants(acting), *more]
     limit = acting.restriction
-    return rights_list.places_of(
-        all_.permissions,
-        all_.actions,
-        held,
-        all_.permissions.answers(acting, held=held),
-        [] if limit is None else [limit.scope, *limit.also],
-    )
+    now, then = all_.permissions.answers(acting), all_.permissions.answers(acting, held=held)
+
+    def answer(action: str, place: str | None) -> Answer:
+        said = then(action, place)
+        # What a person decides asks first when it comes through a role (decision 5).
+        new = role and said.mode is not None and now(action, place).mode is None
+        if new and all_.actions.get(action).person_decides:
+            return Answer(Mode.APPROVE, said.because)
+        return said
+
+    limits = [] if limit is None else [limit.scope, *limit.also]
+    return rights_list.places_of(all_.permissions, all_.actions, held, answer, limits)
 
 
 def _groups(all_: _All) -> Iterator[Item]:
-    for group in all_.roles.groups():
-        yield Item(5, "group", group.name, {"count": len(all_.roles.members(group.id))}, asks=True)
+    groups = {group.id: group.name for group in all_.roles.groups()}
+    with all_.store.reading() as conn:
+        roles = conn.execute(
+            "SELECT a.grp, r.name FROM assignment a JOIN role r ON r.id = a.role"
+            " WHERE a.grp IS NOT NULL AND a.ended_at IS NULL ORDER BY r.name"
+        ).fetchall()
+    for id_, name in groups.items():
+        inside = sorted(all_.names.get(m) or groups.get(m, m) for m in all_.roles.members(id_))
+        lines: list[dict[str, Any]] = [{"member": m} for m in inside]
+        lines += [{"role": str(role)} for group, role in roles if str(group) == id_]
+        for grant in all_.permissions.holder_grants(Holder("group", id_)):
+            lines.append({"gives": grant.pattern or grant.role, "place": grant.scope or ""})
+        yield Item(5, "group", name, {"count": len(inside)}, tuple(lines), asks=True)
 
 
 def _talking(all_: _All, talks: Collection[str]) -> Iterator[Item]:
     """Decision 14: everybody can talk with everybody, except a machine."""
+    everywhere = {rights_list.EVERYWHERE: Mode.FREE.value}
     for who in all_.everyone:
         keys = _keys(all_, who)
-        if who.name.startswith(MACHINE) or not keys:
+        if who.name.startswith(MACHINE):
             continue
         # A key that is limited to some actions stays limited.
         free = [way for way in keys if way[3].restriction is None]
-        if any(action not in all_.rights[way[0]] for way in free for action in talks):
+        if any(all_.rights[way[0]].get(action) != everywhere for way in free for action in talks):
             yield Item(5, "talks", who.name)

@@ -1587,7 +1587,7 @@ def _listen(core: Core) -> None:
 
 
 # What everybody can do from step 5 of ADR 0028 on, without a right for it.
-TALKS = (READ, CREATE, WRITE)
+TALKS = (READ, CREATE, WRITE, MANAGE)
 
 PACKAGES = (
     Part(
