@@ -402,8 +402,10 @@ def test_a_new_secret_for_a_service(
     assert "rotate-secret via=cli" in target
     assert second not in target
 
-    # The same file is not written over, and then nothing changes.
-    assert op(data, *args, "--apply") == 1
+    # The same file is not written over: it says so before anything else, and nothing changes.
+    for more in ((), ("--apply",)):
+        assert op(data, *args, *more) == 1
+        assert capsys.readouterr().out == ""
     assert private(path) == second
     assert working(data, second) == [True]
 
@@ -451,7 +453,9 @@ def test_a_service_goes_off_and_on(
     assert "nobody can sign in" in capsys.readouterr().err
     assert not (tmp_path / "y").exists()
 
-    assert "--apply" in switch("--on")
+    on = switch("--on")
+    assert "--apply" in on
+    assert "last secret works again" in on
     assert working(data, private(second)) == [False]
     assert "is on now" in switch("--on", "--apply")
     assert "enable via=cli" in last_audit(data)[1]
@@ -518,5 +522,48 @@ def test_changing_a_service_needs_the_right(
             said = capsys.readouterr()
             assert "not allowed" in said.err
             assert said.out == ""
+            action, target, outcome = last_audit(data)
+            assert (action, outcome) == ("core.service.manage", "denied")
+            assert ("disable" if args == ("--off",) else "rotate-secret") in target
+    # It does not learn which services there are.
+    assert op(data, "service", "--name", "nowhere", "--off", admin="person-b") == 1
+    assert "not allowed" in capsys.readouterr().err
     assert not file.exists()
     assert working(data, hub) == [True]
+
+
+def test_a_change_that_needs_an_approval_changes_nothing(
+    data: Path, hub: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from mvd.app import build_core
+    from mvd.core.identity import Kind
+    from mvd.core.permissions import Mode
+
+    core = build_core(data)
+    try:
+        admin = core.identities.by_name("admin-a")
+        assert admin is not None
+        who = core.identities.add("person-c", Kind.PERSON)
+        core.permissions.grant(
+            who, by=admin, pattern="core.service.manage", mode=Mode.APPROVE, scope="service:hub"
+        )
+    finally:
+        core.store.close()
+    before = last_audit(data)
+    assert op(data, "service", "--name", "hub", "--off", admin="person-c") == 1
+    assert "needs an approval" in capsys.readouterr().err
+    assert last_audit(data) == before
+    assert op(data, "service", "--name", "hub", "--off", "--apply", admin="person-c") == 1
+    assert "needs an approval" in capsys.readouterr().err
+    assert last_audit(data)[2] == "pending"
+    assert working(data, hub) == [True]
+
+
+def test_going_on_says_nothing_of_a_secret_where_there_is_none(
+    data: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert op(data, "service", "--name", "hub", "--no-secret", "--redirect-uri", HUB) == 0
+    assert op(data, "service", "--name", "hub", "--off", "--apply") == 0
+    capsys.readouterr()
+    assert op(data, "service", "--name", "hub", "--on") == 0
+    assert "secret" not in capsys.readouterr().out

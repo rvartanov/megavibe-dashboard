@@ -237,7 +237,7 @@ def _service_change(args: argparse.Namespace, lang: str) -> int:
     def step(core: Any, admin: Any) -> str:
         from datetime import timedelta
 
-        from mvd.core.oidc import MAX_SECRET_GRACE
+        from mvd.core.oidc import MAX_SECRET_GRACE, service_scope
         from mvd.core.permissions import Mode
 
         def say(key: str, **values: Any) -> str:
@@ -255,15 +255,24 @@ def _service_change(args: argparse.Namespace, lang: str) -> int:
             raise Refused(say("service_change_args"))
         if not 0 <= hours <= most:
             raise Refused(say("bad_secret_grace", most=most))
+        try:
+            scope = service_scope(args.name)
+        except ValueError as exc:
+            raise Refused(str(exc)) from None
+        until = f" grace_hours={hours}" if hours else ""
+        what = f"rotate-secret{until}" if args.new_secret else "disable" if args.off else "enable"
+        detail = f"{what} {VIA}"
+        # The right first: a dry run is no way to learn what a person may not see.
+        mode = core.permissions.mode(admin, action, scope)
+        if mode is None:
+            # Through ``perform``, so that the refusal is in the audit log.
+            _perform(core, admin, lang, action, lambda: None, scope=scope, detail=detail)
+            raise Refused(say("forbidden", action=action))
+        if mode is Mode.APPROVE and not args.apply:
+            raise Refused(say("needs_approval", action=action))
         found = core.oidc.service(args.name)
         if found is None:
             raise Refused(named("no_service"))
-        # A dry run is no way to learn what a person may not see.
-        mode = core.permissions.mode(admin, action, found.scope)
-        if mode is None:
-            raise Refused(say("forbidden", action=action))
-        if mode is Mode.APPROVE:
-            raise Refused(say("needs_approval", action=action))
 
         if args.new_secret:
             if args.secret_file is None:
@@ -274,6 +283,14 @@ def _service_change(args: argparse.Namespace, lang: str) -> int:
                 raise Refused(named("service_no_old_secret"))
             if hours and found.disabled:
                 raise Refused(f"{_is_off(args.name, lang)}\n{say('service_off_no_grace')}")
+            # Said before the plan; the file itself is made with O_EXCL further on.
+            path, reason = args.secret_file, None
+            if path.exists() or path.is_symlink():
+                reason = os.strerror(errno.EEXIST)
+            elif not path.parent.is_dir():
+                reason = os.strerror(errno.ENOENT)
+            if reason is not None:
+                raise Refused(say("file_unusable", path=str(path), reason=reason))
             plan = named("secret_plan_later", hours=hours) if hours else named("secret_plan_now")
             if not found.confidential:
                 plan = named("secret_plan_first")
@@ -287,6 +304,8 @@ def _service_change(args: argparse.Namespace, lang: str) -> int:
             plan = named("service_off_plan")
         else:
             plan = named("service_on_plan")
+            if found.confidential:
+                plan = f"{plan}\n{say('service_on_secret')}"
         if not args.apply:
             return f"{plan}\n{say('service_dry')}"
         print(plan, flush=True)
@@ -299,8 +318,8 @@ def _service_change(args: argparse.Namespace, lang: str) -> int:
                 lang,
                 action,
                 lambda: change(args.name),
-                scope=found.scope,
-                detail=f"{'disable' if args.off else 'enable'} {VIA}",
+                scope=scope,
+                detail=detail,
             )
             return named("service_off_done" if args.off else "service_on_done")
 
@@ -310,15 +329,14 @@ def _service_change(args: argparse.Namespace, lang: str) -> int:
                 # Inside the transaction: if the file cannot be written, the old one stays.
                 write(core.oidc.rotate_secret(args.name, grace=timedelta(hours=hours)))
 
-            until = f" grace_hours={hours}" if hours else ""
             _perform(
                 core,
                 admin,
                 lang,
                 action,
                 rotate,
-                scope=found.scope,
-                detail=f"rotate-secret{until} {VIA}",
+                scope=scope,
+                detail=detail,
             )
         return named("secret_done", path=str(args.secret_file))
 
