@@ -367,6 +367,14 @@ class Tasks:
     def __init__(self, store: Store) -> None:
         self._store = store
 
+    def open_of(self, principals: Collection[str]) -> int:
+        """How many open tasks belong to one of these."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT owner FROM task WHERE status <> 'done' AND owner_kind = 'principal'"
+            ).fetchall()
+        return sum(str(r[0]) in principals for r in rows)
+
     # -- boards -------------------------------------------------------------
 
     def boards(self) -> list[Board]:

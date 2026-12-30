@@ -69,6 +69,7 @@ from mvd.core import (
     wake,
 )
 from mvd.core import rights_list as core_rights
+from mvd.core import rights_plan as core_plan
 from mvd.core import settings as core_settings
 from mvd.core import web as core_web
 from mvd.core import web_oauth as core_web_oauth
@@ -121,6 +122,7 @@ from mvd.system import watch as system_watch_module
 from mvd.tasks import care as tasks_care
 from mvd.tasks import importer as tasks_importer
 from mvd.tasks import store as tasks_store
+from mvd.tasks.store import Tasks
 from mvd.ui.pages import Release, Static
 
 
@@ -232,10 +234,21 @@ def database_schemas(domains: Sequence[Domain] = DOMAINS) -> list[Schema]:
     return schemas
 
 
-def rights_list(data_dir: Path, domains: Sequence[Domain] = DOMAINS) -> dict[str, Any]:
-    """What everybody may do (:mod:`mvd.core.rights_list`). Works on a private copy that goes
-    afterwards, so the database itself is only read, also when this version of MVD would first
-    migrate it."""
+@dataclass(frozen=True)
+class _Copy:
+    store: Store
+    permissions: Permissions
+    actions: ActionRegistry
+    identities: Identities
+    oauth: OAuth
+    # This version of MVD first had to bring the copy up to date.
+    migrated: bool
+
+
+@contextlib.contextmanager
+def _private_copy(data_dir: Path, domains: Sequence[Domain]) -> Iterator[_Copy]:
+    """A private copy of the database that goes afterwards, so the database itself is only read,
+    also when this version of MVD would first migrate it."""
     with tempfile.TemporaryDirectory(prefix="mvd-rights-") as made:
         copy = Path(made) / DATABASE
         ensure_private_file(copy)
@@ -253,15 +266,39 @@ def rights_list(data_dir: Path, domains: Sequence[Domain] = DOMAINS) -> dict[str
             for domain in domains:
                 perms.add_roles(domain.roles)
             identities = Identities(store)
-            return core_rights.everybody(
-                store,
-                perms,
-                actions,
-                identities,
-                OAuth(store, identities, oauth.fetch_metadata),
-                version=__version__,
-                migrated=store.versions() != held,
-            )
+            signed_in = OAuth(store, identities, oauth.fetch_metadata)
+            yield _Copy(store, perms, actions, identities, signed_in, store.versions() != held)
+
+
+def rights_list(data_dir: Path, domains: Sequence[Domain] = DOMAINS) -> dict[str, Any]:
+    """What everybody may do (:mod:`mvd.core.rights_list`)."""
+    with _private_copy(data_dir, domains) as copy:
+        return core_rights.everybody(
+            copy.store,
+            copy.permissions,
+            copy.actions,
+            copy.identities,
+            copy.oauth,
+            version=__version__,
+            migrated=copy.migrated,
+        )
+
+
+def rights_plan(data_dir: Path) -> tuple[list[core_plan.Item], bool]:
+    """What the next steps of ADR 0028 would change (:mod:`mvd.core.rights_plan`), and whether
+    this version first had to bring the copy up to date."""
+    with _private_copy(data_dir, DOMAINS) as copy:
+        found = core_plan.everything(
+            copy.store,
+            copy.permissions,
+            copy.actions,
+            copy.identities,
+            copy.oauth,
+            Roles(copy.store, copy.identities, copy.permissions),
+            open_tasks=Tasks(copy.store).open_of,
+            talks=communication.TALKS,
+        )
+        return found, copy.migrated
 
 
 def build_core(
