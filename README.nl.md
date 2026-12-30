@@ -49,6 +49,7 @@ Achter een HTTPS-proxy horen `--origin https://<adres>` en `--trusted-proxy` erb
 - Besluit: [ADR 0001](docs/adr/0001-mvd-monorepo.nl.md)
 - Werkregels: [AGENTS.md](AGENTS.md); gedeelde standaarden: [docs/standards.md](docs/standards.md)
 - Domeinen: [docs/domains](docs/domains/)
+- AI-diensten instellen: [docs/ai-services.nl.md](docs/ai-services.nl.md)
 - Back-ups: [docs/backup.nl.md](docs/backup.nl.md)
 - Eerder LED-ontwerp (geschiedenis): [docs/history/led](docs/history/led/README.md)
 

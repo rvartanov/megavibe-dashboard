@@ -102,6 +102,8 @@ machines and what the other pages do. It is off by default.
 
 ### Turning it on
 
+Step by step for each service, with what it costs: [setting up AI services](../ai-services.md).
+
 1. Choose who runs the model ([ADR 0029](../adr/0029-ai-layer.md)): Anthropic, OpenAI,
    Google, xAI, OpenRouter, GatewaySynergy, Claude Code, Muse, or an AI server of your own that
    speaks the API of OpenAI (chat completions), such as Ollama. For a key, make a separate one for

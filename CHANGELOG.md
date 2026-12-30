@@ -7,6 +7,8 @@
 - De AI van de Concierge is strenger met geld en met dingen maar één keer doen: een vraag die Muse misschien al heeft bereikt gaat er nooit nog eens heen, werk dat op een abonnement begon gaat niet zonder je ja naar betaald tegoed, een model van GatewaySynergy dat volgens zijn naam gratis is maar toch een rekening stuurt telt mee voor de maandgrens, en een andere dienst, sleutel, zijchat of een ander model beëindigt het werk dat bezig was.
 - The name of your side chat at Muse no longer stands in the audit log, and a slow sign-in server there cannot hold up the Concierge.
 - De naam van je zijchat bij Muse staat niet meer in het auditlogboek, en een trage aanmeldserver daar kan de Concierge niet ophouden.
+- A short guide for setting up each AI service: what you need, what it costs and where your data go ([guide](docs/ai-services.md)).
+- Een korte handleiding om elke AI-dienst in te stellen: wat je nodig hebt, wat het kost en waar je gegevens heen gaan ([handleiding](docs/ai-services.nl.md)).
 - `mvd operator service` can give a service that exists a new secret (`--new-secret`) and switch it `--off` and `--on`. It says what will happen first, and does it with `--apply` ([how](docs/sso.md)).
 - `mvd operator service` kan een bestaande dienst een nieuw geheim geven (`--new-secret`) en hem uitzetten (`--off`) en weer aanzetten (`--on`). Het zegt eerst wat er gaat gebeuren, en doet het met `--apply` ([hoe](docs/sso.md)).
 - A new secret for a service can leave the old one working for up to seven days (`grace_hours`), so the service can switch over without a gap. The Services page says until when ([how](docs/sso.md)).

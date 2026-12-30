@@ -50,6 +50,7 @@ Behind an HTTPS proxy, add `--origin https://<address>` and `--trusted-proxy`. R
 - Working rules: [AGENTS.md](AGENTS.md); shared standards: [docs/standards.md](docs/standards.md)
 - Domains: [monitoring](docs/domains/monitoring.md), [system](docs/domains/system.md), [docs](docs/domains/docs.md)
 - Domains: [docs/domains](docs/domains/)
+- Setting up AI services: [docs/ai-services.md](docs/ai-services.md)
 - Backups: [docs/backup.md](docs/backup.md)
 - Earlier LED design (history): [docs/history/led](docs/history/led/README.md)
 
