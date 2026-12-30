@@ -504,3 +504,21 @@ def test_the_paid_fallback_keeps_to_the_share_of_the_day(
     own.says("It is up again.")
     assert runner.run_once(core, ai)
     assert _notes(core, case) == ["It is up again."]
+
+
+def test_another_first_choice_ends_the_work_that_began(
+    core: Core, maintainer: Principal, fake: Callable[..., Fake]
+) -> None:
+    _agent(core, maintainer)
+    _on(core)
+    person = _person(core, maintainer, "person-a")
+
+    def changed() -> Any:
+        core.settings.save(MODEL, model.SONNET, "person:maintainer")
+        return _answer("", (CASES, {}))
+
+    provider = fake(changed, _answer("Never."))
+    thread = _ask(core, person)
+    assert runner.run_once(core)
+    assert len(provider.sent) == 1
+    assert _said(core, thread) == [translate("concierge.ai.was_stopped", "en")]

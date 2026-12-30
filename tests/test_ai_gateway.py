@@ -241,3 +241,44 @@ def test_the_key_belongs_to_the_address(core: Core) -> None:
     assert Layer(core).missing("gateway") == (GATEWAY_ADDRESS, GATEWAY_KEY)
     with pytest.raises(ModelError, match="no_address"):
         Layer(core).models("gateway")
+
+
+def test_what_began_on_a_plan_stays_off_paid_credit_when_the_choice_changes(
+    core: Core, maintainer: Principal, fake: Callable[..., Fake], gateway: Gateway
+) -> None:
+    person = _plan_first(core, maintainer)
+
+    def refuses() -> httpx.Response:
+        core.settings.save(MODEL, PAID, "person:maintainer")
+        error = {"message": "words of the gateway", "type": "x", "code": "limit", "param": None}
+        return httpx.Response(429, json={"error": error})
+
+    gateway.answer = refuses
+    provider = fake(_answer("Paid."))
+    thread = _ask(core, person)
+    assert runner.run_once(core)
+    assert provider.sent == []
+    assert _said(core, thread) == [translate("concierge.ai.error.provider_limit", "en")]
+
+
+def test_a_free_name_with_a_bill_counts(core: Core, gateway: Gateway) -> None:
+    layer = core.ai.port
+    assert isinstance(layer, Layer)
+    choice = Choice("gateway", PLAN)
+    source = layer.source(choice)
+    assert source is not None
+
+    def cost() -> int | None:
+        return layer.ask(
+            source, system=SYSTEM, tools=TOOLS, messages=[ASKED], last=False, may_go_on=lambda: True
+        ).cost
+
+    gateway.says("Hello.", {"payment": "plan", "cost": None})
+    assert cost() == 0
+    assert layer.most(choice, 0) == 0
+    gateway.says("Hello.", {"payment": "paid", "cost": None, "currency": "USD"})
+    dearest = cost()
+    assert dearest is not None
+    assert dearest > 1_000_000
+    # From now on it is no plan any more: the limit of the month and the yes hold for it.
+    assert layer.most(choice, 0) > 0

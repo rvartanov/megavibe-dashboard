@@ -4,6 +4,7 @@ providers and where their keys are; the function names only its choice."""
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -242,6 +243,8 @@ class Layer:
 
     def __init__(self, core: Core) -> None:
         self._settings = core.settings
+        # Models of the gateway that are free by their name, and were charged for all the same.
+        self._charged: set[str] = set()
         self.muse = at_muse.SignIn(core.settings, core.store.path.parent)
 
     def missing(self, provider: str) -> tuple[str, ...]:
@@ -316,7 +319,7 @@ class Layer:
         if choice.provider == GATEWAY:
             # What it cost is known afterwards. Until then: the price of the model behind the
             # name, and of one that is not known here as much as the dearest.
-            if gateway.free(choice.model):
+            if gateway.free(choice.model) and choice.model not in self._charged:
                 return 0
             model = gateway.behind(choice.model)
             if model in claude.PRICES:
@@ -344,6 +347,15 @@ class Layer:
             "last": last,
             "may_go_on": may_go_on,
         }
+
+        def billed(_: Any, bill: Any) -> int | None:
+            cost = gateway.cost(bill)
+            if not gateway.free(choice.model) or bill is None or cost == 0:
+                return cost
+            # Not what the name says. Of a bill that cannot be read: as much as the dearest.
+            self._charged.add(choice.model)
+            size = len(json.dumps([system, tools, messages], default=str))
+            return openai_models.most("", size) if cost is None else cost
 
         def one(level: str) -> Answer:
             try:
@@ -413,7 +425,7 @@ class Layer:
                     level=level,
                     price=None if own else self._price(),
                     more=gateway.headers() if own else None,
-                    cost=(lambda _, bill: gateway.cost(bill)) if own else None,
+                    cost=billed if own else None,
                     **asked,
                 )
             return claude.ask(source.key, choice.model, level=level, by=source.name, **asked)

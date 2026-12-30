@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import secrets
+import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -24,6 +25,7 @@ from urllib.parse import urlencode, urlsplit
 import httpx
 
 from mvd.ai import wire
+from mvd.ai.patience import patiently
 from mvd.core.aiport import ModelError
 from mvd.core.paths import ensure_private_file
 from mvd.core.settings import NoSecretStore, SettingError, Settings
@@ -35,7 +37,7 @@ SIGN_IN = "ai.muse.sign_in"
 LOCK_FILE = "ai-muse.lock"
 PATIENCE = 20.0
 LOCK_WAIT = 45.0  # above what a renewal of somebody else takes
-SOON = 120  # an access that ends within this is renewed first
+SOON = 180  # an access that ends within this is renewed first: longer than a call can take
 DAILY = 86_400  # also when nobody asks anything: an old pair ends after a while
 LOOK = 3600.0  # how often is looked whether that day is over
 MINUTES = 600  # to sign in and say yes there
@@ -412,7 +414,26 @@ def _tokens(place: str, form: Mapping[str, str]) -> dict[str, Any]:
 def _post(
     place: str, *, form: Mapping[str, str] | None = None, body: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:
-    """What the server answers; its words never go further than this."""
+    """What the server answers, within ``PATIENCE`` also when it sends a little at a time; its
+    words never go further than this."""
+    try:
+        return patiently(
+            lambda given_up: _posted(place, form, body, given_up), _always, seconds=PATIENCE
+        )
+    except ModelError as exc:
+        raise ModelError(exc.code, free=True) from None  # no question was in it
+
+
+def _always() -> bool:
+    return True
+
+
+def _posted(
+    place: str,
+    form: Mapping[str, str] | None,
+    body: Mapping[str, Any] | None,
+    given_up: threading.Event,
+) -> dict[str, Any]:
     try:
         with (
             wire._client(PATIENCE) as http,
@@ -427,7 +448,7 @@ def _post(
             raw = bytearray()
             for chunk in answer.iter_raw():
                 raw += chunk
-                if len(raw) > wire.MAX_REFUSAL:
+                if len(raw) > wire.MAX_REFUSAL or given_up.is_set():
                     raise ModelError("provider_failed", free=True)
             status = answer.status_code
     except (httpx.HTTPError, httpx.InvalidURL, UnicodeError):
