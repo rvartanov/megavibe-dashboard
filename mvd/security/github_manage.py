@@ -93,6 +93,8 @@ class Operation:
     must: frozenset[str] = field(default_factory=frozenset)
     # The action of a big step, which takes a person's yes each time.
     asks: str | None = None
+    # It lets somebody in: a yes for it counts only when it was given in MVD (:func:`only_in_mvd`).
+    lets_in: bool = False
     # The action of what has one of its own without that yes.
     own: str | None = None
 
@@ -159,6 +161,7 @@ OPERATIONS: Mapping[str, Operation] = {
         _ADMIN,
         frozenset({"permission"}),
         asks=actions.GITHUB_ACCESS,
+        lets_in=True,
     ),
     "person.remove": Operation(
         "DELETE", "/collaborators/{name}", _ADMIN, asks=actions.GITHUB_ACCESS
@@ -177,6 +180,7 @@ OPERATIONS: Mapping[str, Operation] = {
         frozenset({"title", "public", "read_only"}),
         must=frozenset({"title", "public", "read_only"}),
         asks=actions.GITHUB_ACCESS,
+        lets_in=True,
     ),
     "key.remove": Operation("DELETE", "/keys/{number}", _ADMIN, asks=actions.GITHUB_ACCESS),
     "hook.list": Operation("GET", "/hooks" + _LIST, _HOOKS_READ),
@@ -187,8 +191,12 @@ OPERATIONS: Mapping[str, Operation] = {
         _HOOK,
         must=frozenset({"config"}),
         asks=actions.GITHUB_ACCESS,
+        lets_in=True,
     ),
-    "hook.change": Operation("PATCH", "/hooks/{number}", _HOOKS, _HOOK, asks=actions.GITHUB_ACCESS),
+    # Its address may change, so somebody else may hear from then on.
+    "hook.change": Operation(
+        "PATCH", "/hooks/{number}", _HOOKS, _HOOK, asks=actions.GITHUB_ACCESS, lets_in=True
+    ),
     "hook.remove": Operation("DELETE", "/hooks/{number}", _HOOKS, asks=actions.GITHUB_ACCESS),
     # settings of the repository
     "settings.read": Operation("GET", "", _ADMIN_READ),
@@ -420,6 +428,14 @@ def _check_step(operation: str, sent: Mapping[str, Any]) -> None:
     for key in ("permission", "title"):
         if not isinstance(sent.get(key, ""), str) or len(sent.get(key, "")) > 200:
             raise ValueError(f"{key} is a short text")
+
+
+def only_in_mvd(wanted: Asked) -> bool:
+    """Whether a yes for this step counts only when the person gave it in MVD, because it is hard
+    to undo: deleting, anything but private, and letting somebody in."""
+    if wanted.operation == VISIBILITY:
+        return (wanted.body or {}).get("visibility") != "private"
+    return wanted.operation == DELETE or OPERATIONS[wanted.operation].lets_in
 
 
 def asked(

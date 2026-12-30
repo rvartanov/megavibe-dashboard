@@ -564,10 +564,14 @@ which also stand in the way of changing the name back.
 1. **In MVD.** The answer is `202` with the id of an approval. The person sees the step and the
    repository under "Waiting for you" and taps Approve, in their own strong sign-in. Then the same
    request goes again with that id (`MVD-Approval`, or `mvd_approval` over MCP). It counts for exactly
-   this request, once, for 24 hours.
-2. **Given elsewhere:** typed in a chat or said in a call. Send it along as `said`:
-   `{"words": "yes, delete it", "where": "project chat, 23-12-2026 16:15"}`. The step goes at once.
-   The words and the place are in the audit log and under Reports.
+   this request, once, for 24 hours. Nobody approves their own request, a person neither: have an agent ask, or somebody
+   else approve.
+2. **Given elsewhere:** typed in a chat or said in a call. Only for what deletes nothing and lets nobody in: another name,
+   making it private, and taking access away. Send it along as `said`:
+   `{"words": "yes, rename it", "where": "project chat, 23-12-2026 16:15"}`. The step goes at once.
+   The words and the place are in the audit log and under Reports. With deleting, making public and letting
+   somebody in (`person.give`, `key.give`, `hook.give`, `hook.change`) the answer is 400
+   `yes_only_in_mvd`, whatever the mode of the grant, and nothing is asked or done.
 
 **An approval is used once, also when GitHub fails.** MVD checks what it can (the repository, the copy, the
 App's permissions, own runners) before it uses the approval up, and leaves it alone when that fails. After
@@ -576,8 +580,9 @@ one approval never leads to two runs. Look at GitHub first, then ask again. MVD 
 elsewhere (`said`): whoever sends it along does so once, and asks the person again after a failure.
 
 **What is a hard limit and what is an agreement.** The first way is hard. The second is an agreement:
-MVD cannot check that the person said it, so an agent that is wrong, misled or lying gets through.
-Whoever gives the grant chooses: mode `approve` allows only the first way, mode `report` or `free`
+MVD cannot check that the person said it, so an agent that is wrong, misled or lying gets through. That
+is why it does not count for deleting, making public and letting somebody in.
+For the other steps whoever gives the grant chooses: mode `approve` allows only the first way, mode `report` or `free`
 both. A new grant has mode `free` unless you choose another. The hard limits that stay in either case are the copy, the one repository and step, and the log.
 
 - **A copy before deleting.** `repository.copy` (with `security.github.manage`) writes
