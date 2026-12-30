@@ -32,6 +32,17 @@ try {
       assert.ok(typeof value === "string" ? copied === value : value.test(copied), label);
     }
   }
+  // An old secret that still works next to a new one: until when.
+  assert.equal(await service.getByText("Old secret", { exact: true }).count(), 0);
+  await page.route("**/api/core/services", async (route) => {
+    const response = await route.fetch();
+    const list = await response.json();
+    list.find((one) => one.name === "photos").old_secret_until = "2030-01-31T12:00:00+00:00";
+    return route.fulfill({ response, json: list });
+  });
+  await page.reload();
+  await service.locator("summary").first().click();
+  await service.getByText(/Still works until .*2030/).waitFor();
   if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/services.png`, fullPage: true });
 
   assert.deepEqual(problems, []);

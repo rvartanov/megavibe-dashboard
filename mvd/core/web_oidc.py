@@ -23,6 +23,7 @@ import base64
 import binascii
 import re
 import secrets
+from datetime import timedelta
 from html import escape
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlsplit
@@ -530,6 +531,14 @@ class NewService(BaseModel):
     url: str | None = Field(default=None, max_length=2000)
 
 
+class NewSecret(BaseModel):
+    """How long the old secret still works; without a body it stops at once."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    grace_hours: int = Field(default=0, ge=0, le=24 * 7)
+
+
 class ServiceChange(BaseModel):
     """What to change; a field that is not in the body stays as it is."""
 
@@ -680,17 +689,23 @@ def api_routes(api: APIRouter, core: Core) -> None:
         return {"disabled": True, "changed": changed}
 
     @api.post("/services/{name}/secret")
-    def rotate_secret(name: str, who: CallerDep, request: Request) -> dict[str, str]:
-        person_strong(request, who, manage, f"rotate-secret {name}")
+    def rotate_secret(
+        name: str, who: CallerDep, request: Request, body: NewSecret | None = None
+    ) -> dict[str, str]:
+        hours = body.grace_hours if body else 0
+        until = f" grace_hours={hours}" if hours else ""
+        person_strong(request, who, manage, f"rotate-secret {name}{until}")
         try:
             secret = perform(
                 core,
                 who,
                 manage,
-                lambda: core.oidc.rotate_secret(name),
+                lambda: core.oidc.rotate_secret(name, grace=timedelta(hours=hours)),
                 scope=_scope(name),
-                detail="rotate-secret",
+                detail=f"rotate-secret{until}",
             )
+        except oidc.NoOldSecret as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
         except ServiceError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
         return {"client_secret": secret}

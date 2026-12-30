@@ -3,6 +3,7 @@
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { groupAttr } from "/static/ds/js/sections.js";
 import { esc } from "/static/ds/js/nav.js";
+import { formatDateTime } from "/static/ds/js/i18n.js";
 import { addPanel, bindAddPanels } from "/static/add_panel.js";
 
 const API = "/api/core/services";
@@ -134,6 +135,7 @@ function serviceRow(ctx, s, canManage, open) {
       [t("services.client_id"), `<span class="mvd-code">${esc(s.client_id)}</span>${s.sign_in === "oidc" ? copyButton(ctx, s.client_id, t("services.client_id")) : ""}`],
       [t("services.redirects"), s.redirect_uris.map((u) => `<span class="mvd-code">${esc(u)}</span>`).join("<br>")],
       ...(s.sign_in === "oidc" ? [[t("services.secret"), esc(t(s.confidential ? "services.secret.set" : "services.secret.none"))]] : []),
+      ...(s.old_secret_until ? [[t("services.old_secret"), esc(t("services.old_secret.until", { when: formatDateTime(s.old_secret_until) }))]] : []),
       [t("services.who"), `<span data-people></span>${esc(t("services.who_text", { scope: `service:${s.name}` }))} <a href="#/roles">${esc(t("services.who_link"))}</a>`],
     ]),
   ];

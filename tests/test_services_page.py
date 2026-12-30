@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from strong import strong_headers
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
+from mvd.core.oauth import OAuthError
 from mvd.core.oidc import OIDC
 from mvd.core.storage import utc_now
 
@@ -215,6 +217,86 @@ def test_a_leaked_secret_is_replaced_while_the_service_is_off(
     with pytest.raises(Exception, match="client authentication"):
         core.oidc.authenticate_client(made["client_id"], made["client_secret"])
     assert core.oidc.authenticate_client(made["client_id"], new).name == "svc"
+
+
+def _works(core: Core, made: dict[str, str], secret: str) -> bool:
+    try:
+        return core.oidc.authenticate_client(made["client_id"], secret).name == "svc"
+    except OAuthError:
+        return False
+
+
+def test_an_old_secret_can_go_on_working_for_a_while(core: Core, client: TestClient) -> None:
+    made = _add(client, redirect_uris=[CALLBACK])
+    first = made["client_secret"]
+
+    def new(**body: int) -> str:
+        return str(client.post(f"{SERVICES}/svc/secret", json=body).json()["client_secret"])
+
+    def old_until() -> str | None:
+        found = core.oidc.service("svc")
+        assert found is not None
+        shown = client.get(SERVICES).json()[0]["old_secret_until"]
+        assert shown == found.old_secret_until
+        return found.old_secret_until
+
+    second = new(grace_hours=24)
+    assert _works(core, made, first)
+    assert _works(core, made, second)
+    left = datetime.fromisoformat(str(old_until())) - datetime.now(UTC)
+    assert timedelta(hours=23) < left <= timedelta(hours=24)
+    entry = core.audit.recent(1)[0]
+    assert "grace_hours=24" in entry.target
+    assert second not in entry.target
+
+    # At most two at a time: the first ends as soon as there is a third.
+    third = new(grace_hours=1)
+    assert [_works(core, made, s) for s in (first, second, third)] == [False, True, True]
+    # Its time is over.
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE oidc_service SET old_secret_until = ?", (utc_now(),))
+    assert [_works(core, made, s) for s in (second, third)] == [False, True]
+    assert old_until() is None
+    # Without a time the last one stops at once, also one that was still on its way out.
+    fourth = new(grace_hours=1)
+    fifth = new()
+    assert [_works(core, made, s) for s in (third, fourth, fifth)] == [False, False, True]
+
+
+def test_turning_off_ends_an_old_secret_for_good(core: Core, client: TestClient) -> None:
+    made = _add(client, redirect_uris=[CALLBACK])
+    new = client.post(f"{SERVICES}/svc/secret", json={"grace_hours": 24}).json()["client_secret"]
+    client.post(f"{SERVICES}/svc/disable")
+    assert client.post(f"{SERVICES}/svc/secret", json={"grace_hours": 1}).status_code == 409
+    client.post(f"{SERVICES}/svc/enable")
+    assert not _works(core, made, made["client_secret"])
+    assert _works(core, made, new)
+
+
+def test_taking_sign_in_away_ends_an_old_secret(core: Core, client: TestClient) -> None:
+    made = _add(client, redirect_uris=[CALLBACK])
+    client.post(f"{SERVICES}/svc/secret", json={"grace_hours": 24})
+    # A change that leaves its sign-in alone leaves both secrets alone.
+    client.put(f"{SERVICES}/svc", json={"label": "Notes"})
+    assert _works(core, made, made["client_secret"])
+    client.put(f"{SERVICES}/svc", json={"redirect_uris": []})
+    client.put(f"{SERVICES}/svc", json={"redirect_uris": [CALLBACK]})
+    assert not _works(core, made, made["client_secret"])
+
+
+def test_a_wrong_time_for_an_old_secret_changes_nothing(core: Core, client: TestClient) -> None:
+    made = _add(client, redirect_uris=[CALLBACK])
+    for hours in (-1, 169):
+        body = {"grace_hours": hours}
+        assert client.post(f"{SERVICES}/svc/secret", json=body).status_code == 422
+    assert _works(core, made, made["client_secret"])
+    # A service without a secret has none to keep.
+    client.post(SERVICES, json={"name": "open", "redirect_uris": [OTHER], "confidential": False})
+    answer = client.post(f"{SERVICES}/open/secret", json={"grace_hours": 1})
+    assert answer.status_code == 409
+    unchanged = core.oidc.service("open")
+    assert unchanged is not None
+    assert unchanged.confidential is False
 
 
 def test_how_people_sign_in_changes_only_through_off(core: Core, client: TestClient) -> None:
