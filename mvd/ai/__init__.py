@@ -45,7 +45,7 @@ DOMAIN = Domain(
     settings=(*SETTINGS, *LAYER_SETTINGS),
     setup=setup,
     microphone=microphone,
-    ai_port=lambda core: Layer(core.settings),
+    ai_port=Layer,
     # No menu entry until the domain is built (ADR 0011).
     order=70,
 )

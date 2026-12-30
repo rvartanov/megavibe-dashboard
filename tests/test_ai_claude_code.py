@@ -185,7 +185,7 @@ def program(monkeypatch: pytest.MonkeyPatch) -> Iterator[Program]:
 
 
 def ask(core: Core, **more: Any) -> Answer:
-    layer = Layer(core.settings)
+    layer = Layer(core)
     source = layer.source(Choice("claude_code", more.pop("model", OPUS), more.pop("level", "high")))
     assert source is not None
     asked = {"messages": [ASKED], "last": False, "may_go_on": lambda: True, **more}
@@ -308,7 +308,7 @@ def test_a_program_that_is_not_there_or_not_signed_in(core: Core, program: Progr
     with pytest.raises(ModelError, match="no_program"):
         ask(core)
     with pytest.raises(ModelError, match="no_program"):
-        Layer(core.settings).models("claude_code")
+        Layer(core).models("claude_code")
 
 
 def test_whoever_asked_can_stop_the_program(core: Core, program: Program) -> None:
@@ -334,7 +334,7 @@ def test_the_models_are_those_of_the_program(core: Core, program: Program) -> No
     said = {"response": {"subtype": "success", "request_id": "models"}}
     said["response"]["response"] = {"models": rows}  # type: ignore[assignment]
     program.lines({"type": "control_response", **said})
-    layer = Layer(core.settings)
+    layer = Layer(core)
     found = layer.models("claude_code")
     assert [(m.id, m.levels) for m in found] == [(OPUS, ("low",)), ("claude-small-1", ())]
     argv, _, _, heard = program.seen[-1]

@@ -568,17 +568,25 @@ def run_once(
         job = ai.take(thread, message.seq, ready.source.choice.model)
         if job is None:
             continue
-        if message.own:
-            _Answer(core, ai, threads, ready, job, ending).go()
+        mine = ai.ready_for(ready, threads.get(thread).principal)
+        if message.own and mine is not None:
+            _Answer(core, ai, threads, mine, job, ending).go()
+        elif message.own:
+            if ai.end(job, "not for this person"):
+                _say(core, threads, ready.who, thread, "concierge.ai.only_own", upto=message.seq)
         elif ai.end(job, "not in the browser"):
             # Sent with a token: that can be a narrow one, or a program. No model, a fixed text.
             _say(core, threads, ready.who, thread, "concierge.ai.browser_only", upto=message.seq)
         return True
+    alone = ai.ready_for(ready, "")
+    if alone is None:
+        return False
+    ready = alone
     turns = _turns(core, ai, ready.who)
-    if turns and (job := ai.take_task(turns, ready.source.choice.model)) is not None:
+    if turns and (job := ai.take_task(turns, ready.source.choice)) is not None:
         _Task(core, ai, threads, ready, job, ending).go()
         return True
-    if ai.may_look(ready.who) and (job := ai.take_case(ready.source.choice.model)) is not None:
+    if ai.may_look(ready.who) and (job := ai.take_case(ready.source.choice)) is not None:
         _Look(core, ai, threads, ready, job, ending).go()
         return True
     return False
@@ -968,7 +976,9 @@ TAKES_OVER = {
     "key_refused",
     "no_provider",
     "sign_in_refused",
+    "signed_out",
     "no_program",
+    "no_chat",
 }
 BUSY_WAIT = 3.0  # seconds, before a provider that was only busy is asked once more
 
@@ -1006,7 +1016,7 @@ class _Work:
         self.may_change = False
         self.ending = ending
         self.source = ready.source  # who is asked now
-        self.moved = ""  # who could not, and why, once the fallback took over
+        self.moved = ready.moved  # who could not, and why, once the fallback took over
         self.waited = False  # for a provider that was busy, on this request
         self.lost = 0  # set aside for the request that the first choice broke off
         # Every action the model's tools are for, and no other.
@@ -1210,6 +1220,8 @@ class _Work:
         fallback = self.ai.fallback()
         if fallback is None or fallback.name == self.source.name:
             return False
+        if fallback.person not in ("", self._person()):
+            return False
         # Work that began because the first choice costs nothing still keeps to the day's share.
         costs = self.ai.port.most
         turned = not costs(self.source.choice, 0) and costs(fallback.choice, 0)
@@ -1219,6 +1231,10 @@ class _Work:
         self.source, self.waited = fallback, False
         log.info("the Concierge goes on with its fallback: %s", exc.code)
         return True
+
+    def _person(self) -> str:
+        """The id of whose question this is; empty for what it does by itself."""
+        return "" if self.job.alone else self.threads.get(self.job.place).principal
 
     def _spent_enough(self) -> bool:
         # What a broken request can have cost counts for the month, but no work was done for it.

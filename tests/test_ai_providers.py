@@ -138,7 +138,7 @@ def fake(request: pytest.FixtureRequest, core: Core, monkeypatch: pytest.MonkeyP
 
 
 def ask(core: Core, fake: Fake, *messages: Any, level: str = "", **more: Any) -> Answer:
-    layer = Layer(core.settings)
+    layer = Layer(core)
     source = layer.source(Choice(fake.provider, "gpt-6.2-sol", level))
     assert source is not None
     rest = {"last": False, "may_go_on": lambda: True, **more}
@@ -163,7 +163,7 @@ def test_an_answer_and_what_it_cost(core: Core, fake: Fake) -> None:
     else:
         assert str(request.url) == f"{WHERE}/chat/completions"
         assert fake.body["messages"][0] == {"role": "system", "content": "You help.\n\nBe short."}
-    assert got.cost <= Layer(core.settings).most(Choice(fake.provider, "gpt-6.2-sol"), 2000)
+    assert got.cost <= Layer(core).most(Choice(fake.provider, "gpt-6.2-sol"), 2000)
 
 
 def test_a_tool_and_its_result(core: Core, fake: Fake) -> None:
@@ -329,7 +329,7 @@ def test_stopped_halfway(core: Core, fake: Fake) -> None:
 def test_the_list_comes_from_the_provider(core: Core, fake: Fake) -> None:
     rows = [{"id": "old", "created": 1}, {"id": "gpt-6.2-sol", "created": 9}, {"id": 5}, "x"]
     fake.answer = lambda: httpx.Response(200, json={"data": rows})
-    layer = Layer(core.settings)
+    layer = Layer(core)
     assert [m.id for m in layer.models(fake.provider)] == ["gpt-6.2-sol", "old"]
     assert fake.sent[0].method == "GET"
 
@@ -381,7 +381,7 @@ def test_the_address(core: Core, text: str, kept: str) -> None:
 def test_an_address_needs_a_price_and_not_a_key(
     core: Core, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    layer = Layer(core.settings)
+    layer = Layer(core)
     choice = Choice("compatible", "llama")
     monkeypatch.delenv("MVD_AI_COMPATIBLE_KEY_FILE")
     assert layer.missing("compatible") == (ADDRESS, CENTS_IN, CENTS_OUT)
@@ -407,7 +407,7 @@ def test_an_unknown_model_counts_as_the_dearest(core: Core) -> None:
 
 
 def test_the_key_goes_only_where_it_was_saved_for(core: Core, fake: Fake) -> None:
-    layer = Layer(core.settings)
+    layer = Layer(core)
     source = layer.source(Choice(fake.provider, "gpt-6.2-sol"))
     assert source is not None
     assert KEY not in repr(source)
@@ -579,7 +579,7 @@ def test_a_strange_list_is_no_fault(
     core: Core, fake: Fake, raw: bytes, kept: list[str] | None
 ) -> None:
     fake.answer = lambda: httpx.Response(200, content=raw)
-    layer = Layer(core.settings)
+    layer = Layer(core)
     if kept is None:
         with pytest.raises(ModelError, match="provider_failed"):
             layer.models(fake.provider)
@@ -618,7 +618,7 @@ def test_the_key_and_the_address_from_the_server(
     core.settings.save(CENTS_IN, 0, "person:maintainer")
     core.settings.save(CENTS_OUT, 0, "person:maintainer")
     choice = Choice("compatible", "llama")
-    assert Layer(core.settings).source(choice) == Source(choice, KEY, WHERE)
+    assert Layer(core).source(choice) == Source(choice, KEY, WHERE)
 
 
 def test_a_new_key_does_not_go_to_the_old_address(
@@ -632,9 +632,9 @@ def test_a_new_key_does_not_go_to_the_old_address(
         return "the-key-for-the-other"
 
     monkeypatch.setattr(Settings, "secret", secret)
-    assert Layer(core.settings).source(Choice("compatible", "llama")) is None
+    assert Layer(core).source(Choice("compatible", "llama")) is None
 
 
 def test_what_is_known_of_a_key_is_of_one_provider(core: Core, fake: Fake) -> None:
-    layer = Layer(core.settings)
+    layer = Layer(core)
     assert layer.about(Choice("openai", "x")) != layer.about(Choice("anthropic", "x"))

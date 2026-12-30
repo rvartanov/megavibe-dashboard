@@ -127,6 +127,10 @@ function inputHtml(ctx, s, id, describedBy = "") {
       .map((c) => `<option value="${esc(c)}"${c === current ? " selected" : ""}>${esc(t(`settings.choice.${c}`))}</option>`)
       .join("")}</select>`;
   }
+  if (s.kind === "chat") {
+    const current = s.value ?? "";
+    return `<select class="ds-select" id="${id}" name="value" data-was="${esc(current)}"${described}><option value="${esc(current)}" selected>${esc(current || t("settings.muse.chat.pick"))}</option></select>`;
+  }
   const type = INPUT_TYPE[s.kind] || "text";
   let limits = ' maxlength="500"';
   if (s.kind === "number") {
@@ -165,12 +169,14 @@ function invalidHtml(ctx, s) {
 }
 
 // A field that only counts with one provider shows once that one is chosen on the same card.
-const onlyFor = (s) => (s.only ? ` data-only="${esc(s.only)}"` : "");
+const onlyFor = (s) => (s.only ? ` data-only="${esc(s.only)}"` : "") + (s.unless ? ` data-unless="${esc(s.unless)}"` : "");
+const providerOf = (form) => form?.querySelector('[data-key$="provider"] select')?.value;
 function showChosen(form) {
   const card = form.closest("[data-topic]");
   const chosen = new Set([...card.querySelectorAll('[data-kind="choice"] select')].map((select) => select.value));
-  for (const field of card.querySelectorAll("[data-only]")) {
-    field.hidden = !chosen.has(field.dataset.only);
+  for (const field of card.querySelectorAll("[data-only], [data-unless]")) {
+    const { only, unless } = field.dataset;
+    field.hidden = only ? !chosen.has(only) : providerOf(field.closest("form")) === unless;
     // What is not shown is not asked for and not saved.
     for (const input of field.querySelectorAll("input, select")) {
       if (field.hidden && !input.disabled) { input.disabled = true; input.dataset.off = ""; }
@@ -183,14 +189,14 @@ function showChosen(form) {
 async function fillModels(ctx, field) {
   const { t, json } = ctx;
   const form = field.closest("form");
-  const provider = form?.querySelector('[data-key$="provider"] select')?.value;
+  const provider = providerOf(form);
   const said = field.querySelector("[data-models]");
   if (!provider || !said) return;
   const goes = form.querySelector("[data-goes]");
   goes.textContent = provider === "off" ? "" : t(`settings.goes.${provider}`);
   field.dataset.asked = provider;
-  said.textContent = provider === "off" ? "" : t("settings.model.loading");
-  if (provider === "off") return;
+  said.textContent = provider === "off" || field.hidden ? "" : t("settings.model.loading");
+  if (provider === "off" || field.hidden) return;
   let answer = { models: [], why: "no_list" };
   try {
     answer = await json(`/api/ai/models?provider=${encodeURIComponent(provider)}`);
@@ -234,6 +240,34 @@ async function fillModels(ctx, field) {
   said.textContent = answer.models.length ? "" : t(["no_key", "no_address"].includes(answer.why) ? "settings.model.save_first" : ["key_refused", "no_program"].includes(answer.why) ? `settings.status.concierge.${answer.why}` : "settings.model.no_list");
 }
 
+// The chats at Muse that MVD may use, by name. What was chosen stays, also when it is gone there.
+async function fillChats(ctx, field) {
+  const { t, json } = ctx;
+  if (field.hidden || field.dataset.filled) return;
+  field.dataset.filled = "yes";
+  const said = field.querySelector("[data-models]");
+  said.textContent = t("settings.muse.chat.loading");
+  let answer = { models: [], why: "" };
+  try {
+    answer = await json(`/api/ai/models?provider=${encodeURIComponent(field.dataset.only)}`);
+  } catch (error) {
+    if (error.signin) return void ctx.signin();
+    answer.why = "failed";
+  }
+  if (!field.isConnected) return;
+  const select = field.querySelector("select");
+  const now = select.value;
+  const names = answer.models.map((m) => m.id);
+  if (names.length) {
+    const gone = now && !names.includes(now);
+    select.innerHTML = `${now ? "" : `<option value="">${esc(t("settings.muse.chat.pick"))}</option>`}${gone ? `<option value="${esc(now)}">${esc(t("settings.muse.chat.gone", { name: now }))}</option>` : ""}${names
+      .map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("")}`;
+    select.value = now;
+  }
+  const why = { no_address: "sign_in_first", no_key: "sign_in_first", signed_out: "sign_in_first", only_own: "only_own", no_list: "none" };
+  said.textContent = names.length ? "" : t(`settings.muse.chat.${why[answer.why] || "no_list"}`);
+}
+
 function fieldHtml(ctx, s, may, secrets, clears) {
   const { t } = ctx;
   const id = `setting-${s.key.replace(/[^a-z0-9]/g, "-")}`;
@@ -255,6 +289,14 @@ function fieldHtml(ctx, s, may, secrets, clears) {
     if (!secrets) {
       return `<div class="mvd-settings__field" data-key="${esc(s.key)}"${onlyFor(s)}><p><span class="ds-label">${esc(t(s.label))}</span><br>
         <strong>${esc(shownValue(ctx, s))}</strong> <span class="ds-muted">${esc(t("settings.secret.needs_vault"))}</span></p></div>`;
+    }
+    // MVD gets this one from a sign-in in the browser: nothing to type.
+    if (s.made) {
+      const state = s.present ? t("settings.muse.state.in", { name: s.set_by || "?" }) : t("settings.muse.state.out");
+      return `<div class="mvd-settings__field" data-key="${esc(s.key)}"${onlyFor(s)} role="group" aria-labelledby="${id}-name">
+        <p><span class="ds-label" id="${id}-name">${esc(t(s.label))}</span><br><strong>${esc(state)}</strong></p>${hint}
+        <div class="mvd-form-actions"><button class="ds-btn" type="button" data-sign-in>${esc(t(s.present ? "settings.muse.start_again" : "settings.muse.start"))}</button>
+        ${s.present ? `<button class="ds-btn" type="button" data-sign-out>${esc(t("settings.muse.end"))}</button>` : ""}</div>${said}</div>`;
     }
     // In the card's own form: type a new one and Save. Empty keeps what is there (the server
     // refuses one of only spaces). While something is typed over a saved one, the field says
@@ -283,7 +325,7 @@ function fieldHtml(ctx, s, may, secrets, clears) {
     : "";
   return `<div class="mvd-settings__field" data-key="${esc(s.key)}"${onlyFor(s)} data-kind="${esc(s.kind)}">
     <label class="ds-field" for="${id}"><span class="ds-label" id="${id}-name">${esc(t(s.label))}</span>${inputHtml(ctx, s, id, clears ? `${id}-clears` : "")}${hint}</label>
-    ${s.key.endsWith("provider") ? '<p class="ds-hint" data-goes role="status"></p>' : ""}${s.kind === "model" ? '<p class="ds-hint" data-models role="status"></p>' : ""}
+    ${s.key.endsWith("provider") ? '<p class="ds-hint" data-goes role="status"></p>' : ""}${["model", "chat"].includes(s.kind) ? '<p class="ds-hint" data-models role="status"></p>' : ""}
     ${preview}${source ? `<p>${source}</p>` : ""}${reset}${said}</div>`;
 }
 
@@ -320,7 +362,12 @@ function keepTyped(root, saved) {
       const field = fresh.querySelector(`[data-kind][data-key="${CSS.escape(key)}"]`);
       if (!field) continue;
       if (Array.isArray(value)) for (const box of field.querySelectorAll('input[name="person"]')) box.checked = value.includes(box.value);
-      else typeAgain(field.querySelector('[name="value"]'), value);
+      else {
+        const input = field.querySelector('[name="value"]');
+        // A chat that was picked is not in the list yet: that comes after this.
+        if (field.dataset.kind === "chat" && value && input.value !== value) input.add(new Option(value, value));
+        typeAgain(input, value);
+      }
       // A password typed before still replaces the saved one.
       const replaces = field.querySelector("[data-replaces]");
       if (replaces) replaces.hidden = value === "";
@@ -568,14 +615,15 @@ export async function showSettings(ctx) {
   for (const form of root.querySelectorAll("form[data-save]")) showChosen(form);
   const filling = new WeakMap(); // the list of models that a card still waits for
   const models = (form) => { for (const field of form.querySelectorAll('[data-kind="model"]')) filling.set(form, fillModels(ctx, field)); };
+  const chats = () => { for (const field of root.querySelectorAll('[data-fold][open] [data-kind="chat"]')) fillChats(ctx, field); };
   root.addEventListener("change", (event) => {
     const form = event.target.closest("form[data-save]");
     if (!form || !event.target.closest('[data-kind="choice"]')) return;
     showChosen(form);
-    if (event.target.closest('[data-key$="provider"]')) models(form);
+    if (event.target.closest('[data-key$="provider"]')) { models(form); chats(); }
   });
   for (const fold of root.querySelectorAll("[data-fold]")) {
-    const once = () => { if (fold.open) { fold.removeEventListener("toggle", once); fold.querySelectorAll("form[data-save]").forEach(models); } };
+    const once = () => { if (fold.open) { fold.removeEventListener("toggle", once); fold.querySelectorAll("form[data-save]").forEach(models); chats(); } };
     fold.addEventListener("toggle", once);
     once();
   }
@@ -700,7 +748,49 @@ export async function showSettings(ctx) {
     });
   }, true);
 
+  // Signing in at the server that talks with Muse: the browser goes there and comes back here.
+  const MUSE_KEY = "ai.muse.sign_in";
+  const museFails = (near, error) => {
+    if (error.signin) return ctx.signin();
+    const key = `settings.muse.error.${error.detail?.code}`;
+    const known = ["no_address", "other_address", "provider_unreachable"].includes(error.detail?.code);
+    return say(near, known ? key : error.status === 409 && error.detail?.code !== "needs_vault" ? "settings.muse.error" : problemKey(error));
+  };
+  const cameBack = new URLSearchParams(location.hash.split("?")[1] || "");
+  if (cameBack.has("muse")) {
+    // Off the address at once: it counts one time only.
+    history.replaceState(history.state, "", "#/settings?card=concierge");
+    const near = root.querySelector(`[data-key="${MUSE_KEY}"] [data-sign-in]`);
+    if (near && cameBack.get("muse") === "no") say(near, "settings.muse.no");
+    else if (near) {
+      json("/api/ai/muse/finish", { method: "POST", body: JSON.stringify({ state: cameBack.get("muse"), code: cameBack.get("code") || "" }) })
+        .then(() => afterOne(MUSE_KEY, "[data-sign-in]", t("settings.muse.signed_in"), {}))
+        .catch((error) => museFails(near, error));
+    }
+  }
+
   root.addEventListener("click", async (event) => {
+    const sign = event.target.closest("button[data-sign-in], button[data-sign-out]");
+    if (sign) {
+      const { key } = sign.closest("[data-key]").dataset;
+      const typed = root.querySelector('[data-key="ai.muse.address"] [name="value"]');
+      if (typed && typed.value.trim() !== typed.dataset.was) return say(sign, "settings.muse.error.no_address");
+      hush(sign);
+      sign.disabled = true;
+      try {
+        if (sign.matches("[data-sign-in]")) {
+          const { go } = await json("/api/ai/muse/start", { method: "POST", body: "{}" });
+          location.assign(go);
+          return;
+        }
+        const { ended_there: there } = await json("/api/ai/muse/end", { method: "POST", body: "{}" });
+        await afterOne(key, "[data-sign-in]", t(there ? "settings.muse.ended" : "settings.muse.ended_here"), {});
+      } catch (error) {
+        sign.disabled = false;
+        museFails(sign, error);
+      }
+      return;
+    }
     const pick = event.target.closest("button[data-pick-use]");
     if (pick) {
       const { key } = pick.closest("[data-key]").dataset;

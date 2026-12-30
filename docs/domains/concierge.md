@@ -164,6 +164,33 @@ away, but by then it may have cost money. MVD counts no dollars for a plan, so t
 not stop it; the number of answers per hour does. The list of models comes from the program and does not
 show whether the sign-in still works: only a question does.
 
+### Muse
+
+Muse can be the choice through a server of your own that already talks with it and has the tools
+`muse_chats`, `muse_chat_exists`, `muse_ask` and `muse_history` over MCP. MVD needs no key of Muse and pairs
+with nothing.
+
+1. Make a chat for the Concierge in Muse. MVD never makes one, and never uses your main chat.
+2. Settings > Concierge: choose Muse, enter the address of that server and save.
+3. Press "Sign in at Muse", sign in there and allow that one chat. The sign-in is kept in the vault; MVD
+   renews it itself, and gives it to no other address. Sign out before you change the address: that ends it there too.
+4. Choose the side chat and save. It stays the chosen one after a restart, an update or a new sign-in.
+   When it is gone MVD sends nothing and asks you to choose another.
+
+- **Only the questions of whoever signed in go there.** Muse remembers, and what it knows in one chat can come
+  back in another. Somebody else gets the fallback, or a word that says why there is no answer; cases and tasks that
+  the Concierge does by itself go to the fallback too.
+- What the Concierge looks up goes along, as with every provider, also mails and reports. It goes to Meta and
+  stays in the side chat.
+- The tools stand in the question, because Muse takes none of MVD. MVD takes only an answer in the exact form,
+  with the code of that question, and runs the tool itself with the same rights and approvals as always.
+- One message holds at most 100,000 bytes. In a long conversation what tools gave earlier is left out first, then
+  the oldest messages; both are marked, so the model can look something up again.
+- An answer that takes longer is looked up in the chat, for four minutes. Nothing is sent twice. An answer
+  that never comes counts as sent, so what was asked can still stand in the chat.
+- Do not use the chat for something else at the same time: it handles one question at a time.
+- It costs no dollars in MVD, so the limit per month does not stop it; the number of answers per hour does.
+
 ### GatewaySynergy
 
 A gateway of your own in front of several providers can be the choice too; MVD works just as well
@@ -184,7 +211,7 @@ Under "More choices" you can choose a second provider with a model and level of 
 you do. Its key and address stand with the first choice's, and what goes to it is the same.
 
 - It takes over when the first one cannot be reached, is overloaded (after asking once more, unless it
-  broke off halfway), has a fault, refuses the key or has no room or credit left.
+  broke off halfway), has a fault, refuses the key, has no room or credit left, or when its side chat is gone.
 - It does not for a request that is wrong or too long, a model that is not there or declines, the
   stop, or the limit of the month. That limit counts for both together.
 - It goes on where the first one was: what a tool did is in the conversation it gets, so nothing is

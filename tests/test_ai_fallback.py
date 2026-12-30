@@ -403,7 +403,7 @@ def test_a_case_waits_when_not_even_one_request_fits(core: Core, maintainer: Pri
     for name, fits in (("made-up", False), ("gpt-6.2-sol", True)):
         core.settings.save(MODEL, name, "person:maintainer")
         with core.store.unit() as conn:
-            assert ai._free(conn, ai.now()) is fits
+            assert ai._free(conn, ai.now(), ai.choice()) is fits
 
 
 def test_a_case_is_looked_at_again_when_only_the_fallback_did_not_fit(
@@ -443,7 +443,7 @@ def test_what_costs_nothing_takes_no_share_of_the_day(
     ai = Ai(core)
     _spent(core, _case(core), 50, ai.now())
     with core.store.unit() as conn:
-        assert ai._free(conn, ai.now())
+        assert ai._free(conn, ai.now(), ai.choice())
 
 
 @pytest.mark.parametrize("content", [None, ""])
@@ -479,7 +479,7 @@ def test_a_key_file_that_is_gone_is_said_and_asks_nobody(
     ai.check_key()
     assert ai.state() == "key_refused"
     with pytest.raises(ModelError, match="no_key"):
-        Layer(core.settings).models("openai")
+        Layer(core).models("openai")
     assert openai.sent == []
 
 

@@ -1,18 +1,23 @@
-"""The voice routes, under ``/api/ai/voice`` (ADR 0022). Never on a public entrance
+"""The voice routes, under ``/api/ai/voice`` (ADR 0022), and those for the settings of the AI
+layer: the models of a provider and the sign-in at Muse (ADR 0029). Never on a public entrance
 (:mod:`mvd.core.public`), never with a token and not on MCP."""
 
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from typing import Annotated, Any
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import Response
+from fastapi.responses import RedirectResponse, Response
+from pydantic import BaseModel, Field
 
 from mvd.ai import claude
-from mvd.ai.layer import ANTHROPIC, PROVIDERS
+from mvd.ai.layer import ANTHROPIC, MUSE, PROVIDERS, Layer
+from mvd.ai.muse_sign_in import CODE, SIGN_IN, STATE, SignIn
 from mvd.ai.voice import (
     ALOUD_NAMES,
     MAX_BYTES,
@@ -28,10 +33,13 @@ from mvd.core.aiport import ModelError
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.permissions import Mode
-from mvd.core.settings import MANAGE
+from mvd.core.settings import MANAGE, NoSecretStore
 from mvd.core.web import caller, perform
+from mvd.core.web_settings import strong_session
 
 SOUND = "application/octet-stream"
+BACK = "/api/ai/muse/back"  # where the browser comes back after signing in
+NO = {"card": "concierge", "muse": "no"}
 LANGUAGE = re.compile(r"[a-z]{2}")
 MAX_LANGUAGES = 3
 # A character is at most twelve bytes in JSON (two escapes), and a little around it.
@@ -102,6 +110,11 @@ def _text(raw: bytes) -> str:
     raise HTTPException(status.HTTP_400_BAD_REQUEST, 'send {"text": "..."}')
 
 
+class CameBack(BaseModel):
+    state: str = Field(pattern=f"^{STATE.pattern}$")
+    code: str = Field(min_length=1, max_length=1000)
+
+
 def router(core: Core) -> APIRouter:
     api = APIRouter()
     voice = Voice(core)
@@ -117,6 +130,11 @@ def router(core: Core) -> APIRouter:
         if core.permissions.mode(who, MANAGE) is None:
             core.audit.append(who.actor, MANAGE, f"ai models of {provider}", "denied")
             raise HTTPException(status.HTTP_403_FORBIDDEN, "this needs core.settings.manage")
+        if provider == MUSE and isinstance(core.ai.port, Layer):
+            # The names of somebody's chats are for that person.
+            pair = core.ai.port.muse.pair()
+            if pair is not None and pair.person != who.id:
+                return {"models": [], "why": "only_own", "first": ""}
         # The model that counts while nobody chose one, if this provider has it.
         first = claude.OPUS if provider == ANTHROPIC else ""
         try:
@@ -128,6 +146,72 @@ def router(core: Core) -> APIRouter:
             "why": "" if found else "no_list",
             "first": first,
         }
+
+    # -- signing in at the server that talks with Muse (ADR 0029 decision 8) ------------
+
+    def sign_in(who: Principal, request: Request, what: str) -> SignIn:
+        """Only a person with a fresh strong sign-in, who may change the settings."""
+        strong_session(core, request, who, f"key={SIGN_IN} {what}")
+        if core.permissions.mode(who, MANAGE) is not Mode.FREE:
+            # Not one to approve later: the code counts once and only now, and stays here.
+            core.audit.append(who.actor, MANAGE, f"key={SIGN_IN} {what}", "denied")
+            raise HTTPException(status.HTTP_403_FORBIDDEN, f"not allowed: {MANAGE}")
+        if not isinstance(core.ai.port, Layer):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such provider")
+        return core.ai.port.muse
+
+    def recorded(who: Principal, what: str) -> Callable[[Callable[[], None]], None]:
+        return lambda run: perform(core, who, MANAGE, run, detail=f"key={SIGN_IN} {what}")
+
+    def cannot(exc: Exception) -> HTTPException:
+        code = exc.code if isinstance(exc, ModelError) else "needs_vault"
+        return HTTPException(
+            status.HTTP_409_CONFLICT, {"code": code, "message": "the sign-in did not go through"}
+        )
+
+    @api.post("/muse/start")
+    def muse_start(who: PersonDep, request: Request) -> dict[str, str]:
+        """Where the browser goes. It comes back at this same address of MVD."""
+        there = sign_in(who, request, "start")
+        # The strong session was checked against this header, so it is an address of MVD.
+        back = f"{request.headers['origin'].rstrip('/')}{BACK}"
+        try:
+            return {"go": there.begin(who.id, back)}
+        except (ModelError, NoSecretStore) as exc:
+            raise cannot(exc) from None
+
+    @api.get("/muse/back")
+    def muse_back(
+        state: Annotated[str, Query(max_length=200)] = "",
+        code: Annotated[str, Query(max_length=1000)] = "",
+    ) -> RedirectResponse:
+        """Hands what came back to the page, which has the session of the person; nothing is
+        done here. After a # it stays in the browser."""
+        good = STATE.fullmatch(state) is not None and CODE.fullmatch(code) is not None
+        with_it = urlencode({"card": "concierge", "muse": state, "code": code} if good else NO)
+        return RedirectResponse(
+            f"/#/settings?{with_it}",
+            status.HTTP_303_SEE_OTHER,
+            {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+        )
+
+    @api.post("/muse/finish")
+    def muse_finish(who: PersonDep, request: Request, came: CameBack) -> dict[str, bool]:
+        there = sign_in(who, request, "sign in")
+        try:
+            pair = there.exchange(who.id, came.state, came.code)
+            there.keep(pair, recorded(who, "sign in"))
+        except (ModelError, NoSecretStore) as exc:
+            raise cannot(exc) from None
+        return {"signed_in": True}
+
+    @api.post("/muse/end")
+    def muse_end(who: PersonDep, request: Request) -> dict[str, bool]:
+        there = sign_in(who, request, "sign out")
+        try:
+            return {"ended_there": there.end(recorded(who, "sign out"))}
+        except (ModelError, NoSecretStore) as exc:
+            raise cannot(exc) from None
 
     def may(who: Principal) -> bool:
         """Voice waits for nobody: a grant that asks for an approval gives no voice, because
