@@ -130,6 +130,8 @@ class Source:
     # The id of the one person whose questions may go there, for a provider that remembers and so
     # could tell one person about another; empty: everybody's. Whoever asks checks it.
     person: str = ""
+    # Its sign-in has ended: asking says so, and nothing else until that person signs in again.
+    over: bool = False
 
     @property
     def name(self) -> str:
