@@ -30,6 +30,9 @@ from test_security_places import (
 
 from mvd.core.audit import AuditChain
 from mvd.core.context import Core
+from mvd.core.identity import Kind, Principal
+from mvd.core.mcp import run_tool, tools_of
+from mvd.core.proposals import ProposalError
 from mvd.security import web
 from mvd.security.backup import verify_vault
 from mvd.security.bin import tidy
@@ -369,3 +372,173 @@ def test_they_move_along_and_wait_in_the_bin(core: Core, client: TestClient, vau
     client.cookies.clear()
     client.post(f"{API}/bin/{item}/restore", headers=remover)
     assert vault.versions(*there) == old
+
+
+# -- erasing one at once --------------------------------------------------------------------------
+
+ERASE = "security.secret.erase"
+TOOL = "vault_erase_earlier"
+
+
+def entity(core: Core, name: str) -> Principal:
+    found = core.identities.by_name(name)
+    assert found is not None
+    return found
+
+
+def tool(core: Core, name: str, **more: Any) -> dict[str, Any]:
+    answer = run_tool(core, entity(core, name), tools_of(core)[TOOL], {**ITEM, **more})
+    return {"error": answer.is_error, **(answer.structured_content or {})}
+
+
+def decide(core: Core, client: TestClient, auth: dict[str, str], proposal: str) -> Any:
+    path = f"/api/core/proposals/{proposal}/decision"
+    return client.post(path, json={"decision": "approve"}, headers=auth)
+
+
+def test_a_person_erases_one(core: Core, client: TestClient, vault: Vault) -> None:
+    for value in ("one", "two", "three"):
+        put(vault, value)
+    middle = vault.versions(*WHERE)[0]
+    auth = person(core, client, READ, WRITE, LIST)
+    assert ask(client, auth, "erase", id=middle.id).status_code == 403  # a right of its own
+    assert len(vault.versions(*WHERE)) == 3
+    auth = person_again(core, client)
+    kept = [v for v in values(vault) if v != "two"]
+    assert ask(client, auth, "erase", id=middle.id).json() == {"erased": True}
+    assert values(vault) == kept
+    assert read(client, auth).json()["value"] == "three"
+    assert ask(client, auth, "erase", id=middle.id).status_code == 404
+    log = [(e.action, e.target) for e in AuditChain(core.store).entries()]
+    assert any(a == ERASE and f"erase earlier value {middle.id}" in t for a, t in log)
+
+
+def person_again(core: Core, client: TestClient) -> dict[str, str]:
+    """The same person, who may erase now."""
+    who = entity(core, "boss")
+    core.permissions.grant(who, by=who, pattern=ERASE, bootstrap=True)
+    return {"Origin": "https://mvd.example.test"}
+
+
+def test_only_with_a_recent_passkey_and_not_with_a_token(
+    core: Core, client: TestClient, vault: Vault
+) -> None:
+    put(vault, "one")
+    item = vault.versions(*WHERE)[0].id
+    program = agent(core, "a", (READ, None), (WRITE, None), (ERASE, None))
+    assert ask(client, program, "erase", id=item).json()["detail"]["code"] == "person_only"
+    auth = person(core, client, READ, WRITE, LIST, ERASE)
+    token = core.identities.issue_token(entity(core, "boss").id, "own")[1]
+    own = ask(client, {"Authorization": f"Bearer {token}"}, "erase", id=item)
+    assert own.json()["detail"]["code"] == "person_only"
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE session SET created_at = '2026-01-01T00:00:00+00:00'")
+    assert ask(client, auth, "erase", id=item).status_code in (401, 403)
+    assert len(vault.versions(*WHERE)) == 1
+
+
+def test_an_agent_asks_and_a_person_approves(core: Core, client: TestClient, vault: Vault) -> None:
+    first = vault.get(*WHERE)
+    put(vault, "one")
+    put(vault, "two")
+    agent(core, "a", (WRITE, None))
+    assert tool(core, "a")["error"]  # no right, and it did not ask
+    asked = tool(core, "a", mvd_propose=True, mvd_reason="it leaked")
+    ident = asked["proposal"]
+    assert len(vault.versions(*WHERE)) == 2
+    # Its number is no yes, and the agent cannot give one.
+    assert tool(core, "a", mvd_proposal=ident)["error"]
+    with pytest.raises(ProposalError):
+        core.proposals.decide(ident, entity(core, "a"), "approve")
+    filed = core.proposals.get(ident)
+    assert filed is not None
+    assert ITEM["name"] in filed.summary
+    assert first not in filed.summary
+
+    auth = person(core, client, READ, WRITE, LIST)
+    assert decide(core, client, auth, ident).status_code == 400  # may not erase either
+    auth = person_again(core, client)
+    assert decide(core, client, auth, ident).status_code == 200
+    # For this item only, and what was replaced since stays.
+    time.sleep(1.1)
+    put(vault, "three")
+    other = run_tool(
+        core,
+        entity(core, "a"),
+        tools_of(core)[TOOL],
+        {"folder": ITEM["folder"], "name": "other", "mvd_proposal": ident},
+    )
+    assert other.is_error
+    done = tool(core, "a", mvd_proposal=ident)
+    assert (done["erased"], done["left"]) == (2, 1)
+    assert values(vault) == ["two"]
+    assert vault.get(*WHERE) == "three"
+    assert tool(core, "a", mvd_proposal=ident)["error"]  # once
+    log = [(e.actor, e.action, e.target, e.outcome) for e in AuditChain(core.store).entries()]
+    assert any("agent:a" in a and "it leaked" in t and o == "proposed" for a, _, t, o in log)
+    assert any(
+        "agent:a" in a and "approved-by=person:boss" in t and "erased=2 left=1" in t and o == "ok"
+        for a, _, t, o in log
+    )
+
+
+def test_no_agent_approves_it(core: Core, vault: Vault) -> None:
+    put(vault, "one")
+    agent(core, "a", (WRITE, None))
+    agent(core, "b", (WRITE, None))
+    boss = entity(core, "boss")
+    role = core.roles.create_role("concierge", by=boss)
+    core.permissions.grant(boss, by=boss, pattern="security.*", bootstrap=True)
+    core.permissions.grant(boss, by=boss, pattern=ERASE, bootstrap=True)
+    core.permissions.grant_holder(role.holder, by=boss, pattern=ERASE)
+    made = core.roles.assign(role.id, by=boss, principal=entity(core, "b"))
+    concierge = core.identities.authenticate(
+        core.identities.issue_token(entity(core, "b").id, "t", assignment=made.id)[1]
+    )
+    assert concierge is not None
+    ident = tool(core, "a", mvd_propose=True)["proposal"]
+    with pytest.raises(ProposalError):
+        core.proposals.decide(ident, concierge, "approve")
+    assert len(vault.versions(*WHERE)) == 1
+
+
+def test_an_agent_with_the_right_still_waits_for_a_person(
+    core: Core, client: TestClient, vault: Vault
+) -> None:
+    put(vault, "one")
+    agent(core, "a", (WRITE, None), (ERASE, None))
+    ident = tool(core, "a")["approval"]
+    assert tool(core, "a", mvd_approval=ident)["error"]
+    person(core, client, READ, WRITE, LIST)
+    person_again(core, client)
+    core.approvals.decide(ident, entity(core, "boss"), approve=True)
+    time.sleep(1.1)
+    put(vault, "two")
+    # A later proposal of its own moves no moment.
+    agent(core, "c", (WRITE, None))
+    late = tool(core, "c", mvd_propose=True)["proposal"]
+    done = tool(core, "a", mvd_approval=ident, mvd_proposal=late)
+    assert (done["erased"], done["left"]) == (1, 1)
+    assert values(vault) == ["one"]
+
+
+def test_who_may_not_replace_the_value_may_not_ask(core: Core, vault: Vault) -> None:
+    put(vault, "one")
+    agent(core, "a", (READ, None), (LIST, None))
+    assert "proposal" not in tool(core, "a", mvd_propose=True)
+    agent(core, "b", (WRITE, None))
+    for where in ({"name": "nothing-here"}, {"folder": "mvd/notify", "name": "x"}):
+        assert "proposal" not in tool(core, "b", mvd_propose=True, **where)
+    who = core.identities.add("person-b", Kind.PERSON)
+    core.permissions.grant(who, by=who, pattern=WRITE, bootstrap=True)
+    core.permissions.grant(who, by=who, pattern=ERASE, bootstrap=True)
+    assert tool(core, "person-b")["error"]  # a person does it on the page, with a passkey
+    assert len(vault.versions(*WHERE)) == 1
+
+
+def test_the_bin_is_not_erased_by_a_proposal(core: Core, client: TestClient, vault: Vault) -> None:
+    auth = agent(core, "a", (WRITE, None), (LIST, None), ("security.secret.remove", None))
+    ident = client.post(f"{API}/secrets/remove", json=ITEM, headers=auth).json()["id"]
+    asked = client.delete(f"{API}/bin/{ident}", headers={**auth, "MVD-Propose": "1"})
+    assert asked.status_code == 403
+    assert core.proposals.filed_by(entity(core, "a")) == []

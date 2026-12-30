@@ -54,14 +54,10 @@ ACTIONS = (
     Action(SECRET_MOVE, Risk.RISKY, "action.security.secret.move", proposable=False),
     # As with a move, a proposal could not show which item it is about.
     Action(SECRET_REMOVE, Risk.RISKY, "action.security.secret.remove", proposable=False),
-    # The value is gone for good: always a person's word.
-    Action(
-        SECRET_ERASE,
-        Risk.RISKY,
-        "action.security.secret.erase",
-        person_decides=True,
-        proposable=False,
-    ),
+    # The value is gone for good: always a person's word. Whoever lacks the right may only ask for
+    # it, and only for the earlier values of an item (:mod:`mvd.security.versions`): a proposal
+    # about the bin could not show which item it is about.
+    Action(SECRET_ERASE, Risk.RISKY, "action.security.secret.erase", person_decides=True),
     # All of it at once, outside the vault: always a person's word.
     Action(
         VAULT_EXPORT,

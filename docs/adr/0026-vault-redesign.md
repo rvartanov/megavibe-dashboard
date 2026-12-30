@@ -64,6 +64,8 @@ The first option is the advice.
 
 Only a person sees or restores an earlier version, with a passkey; a program always gets the current one.
 
+Since 30-12-2026 one can also be erased at once: by a person with a passkey, or by an agent once a person approved that in MVD.
+
 **4. How far does replacing a password go?**
 - **A. A guided list.** MVD shows who used the secret in the last 30 days and where it was filled in by hand, and takes the person along:
   make a new one, set it at the service, save it, tick off each user. The old version stays at hand until all have read the new one.

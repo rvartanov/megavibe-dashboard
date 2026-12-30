@@ -856,6 +856,12 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
                 core, who, places(), _text(args, "folder"), _text(args, "name")
             )
 
+    def erase_earlier(who: Principal, args: Mapping[str, Any]) -> dict[str, int]:
+        with _errors():
+            return versions.erase_earlier(
+                core, who, places(), _text(args, "folder"), _text(args, "name")
+            )
+
     def in_bin(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         with _errors():
             return removing.bin_items(core, who, places())
@@ -1044,6 +1050,30 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
             schema={
                 "type": "object",
                 "properties": {**ref, "mvd_approval": dict(RESERVED["mvd_approval"])},
+                "required": ["folder", "name"],
+                "additionalProperties": False,
+            },
+        ),
+        Tool(
+            "vault_erase_earlier",
+            "Ask to erase the earlier values of one vault item now; without this they go 90 days"
+            " after they were replaced. The current value stays. Only when a person told you to:"
+            " call it with mvd_propose true and say in mvd_reason who asked and why. A person"
+            " approves it in MVD; then send the same call again with mvd_proposal (or with"
+            " mvd_approval, if you got an approval id). What was replaced after you asked stays."
+            " There is no way back, and back-ups keep the values until they expire.",
+            erase_earlier,
+            action=actions.SECRET_WRITE,
+            read_only=False,
+            schema={
+                "type": "object",
+                "properties": {
+                    **ref,
+                    **{
+                        key: dict(RESERVED[key])
+                        for key in ("mvd_approval", "mvd_propose", "mvd_reason", "mvd_proposal")
+                    },
+                },
                 "required": ["folder", "name"],
                 "additionalProperties": False,
             },
