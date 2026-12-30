@@ -4,7 +4,7 @@
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { conciergeText, madeBy } from "/static/message_text.js";
 import { esc } from "/static/ds/js/nav.js";
-import { longList } from "/static/long_list.js";
+import { longList, showRow } from "/static/long_list.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import { aiBlock, bindAi, loadAi, lookForAnswer } from "/static/concierge_ai.js";
 import { bindCaseClose, casesSection, loadCases } from "/static/cases.js";
@@ -128,7 +128,11 @@ async function showList(ctx) {
     body = cases === null ? `<p>${esc(t("concierge.page.cases_forbidden"))}</p>` : `${casesSection(ctx, cases, { closable: true, taskable: me.actions.includes("tasks.task.create"), id: "concierge-cases" })}${toggle}`;
   }
   main.innerHTML = head + body;
-  if (one) document.getElementById(`case-${one}`)?.focus();
+  if (one) {
+    const row = document.getElementById(`case-${one}`);
+    showRow(t, row);
+    row?.focus();
+  }
   keptDraft(main, ".mvd-concierge-new");
   bindVoice(ctx, main.querySelector(".mvd-concierge-new"));
   const status = (text) => { if (onView("")) main.querySelector("#concierge-status").textContent = text; };

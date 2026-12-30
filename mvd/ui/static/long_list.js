@@ -20,25 +20,38 @@ export function longList(t, name, rows) {
     ? `<ul data-later hidden>${later.join("")}</ul><p><button class="ds-btn" type="button" data-more-rows="${esc(name)}">${esc(words(t, later.length))}</button></p>` : ""}`;
 }
 
+/** Shows the next ``count`` rows, or all when only a few more would stay behind, and says which. */
+function showRows(t, later, count) {
+  const list = later.previousElementSibling;
+  const under = later.nextElementSibling;
+  const button = under.querySelector("[data-more-rows]");
+  const left = later.children.length;
+  const next = [...later.children].slice(0, left <= count + PART / 5 ? left : count);
+  list.append(...next);
+  shown.set(keyOf(button.dataset.moreRows), list.children.length);
+  if (later.children.length) button.textContent = words(t, later.children.length);
+  else {
+    under.remove();
+    later.remove();
+  }
+  return next;
+}
+
+/** A link can lead to one row: that one is shown, with all before it. */
+export function showRow(t, row) {
+  const later = row?.closest("[data-later]");
+  if (later) showRows(t, later, [...later.children].findIndex((x) => x.contains(row)) + 1);
+}
+
 /** The buttons of every list in ``main``. */
 export function bindLongLists(main, t) {
   main.addEventListener("click", (event) => {
     const button = event.target.closest("[data-more-rows]");
     if (!button) return;
-    const later = button.parentElement.previousElementSibling;
-    const list = later.previousElementSibling;
-    const left = later.children.length;
-    const next = [...later.children].slice(0, left <= PART + PART / 5 ? left : PART);
-    list.append(...next);
-    shown.set(keyOf(button.dataset.moreRows), list.children.length);
+    const next = showRows(t, button.parentElement.previousElementSibling, PART);
     // On with the first new row, for the keyboard and for who listens.
     const first = next[0].querySelector("a, button, summary") || next[0];
     if (first === next[0]) first.tabIndex = -1;
     first.focus({ preventScroll: true });
-    if (later.children.length) button.textContent = words(t, later.children.length);
-    else {
-      button.parentElement.remove();
-      later.remove();
-    }
   });
 }

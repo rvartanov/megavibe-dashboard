@@ -130,7 +130,7 @@ try {
 
   // What a row can do works for the later ones too: close a case, see and put back a version.
   const cases = Array.from({ length: 70 }, (_, n) => ({ id: `made-up-${n}`, kind: "alarm", subject: `check:made-up-${n}`, closed: false, opened_at: "2026-01-02T03:04:05+00:00", last: null }));
-  await page.route(/\/api\/concierge\/cases$/, (route) => route.fulfill({ json: { cases } }));
+  await page.route(/\/api\/concierge\/cases(\?.*)?$/, (route) => route.fulfill({ json: { cases } }));
   const steps = [];
   await page.route(/\/api\/concierge\/cases\/.+\/close$/, (route) => { steps.push(route.request().url()); return route.fulfill({ json: {} }); });
   await go(page, "#/concierge");
@@ -143,6 +143,11 @@ try {
   assert.equal(steps.length, 1);
   assert.match(steps[0], /made-up-60\/close$/);
   assert.equal(new URL(page.url()).search, "");
+  // A link in a mail leads to one case, also when that one stands further down.
+  await go(page, "#/concierge?case=made-up-55");
+  await page.locator("#case-made-up-55:focus").waitFor();
+  assert.equal(await page.locator("section[aria-labelledby=concierge-cases] .mvd-routes > li").count(), 56);
+  assert.match(await page.locator("[data-more-rows=cases]").innerText(), /14 left/);
   const versions = Array.from({ length: 70 }, (_, n) => ({ version: 70 - n, created_at: "2026-01-02T03:04:05+00:00", author_name: "robin" }));
   await page.route(/\/api\/docs\/history\?/, (route) => route.fulfill({ json: { versions } }));
   await page.route(/\/api\/docs\/page\?/, (route) => route.fulfill({ json: { page: { path: "made-up", title: "Made up", version: 70 } } }));
