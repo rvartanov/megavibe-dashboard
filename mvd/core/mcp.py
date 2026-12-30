@@ -60,11 +60,15 @@ PATH = "/mcp"
 URL_PATH = "/mcp/u/{secret}"
 SECRET_IN_PATH = re.compile(r"/mcp/u/[^/?\s\"]+")
 SEARCH_QUERY = re.compile(r"(/search)\?[^\s\"]*")
+# Where a browser comes back after signing in somewhere: a code that counts once.
+SIGN_IN_QUERY = re.compile(r"(/callback|/back)\?[^\s\"]*")
 
 
 def redact(text: str) -> str:
-    """A log line or address without the secret of a secret MCP URL or the words of a search."""
-    return SEARCH_QUERY.sub(r"\1?•••", SECRET_IN_PATH.sub("/mcp/u/•••", text))
+    """A log line or address without the secret of a secret MCP URL, the words of a search or the
+    code of a sign-in."""
+    text = SECRET_IN_PATH.sub("/mcp/u/•••", text)
+    return SIGN_IN_QUERY.sub(r"\1?•••", SEARCH_QUERY.sub(r"\1?•••", text))
 
 
 class RedactFilter(logging.Filter):

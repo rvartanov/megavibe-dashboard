@@ -272,7 +272,12 @@ def brief(tool: Tool) -> Tool:
         found = tool.handler(who, args)
         always = ("value", "present")
         settings = [
-            {k: v for k, v in s.items() if k in always or v not in (None, "", [], False)}
+            # 0 says something, as a lowest value, and in Python it is equal to False.
+            {
+                k: v
+                for k, v in s.items()
+                if k in always or not (v is None or v is False or v in ("", []))
+            }
             for s in found["settings"]
         ]
         return {**found, "settings": settings}
