@@ -5,6 +5,8 @@
 - Een voorstel dat op een mens wacht, wordt gemeld aan wie het kan goedkeuren, per mail en push zoals gekozen voor goedkeuringen: een riskant voorstel meteen, een ander als de Concierge het doorgeeft of als geen AI in die rol binnen kan. Tot nu toe stond het alleen op de pagina.
 - `mvd hub import` says what is wrong with a hub database that does not fit, also in the dry run, instead of ending in a technical error. Nothing is written then, as before.
 - `mvd hub import` zegt wat er mis is met een hub-database die niet past, ook bij de droge proef, in plaats van te eindigen met een technische fout. Er wordt dan niets geschreven, net als eerst.
+- An app that connects again can take the place of the agent it was: name, roles, tasks and conversations stay and the old sign-in stops. Ending or replacing a key or sign-in never ends a role any more, and a key without a role can be renewed too (ADR 0028 decision 8).
+- Een app die opnieuw koppelt, kan verder als de agent die er al was: naam, rollen, taken en gesprekken blijven en de oude aanmelding stopt. Een sleutel of aanmelding stoppen of vervangen beëindigt nooit meer een rol, en een sleutel zonder rol is ook te vernieuwen (ADR 0028 besluit 8).
 - A new name is used once over all roles, people, AIs and programs together (ADR 0028 decision 2), so nobody mistakes a role for an agent. A name that is double today keeps working.
 - Een nieuwe naam komt één keer voor bij alle rollen, mensen, AI's en programma's samen (ADR 0028 besluit 2), zodat niemand een rol voor een agent aanziet. Een naam die nu dubbel is, blijft werken.
 - "Do not ask again" holds for a request without a reason or a link only. With one of those you are always asked, and the choice is not on the card. Permissions you gave keep working.

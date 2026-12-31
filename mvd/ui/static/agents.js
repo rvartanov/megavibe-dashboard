@@ -211,8 +211,8 @@ function connectionsPart(ctx, agent, clients, tokens, may, me) {
   ));
   const keyRows = live.map((k) => {
     const role = roleOf(k.assignment);
-    const renew = may(MANAGE) && mine && role && agent.active && !k.replaced_by
-      ? `<details class="mvd-confirm-step"><summary aria-label="${esc(t("agents.connection.renew_named", { role: roleShown(role) }))}">${esc(t("agents.connection.renew"))}</summary><form class="mvd-route-form" data-renew="${esc(k.assignment)}">
+    const renew = agent.active && !k.replaced_by && (role ? may(MANAGE) && mine : !k.assignment && may("core.token.issue"))
+      ? `<details class="mvd-confirm-step"><summary aria-label="${esc(role ? t("agents.connection.renew_named", { role: roleShown(role) }) : t("agents.connection.replace_named", { name: k.label }))}">${esc(t("agents.connection.renew"))}</summary><form class="mvd-route-form" data-renew="${esc(role ? `estate/assignments/${encodeURIComponent(k.assignment)}/token` : `tokens/${encodeURIComponent(k.id)}/replace`)}" data-role="${esc(role || "")}">
         <label class="ds-field"><span class="ds-label">${esc(t("agents.key.days"))}</span><input class="ds-input" name="days" type="number" min="1" max="365" value="90" required></label>
         <label class="ds-field"><span class="ds-label">${esc(t("agents.connection.grace"))}</span><select class="ds-select" name="grace"><option value="24">${esc(t("agents.connection.grace_day"))}</option><option value="0">${esc(t("agents.connection.grace_now"))}</option></select></label>
         <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("agents.connection.renew"))}</button></div></form></details>`
@@ -327,10 +327,10 @@ export async function showAgent(ctx, id) {
     change(() => send(ctx, `${API}/tokens/${encodeURIComponent(el.dataset.revoke)}`, "DELETE"), "agents.connection.revoked"));
   on("form[data-renew]", "submit", (el, data) =>
     change(async () => {
-      const answer = await send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.renew)}/token`, "POST", { days: Number(data.get("days")), grace_hours: Number(data.get("grace")) });
+      const answer = await send(ctx, `${API}/${el.dataset.renew}`, "POST", { days: Number(data.get("days")), grace_hours: Number(data.get("grace")) });
       // Who is signed in now, in case another tab changed that since this page was drawn.
       const now = await ctx.json(`${API}/me`).catch(() => me);
-      keepOnce(`renew:${el.dataset.renew}`, credentialEntry(ctx, answer, agent.name, agent.roles?.find((r) => r.assignment === el.dataset.renew)?.name || "", now));
+      keepOnce(`renew:${el.dataset.renew}`, credentialEntry(ctx, answer, agent.name, el.dataset.role, now));
     }, "agents.connection.renewed"));
   on("[data-active]", "click", (el) =>
     change(() => send(ctx, `${API}/principals/${at}/active`, "PUT", { active: el.dataset.active === "1" }), "access.saved"));

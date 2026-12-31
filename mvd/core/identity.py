@@ -815,7 +815,12 @@ class Identities:
         return [dict(zip(keys, row, strict=True)) for row in rows]
 
     def rotate_token(
-        self, token_id: str, *, grace: timedelta, days: int | None = None
+        self,
+        token_id: str,
+        *,
+        grace: timedelta,
+        days: int | None = None,
+        without_role: bool = False,
     ) -> tuple[str, str, datetime]:
         """Renew a valid token: ``(new_id, new_token, new_expiry)``.
 
@@ -823,8 +828,9 @@ class Identities:
         principal, restriction, assignment and how it is presented, and its label. It lasts
         ``days`` (default: as long as the old one was issued for). The old token stops
         after ``grace`` (zero stops it now), so an agent can switch over without a gap. A
-        revoked or expired token, a blocked principal or an ended assignment renews
-        nothing. One transaction: two renewals of the same token cannot both succeed.
+        revoked or expired token, a blocked principal or an ended assignment renews nothing,
+        and neither does one that was replaced before: it may have leaked. One transaction:
+        two renewals of the same token cannot both succeed.
         """
         if grace < timedelta(0):
             raise IdentityError("the grace period cannot be negative")
@@ -838,10 +844,8 @@ class Identities:
             ).fetchone()
             if row is None or _live(conn, row, token_id) is None:
                 raise IdentityError("only a valid token can be renewed")
-            if row[10] is None:
-                # Only a role connection's token (bound to an assignment). Others, such as
-                # tokens carried over from an earlier service, are tracked elsewhere by id
-                # (revocation, rollback) and must not get a successor those records miss.
+            if row[10] is None and not without_role:
+                # A key without a role never makes its own successor; a person replaces it.
                 raise IdentityError("only the token of a role connection can be renewed")
             old_expires = datetime.fromisoformat(str(row[5])) if row[5] is not None else None
             if days is None:
@@ -931,6 +935,12 @@ class Identities:
         keys = ("id", "label", "created_at", "expires_at", "revoked_at")
         return dict(zip(keys, row, strict=True))
 
+    def token_assignment(self, token_id: str) -> str | None:
+        """The assignment a token acts through, or None for one that acts as its principal."""
+        with self._store.reading() as conn:
+            row = conn.execute("SELECT assignment FROM token WHERE id = ?", (token_id,)).fetchone()
+        return str(row[0]) if row and row[0] is not None else None
+
     def token_via(self, token_id: str) -> str:
         """How a token is presented: ``bearer`` or ``url``."""
         with self._store.reading() as conn:
@@ -965,6 +975,18 @@ class Identities:
         with self._store.reading() as conn:
             row = conn.execute("SELECT principal FROM token WHERE id = ?", (token_id,)).fetchone()
         return str(row[0]) if row else None
+
+    def revoke_with_successors(self, token_id: str) -> None:
+        """Revoke a token and every one that took its place. For who knows a key by the id it
+        first had, such as a service that brought it in."""
+        with self._store.unit() as conn:
+            conn.execute(
+                "WITH RECURSIVE line(id) AS (SELECT ? UNION SELECT t.replaced_by FROM token t"
+                " JOIN line ON t.id = line.id WHERE t.replaced_by IS NOT NULL)"
+                " UPDATE token SET revoked_at = ? WHERE revoked_at IS NULL"
+                " AND id IN (SELECT id FROM line)",
+                (token_id, utc_now()),
+            )
 
     def token_revoked(self, token_id: str) -> bool:
         """Whether a token was taken back (or is gone). One that only ran out, or was renewed,

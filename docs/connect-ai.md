@@ -84,8 +84,12 @@ and second step) and choose what the connection gets:
   do together.
 - **Separate rights** (at most 30): you tick the actions the service may do and how (freely, reported
   afterwards, or only after your approval each time). MVD makes a role for this connection
-  alone, named after it, with exactly those rights, and the service fills it. You can change
+  alone (`NAME-rights`) with exactly those rights, and the service fills it. You can change
   that role later under Roles. You can only give rights you hold yourself.
+
+- **An agent that exists already**: pick it when the app connects again. It keeps its name, roles,
+  tasks and conversations; the sign-in it had stops at once. You see the agents whose key you may
+  renew, never MVD's own Concierge.
 
 The service then gets an access key for 15 minutes at a time and renews it itself for the
 number of days you chose. The agent's page (Agents) ends it at once.
@@ -126,7 +130,9 @@ one you are on. The agent's own page renews it (the old one
 keeps working for 24 hours, or stops at once), revokes it, ends or adds roles, and pauses the
 agent. Renewing is `POST /api/core/estate/assignments/{id}/token` with `days` and
 `grace_hours` in a fresh strong sign-in, for the person who connected the agent and may still hand out every role it has:
-its key acts as all of them. Anyone else revokes the key and connects the service again.
+its key acts as all of them. A key without a role is renewed with
+`POST /api/core/tokens/{id}/replace`, by who may issue keys and has every right of that agent.
+A key that was replaced cannot be renewed again. Anyone else revokes the key and connects the service again.
 
 ## Two connections are two
 
@@ -276,8 +282,9 @@ not count for a connection: only roles given to it directly.
 Some things rest on one role alone. A decision as the Concierge uses only the concierge role's
 rights and is recorded as that role. A signed agent token (token exchange) and its
 introspection use only the token's own role. The audit names the token's role first and the
-other roles after it (`role:web-editor via agent:helper-a with role:assistant`). Revoking an
-OAuth connection, or ending its last credential, ends its other roles too.
+other roles after it (`role:web-editor via agent:helper-a with role:assistant`). Ending a
+key or a sign-in ends no role: roles, tasks and conversations belong to the agent, and do nothing
+until it has a way in again.
 
 ## A public entrance for agents, a private consent page
 

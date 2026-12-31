@@ -151,6 +151,14 @@ def _bare(core: Core, who: Principal, fills: Role) -> bool:
     return more is None and not had_a_key(core, who)
 
 
+def can_come_in(core: Core, who: Principal) -> bool:
+    """Whether an agent has a key or a sign-in that works now. A role stays with an agent whose
+    way in ended (ADR 0028 decision 8), so filling a role does not say that somebody is there."""
+    return any(p.id == who.id for *_, p in core.identities.working_tokens()) or any(
+        p.id == who.id for _, p in core.oauth.working_grants()
+    )
+
+
 def had_a_key(core: Core, who: Principal) -> bool:
     """Whether it ever had a token or a connection. One that ended counts: it can be renewed."""
     with core.store.reading() as conn:

@@ -14,6 +14,7 @@ links and sessions of the person; it is audited and the person is told.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, status
@@ -35,13 +36,14 @@ from mvd.core.web import (
     perform,
     person_strong,
 )
-from mvd.core.web_roles import DisplayName
+from mvd.core.web_roles import DisplayName, Renewal, credential
 from mvd.core.web_settings import strong_session
 
 READ = "core.principal.read"
 ROLES = "core.role.read"
 MANAGE = "core.principal.manage"
 REVOKE = "core.token.revoke"
+ISSUE = "core.token.issue"
 
 
 def _works_as(core: Core, p: Principal) -> bool:
@@ -337,6 +339,60 @@ def routes(api: APIRouter, core: Core) -> None:
         )
         # In the fragment: it never reaches a server log or a Referer header.
         return {"path": f"/#link={secret}", "minutes": LINK_MINUTES}
+
+    @api.post("/tokens/{token_id}/replace", status_code=201)
+    def replace_token(
+        token_id: str, body: Renewal, who: BrowserDep, request: Request
+    ) -> dict[str, str]:
+        """A new key in the place of one without a role (ADR 0028 decision 8): the same agent
+        and reach, shown once. By the rule for issuing one: an agent with no more rights than
+        you. The key of a role is renewed at that role, and a machine renews its own."""
+        owner = core.identities.token_owner(token_id) or "unknown"
+        scope = f"principal:{owner}"
+        person_strong(request, who, ISSUE, scope)
+
+        def run() -> tuple[str, str]:
+            target = target_of(owner)
+            if (
+                target.kind is not Kind.AGENT
+                or target.name.startswith(MACHINE)
+                or core.identities.token_assignment(token_id) is not None
+            ):
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "this key is not replaced here: make a new one"
+                )
+            if (
+                who.assignment is not None
+                or who.restriction is not None
+                or who.standing
+                or not core.permissions.covers_all(who, target)
+            ):
+                raise HTTPException(
+                    status.HTTP_403_FORBIDDEN,
+                    "a token can only be issued for yourself "
+                    "or for an agent with no more rights than you",
+                )
+            try:
+                new_id, token, _ = core.identities.rotate_token(
+                    token_id,
+                    grace=timedelta(hours=body.grace_hours),
+                    days=body.days,
+                    without_role=True,
+                )
+            except IdentityError as exc:
+                raise bad_request(exc) from None
+            return new_id, token
+
+        new_id, token = perform(
+            core,
+            who,
+            ISSUE,
+            run,
+            scope=scope,
+            detail=f"replace token={token_id} days={body.days} grace={body.grace_hours}h",
+            outcome_detail=lambda r: f"token={r[0]}",
+        )
+        return {"id": new_id, **credential(token, core.identities.token_via(new_id))}
 
     @api.get("/oauth/connections")
     def connections(who: CallerDep, principal: str | None = None) -> list[dict[str, Any]]:
