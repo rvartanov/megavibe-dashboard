@@ -1046,6 +1046,10 @@ def _errors() -> Iterator[None]:
         ) from None
     except Conflict as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    except OtherReaders as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, {"code": "other_readers", "message": str(exc)}
+        ) from None
     except Stopped as exc:
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, {"code": exc.code, "message": str(exc)}
@@ -1059,10 +1063,6 @@ def _old_page(core: Core, who: Principal, http: HttpRequest) -> Iterator[None]:
     """A page of the release before knows no options: say so in the words of its reader."""
     try:
         yield
-    except OtherReaders as exc:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, {"code": "other_readers", "message": str(exc)}
-        ) from None
     except OldPage:
         browser = http.headers.get("accept-language", "").split(",")[0]
         said = i18n.translate(
