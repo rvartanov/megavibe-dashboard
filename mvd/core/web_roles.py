@@ -440,7 +440,11 @@ def routes(api: APIRouter, core: Core) -> None:
             if target is None:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown principal")
             return core.roles.assign(
-                role_of(role_id).id, by=who, principal=target, ends_at=body.moment()
+                role_of(role_id).id,
+                by=who,
+                principal=target,
+                ends_at=body.moment(),
+                unused_days=body.unused_days,
             )
 
         made = perform(
@@ -482,7 +486,11 @@ def routes(api: APIRouter, core: Core) -> None:
             core,
             who,
             MANAGE,
-            checked(lambda: core.roles.set_end(assignment_id, body.moment(), by=who)),
+            checked(
+                lambda: core.roles.set_end(
+                    assignment_id, body.moment(), by=who, unused_days=body.unused_days
+                )
+            ),
             scope=f"role:{found.role}" if found else None,
             detail=detail,
         )

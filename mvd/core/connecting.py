@@ -78,17 +78,28 @@ def connect_new(
         strict = strictest([strict, _may_give_rights(core, who, name, first)])
 
     def run() -> Made:
-        until = gets_end.moment()
+        gets = End(ends_at=gets_end.moment(), unused_days=gets_end.unused_days)
+        until, unused = gets.ends_at, gets.unused_days
         try:
             if first is None:
                 entity, key = core.roles.connect_alone(name, by=who, days=days, via=via, sort=sort)
                 assignment = ""
             else:
                 entity, given, key = core.roles.connect(
-                    first, name, by=who, days=days, via=via, sort=sort, role_ends_at=until
+                    first,
+                    name,
+                    by=who,
+                    days=days,
+                    via=via,
+                    sort=sort,
+                    role_ends_at=until,
+                    role_unused_days=unused,
                 )
                 assignment = given.id
-            more = [core.roles.assign(r, by=who, principal=entity, ends_at=until).id for r in also]
+            more = [
+                core.roles.assign(r, by=who, principal=entity, ends_at=until, unused_days=unused).id
+                for r in also
+            ]
             for one in grants:
                 right = core.permissions.grant(
                     entity,
@@ -99,6 +110,8 @@ def connect_new(
                     mode=one.mode,
                     ends_at=until.isoformat() if until else None,
                 )
+                if unused is not None:
+                    core.permissions.stop_unused(right, unused)
                 # One entry each: together they do not fit in the line of the connection.
                 core.audit.append(
                     who.actor, GRANT, f"principal:{entity.id} grant={right.id} {one}"[:900], "ok"

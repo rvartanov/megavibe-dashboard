@@ -216,11 +216,11 @@ function connectionsPart(ctx, agent, clients, tokens, may, me) {
   const line = (title, facts, buttons) => `<li class="mvd-route"><span class="mvd-route__body"><strong>${esc(title)}</strong>
     <span class="ds-muted">${esc(facts.filter(Boolean).join(" · "))}</span></span><span class="mvd-route__actions">${buttons}</span></li>`;
   const made = (d) => t("agents.connection.made", { date: formatDay(d) });
-  const until = (k) => untilText(ctx, { ends_at: k.expires_at, ended: past(k) }) || t("ends.never");
+  const until = (k) => untilText(ctx, { ...k, ends_at: k.expires_at, ended: past(k) }) || t("ends.never");
   const clientRows = clients.map((c) => line(
     t("agents.connection.oauth", { client: c.client || t("agents.connection.unknown_client") }),
     [c.host, c.role ? t("agents.connection.as", { role: roleShown(c.role) }) : "", made(c.created_at), until(c), c.used ? "" : t("agents.connection.never_used"), c.live || c.ended ? "" : t("agents.connection.not_live")],
-    (agent.active && may(MANAGE) && mine ? changeEnd(ctx, `oauth/connections/${encodeURIComponent(c.id)}`, c.client || t("agents.connection.unknown_client"), c.ended, { start: "quarter" }) : "") + (may("core.token.revoke")
+    (agent.active && may(MANAGE) && mine ? changeEnd(ctx, `oauth/connections/${encodeURIComponent(c.id)}`, c.client || t("agents.connection.unknown_client"), c.ended, { start: "quarter", unused: c.unused_days }) : "") + (may("core.token.revoke")
       ? confirmPart(ctx, { label: t("agents.connection.end"), named: t("agents.connection.end_named", { name: c.client }), text: t("agents.connection.end_text"), attr: `data-end-client="${esc(c.id)}"` })
       : ""),
   ));
@@ -228,11 +228,11 @@ function connectionsPart(ctx, agent, clients, tokens, may, me) {
     const role = roleOf(k.assignment);
     const mayGive = agent.active && agent.sort !== "machine" && !k.replaced_by && (role ? may(MANAGE) && mine : !k.assignment && may("core.token.issue"));
     const end = mayGive
-      ? changeEnd(ctx, `tokens/${encodeURIComponent(k.id)}`, role ? roleShown(role) : k.label, past(k), { start: k.via === "url" ? "month" : "quarter", never: k.via !== "url" })
+      ? changeEnd(ctx, `tokens/${encodeURIComponent(k.id)}`, role ? roleShown(role) : k.label, past(k), { start: k.via === "url" ? "month" : "quarter", never: k.via !== "url", unused: k.unused_days })
       : "";
     const renew = mayGive && !past(k)
       ? `<details class="mvd-confirm-step"><summary aria-label="${esc(role ? t("agents.connection.renew_named", { role: roleShown(role) }) : t("agents.connection.replace_named", { name: k.label }))}">${esc(t("agents.connection.renew"))}</summary><form class="mvd-route-form" data-renew="${esc(role ? `estate/assignments/${encodeURIComponent(k.assignment)}/token` : `tokens/${encodeURIComponent(k.id)}/replace`)}" data-role="${esc(role || "")}">
-        ${endField(ctx, { label: "ends.key", start: k.via === "url" ? "month" : "quarter", never: k.via !== "url" })}
+        ${endField(ctx, { label: "ends.key", start: k.via === "url" ? "month" : "quarter", never: k.via !== "url", unused: k.unused_days })}
         <label class="ds-field"><span class="ds-label">${esc(t("agents.connection.grace"))}</span><select class="ds-select" name="grace"><option value="24">${esc(t("agents.connection.grace_day"))}</option><option value="0">${esc(t("agents.connection.grace_now"))}</option></select></label>
         <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("agents.connection.renew"))}</button></div></form></details>`
       : "";

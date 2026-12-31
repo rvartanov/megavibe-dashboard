@@ -43,7 +43,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 
-from mvd.core import ends, given
+from mvd.core import ends, given, idle
 from mvd.core.actions import (
     RETIRED,
     Action,
@@ -537,7 +537,8 @@ class Permissions:
         note: str = "",
     ) -> Grant:
         """Give a principal a role template or an action pattern, optionally limited
-        to ``scope``, with ``excluded`` sub-scopes it does not reach and until ``ends_at``."""
+        to ``scope``, with ``excluded`` sub-scopes it does not reach and until ``ends_at``.
+        :meth:`set_end` can let it also stop after days without use."""
         until = _end(ends_at)
         note = note.strip()
         if len(note) > ends.MAX_NOTE:
@@ -608,6 +609,7 @@ class Permissions:
                 conn, str(row[0]), [g for g in self.grants_of(str(row[0])) if g.id == grant_id]
             )
             conn.execute("UPDATE grant_entry SET adds_up = 1 WHERE id = ?", (grant_id,))
+            idle.move(conn, idle.due(conn, str(row[0]), [grant_id]))
             given.record(conn, grant_id)
         return True
 
@@ -623,7 +625,55 @@ class Permissions:
         ):
             raise GrantError("a standing order never widens a principal its agent made")
 
-    def set_end(self, grant_id: str, ends_at: str | None, *, by: Principal) -> Grant | None:
+    def stop_unused(self, grant: Grant, days: int) -> Grant:
+        """Let a right that was given just now also stop after ``days`` without use."""
+        with self._store.unit() as conn:
+            self._check_stops_unused(conn, grant.principal)
+            guard = self.guard(conn)
+            until = idle.keep(conn, "right", grant.id, grant.principal, grant.ends_at, days)
+            conn.execute("UPDATE grant_entry SET ends_at = ? WHERE id = ?", (until, grant.id))
+            guard()
+        return replace(grant, ends_at=until)
+
+    def used(
+        self, principal: Principal, action: str, scope: str | None = None
+    ) -> Callable[[], None] | None:
+        """What ``principal`` uses with an action it may do now, from everything that stops
+        without use (ADR 0028 decision 27): called after the action succeeded, it moves the ends.
+        None when there is nothing of that kind."""
+        with self._store.reading() as conn:
+            if not idle.of(conn, principal.id):
+                return None
+        because = self.answers(principal)(action, scope).because
+        roles = {g.holder.id for g in because if isinstance(g, HolderGrant)}
+        subjects = {g.id for g in because if isinstance(g, Grant)}
+        with self._store.reading() as conn:
+            subjects |= {a for a, role, _ in direct_roles(conn, principal.id) if role in roles}
+        if principal.token is not None:
+            subjects.add(principal.token)
+
+        def moved() -> None:
+            with self._store.reading() as conn:
+                moves = idle.due(conn, principal.id, subjects)
+            if moves:
+                with self._store.quiet() as conn:
+                    idle.move(conn, moves)
+
+        return moved
+
+    @staticmethod
+    def _check_stops_unused(conn: sqlite3.Connection, who: str) -> None:
+        if idle.stays(conn, who):
+            raise GrantError(idle.STAYS)
+
+    def set_end(
+        self,
+        grant_id: str,
+        ends_at: str | None,
+        *,
+        by: Principal,
+        unused_days: int | None = None,
+    ) -> Grant | None:
         """Let a single right end at another moment, or (None) not at all: also one that ended
         already. Longer is checked as giving it now (ADR 0028 decision 29). None when there is
         no such right."""
@@ -638,12 +688,16 @@ class Permissions:
                 raise GrantError("nobody changes how long they have a right themselves")
             if self._from_the_start(conn, found):
                 raise GrantError("the right of the first administrator has no end")
-            longer = ends.outlasts(until, found.ends_at)
+            rule = idle.of(conn, found.principal).get(grant_id)
+            longer = idle.longer(found.ends_at, rule, until, unused_days)
+            if unused_days is not None:
+                self._check_stops_unused(conn, found.principal)
             if longer:
                 self._check_receiver(conn, found.principal, by)
                 asked = self._check_request(found.role, found.pattern, found.scope)
                 self._check_holds(by, asked, found.scope, found.mode, found.excluded, until=until)
             guard = self.guard(conn)
+            until = idle.keep(conn, "right", grant_id, found.principal, until, unused_days)
             conn.execute("UPDATE grant_entry SET ends_at = ? WHERE id = ?", (until, grant_id))
             guard()
             given.record(conn, grant_id, changed=not longer)
@@ -703,13 +757,12 @@ class Permissions:
                     by, [replace(found, mode=Mode.FREE)]
                 ):
                     raise GrantError("you cannot loosen what you do not hold freely")
-            return (
-                conn.execute(
-                    f"DELETE FROM {table} WHERE id = ?",  # noqa: S608 (fixed table name)
-                    (grant_id,),
-                ).rowcount
-                > 0
-            )
+            gone = conn.execute(
+                f"DELETE FROM {table} WHERE id = ?",  # noqa: S608 (fixed table name)
+                (grant_id,),
+            ).rowcount
+            idle.forget(conn)
+            return gone > 0
 
     def _changeable(self, grant_id: str, by: Principal) -> Grant | HolderGrant | None:
         """The grant, when ``by`` may change it at all; None when it does not exist."""
@@ -1236,35 +1289,43 @@ class Permissions:
         found: dict[tuple[str, str, str], str] = {}
         for (who,) in some:
             has = self._with_ends(conn, str(who))
+            most = self._with_ends(conn, str(who), most=True)
             for strict, end in has.values():
                 if end is None or strict.mode is Mode.FREE:
                     continue
                 found |= {
                     (str(who), strict.id, other.id): end
-                    for other, last in has.values()
+                    for other, last in most.values()
                     if ends.outlasts(last, end) and self._holds_back(strict, other)
                 }
         return found
 
     def _with_ends(
-        self, conn: sqlite3.Connection, who: str
+        self, conn: sqlite3.Connection, who: str, *, most: bool = False
     ) -> dict[str, tuple[Grant | HolderGrant, str | None]]:
-        """Everything somebody has, each with the last moment it is there."""
+        """Everything somebody has, each with the last moment it is there when nobody uses it;
+        with ``most``, when it is used all the time."""
+        rules = idle.of(conn, who) if most else {}
+
+        def last(subject: str, end: str | None) -> str | None:
+            return rules[subject].last if subject in rules else end
+
         found: dict[str, tuple[Grant | HolderGrant, str | None]] = {
-            g.id: (g, g.ends_at) for g in self.grants_of(who)
+            g.id: (g, last(g.id, g.ends_at)) for g in self.grants_of(who)
         }
         groups = principal_groups(conn, who)
         for group in groups:
             found |= {g.id: (g, None) for g in self.holder_grants(Holder("group", group))}
         marks = ",".join("?" * len(groups))
         rows = conn.execute(
-            "SELECT role, ends_at FROM assignment WHERE ended_at IS NULL"  # noqa: S608 (placeholders only)
+            "SELECT role, ends_at, id FROM assignment WHERE ended_at IS NULL"  # noqa: S608 (placeholders only)
             f" AND (principal = ? OR grp IN ({marks}))",
             (who, *groups),
         ).fetchall()
-        for role, end in rows:
+        for role, end, given_by in rows:
             if ends.passed(end):
                 continue
+            end = last(str(given_by), end)
             for g in self.holder_grants(Holder("role", str(role))):
                 known = found.get(g.id)
                 if known is None or ends.outlasts(end, known[1]):

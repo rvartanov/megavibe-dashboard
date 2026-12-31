@@ -15,6 +15,8 @@ class End(BaseModel):
     hours: int | None = Field(default=None, ge=1, le=24)
     days: int | None = Field(default=None, ge=1, le=3650)
     ends_at: datetime | None = None
+    # Beside that end: it also stops after this many days without use (decision 27).
+    unused_days: int | None = Field(default=None, ge=1, le=365)
 
     @model_validator(mode="after")
     def _one(self) -> End:
@@ -28,10 +30,15 @@ class End(BaseModel):
 
     def __str__(self) -> str:
         """For the log, and for who approves it."""
-        if self.hours is None and self.days is None and self.ends_at is None:
-            return "never"
-        said = {"hours": self.hours, "days": self.days, "at": self.ends_at and self.until()}
-        return " ".join(f"{k}={v}" for k, v in said.items() if v is not None)
+        end = "never"
+        if not self.open():
+            said = {"hours": self.hours, "days": self.days, "at": self.ends_at and self.until()}
+            end = " ".join(f"{k}={v}" for k, v in said.items() if v is not None)
+        return end if self.unused_days is None else f"{end} unused={self.unused_days}"
+
+    def open(self) -> bool:
+        """No end was chosen."""
+        return self.hours is None and self.days is None and self.ends_at is None
 
     def moment(self) -> datetime | None:
         """When it ends; None for never."""
@@ -47,19 +54,18 @@ class KeyEnd(End):
 
     @model_validator(mode="after")
     def _said(self) -> KeyEnd:
-        if self.no_end and super().__str__() != "never":
+        if self.no_end and not self.open():
             raise ValueError("choose one end: hours, days or a moment")
         return self
 
     def __str__(self) -> str:
         said = super().__str__()
-        return "usual" if said == "never" and not self.no_end else said
+        return said if self.no_end or not self.open() else said.replace("never", "usual", 1)
 
     def over(self, usual: int) -> End:
         """What was chosen, or ``usual`` days."""
-        if str(self) == "usual":
-            return End(days=usual)
-        return End(hours=self.hours, days=self.days, ends_at=self.ends_at)
+        days = usual if self.open() and not self.no_end else self.days
+        return End(hours=self.hours, days=days, ends_at=self.ends_at, unused_days=self.unused_days)
 
 
 def stored(moment: datetime | None) -> str | None:

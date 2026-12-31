@@ -188,6 +188,7 @@ def _clear(conn: sqlite3.Connection, agent: str, by: Principal) -> None:
         " AND assignment IN (SELECT id FROM assignment WHERE principal = :id)",
         "UPDATE assignment SET ended_at = :now WHERE principal = :id AND ended_at IS NULL",
         "DELETE FROM grant_entry WHERE principal = :id",
+        "DELETE FROM idle WHERE who = :id",
         "DELETE FROM group_member WHERE principal = :id",
         "UPDATE principal SET connection_of = NULL WHERE connection_of = :id",
         "UPDATE approval SET status = 'rejected', decided_by = :actor, decider = :by,"

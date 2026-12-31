@@ -62,6 +62,7 @@ from mvd.core.identity import (
     Principal,
     Restriction,
 )
+from mvd.core.idle import shown
 from mvd.core.language import language_of
 from mvd.core.letter import Mail, render_html
 from mvd.core.notices import Notices
@@ -1551,15 +1552,24 @@ def router(core: Core) -> APIRouter:
 
     @api.get("/principals/{principal_id}/tokens")
     def tokens(principal_id: str, who: CallerDep) -> list[dict[str, Any]]:
-        # ``passkey``: the token behind a passkey, which goes with the passkey itself.
+        def run() -> list[dict[str, Any]]:
+            owner = target_of(principal_id).id
+            rules = core.identities.unused(owner)
+            # ``passkey``: the token behind a passkey, which goes with the passkey itself.
+            return [
+                {
+                    **t,
+                    "passkey": core.passkeys.owns_token(str(t["id"])),
+                    **shown(rules, str(t["id"])),
+                }
+                for t in core.identities.tokens(owner)
+            ]
+
         return perform(
             core,
             who,
             "core.principal.read",
-            lambda: [
-                {**t, "passkey": core.passkeys.owns_token(str(t["id"]))}
-                for t in core.identities.tokens(target_of(principal_id).id)
-            ],
+            run,
             scope=f"principal:{principal_id}",
         )
 
@@ -1737,7 +1747,8 @@ def router(core: Core) -> APIRouter:
             lambda: core.permissions.grants_of(target_of(principal_id).id, ended=True),
             scope=f"principal:{principal_id}",
         )
-        return [{**g.__dict__, "ended": passed(g.ends_at)} for g in found]
+        rules = core.identities.unused(found[0].principal) if found else {}
+        return [{**g.__dict__, "ended": passed(g.ends_at), **shown(rules, g.id)} for g in found]
 
     @api.post("/principals/{principal_id}/grants", status_code=201)
     def add_grant(
@@ -1747,7 +1758,7 @@ def router(core: Core) -> APIRouter:
 
         def run() -> Grant:
             try:
-                return core.permissions.grant(
+                given_ = core.permissions.grant(
                     target_of(principal_id),
                     by=who,
                     role=body.role,
@@ -1757,6 +1768,9 @@ def router(core: Core) -> APIRouter:
                     ends_at=body.until(),
                     note=body.note,
                 )
+                if body.unused_days is None:
+                    return given_
+                return core.permissions.stop_unused(given_, body.unused_days)
             except GrantError as exc:
                 raise bad_request(exc) from None
 
@@ -1816,7 +1830,9 @@ def router(core: Core) -> APIRouter:
 
         def run() -> Grant | None:
             try:
-                return core.permissions.set_end(grant_id, body.until(), by=who)
+                return core.permissions.set_end(
+                    grant_id, body.until(), by=who, unused_days=body.unused_days
+                )
             except GrantError as exc:
                 raise bad_request(exc) from None
 

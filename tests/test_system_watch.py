@@ -15,6 +15,7 @@ from mvd.app import build_core, create_app
 from mvd.cli import main
 from mvd.concierge.cases import Cases
 from mvd.core.context import Core
+from mvd.core.ends import End
 from mvd.core.identity import Kind
 from mvd.system.machines import Machines
 from mvd.system.watch import watch
@@ -269,14 +270,14 @@ def test_an_agent_token_close_to_its_end_opens_a_case_until_renewed(
     core, _ = world
     seen(core, timedelta(minutes=1))
     agent = core.identities.add("agent-a", Kind.AGENT)
-    core.identities.issue_token(agent.id, "t", 5)
-    real_now = datetime.now(UTC)
+    token_id, _ = core.identities.issue_token(agent.id, "t", 30)
+    real_now = datetime.now(UTC) + timedelta(days=25)
     watch(core, now=real_now)
-    assert ("core.token", "agent:agent-a") in open_cases(core)
-    # A token valid for longer (as after a renewal) clears the case.
-    core.identities.issue_token(agent.id, "t2", 60)
+    assert ("core.ending", "agent:agent-a") in open_cases(core)
+    # An end further away (as after an extension) clears the case.
+    core.identities.set_token_end(token_id, End(days=60))
     watch(core, now=real_now)
-    assert ("core.token", "agent:agent-a") not in open_cases(core)
+    assert ("core.ending", "agent:agent-a") not in open_cases(core)
 
 
 def test_a_token_case_closes_when_the_agent_is_blocked_or_its_token_revoked(
@@ -284,20 +285,35 @@ def test_a_token_case_closes_when_the_agent_is_blocked_or_its_token_revoked(
 ) -> None:
     core, _ = world
     seen(core, timedelta(minutes=1))
-    real_now = datetime.now(UTC)
+    real_now = datetime.now(UTC) + timedelta(days=25)
     blocked = core.identities.add("agent-a", Kind.AGENT)
-    core.identities.issue_token(blocked.id, "t", 5)
+    core.identities.issue_token(blocked.id, "t", 30)
     revoked = core.identities.add("agent-b", Kind.AGENT)
-    token_id, _ = core.identities.issue_token(revoked.id, "t", 5)
+    token_id, _ = core.identities.issue_token(revoked.id, "t", 30)
     watch(core, now=real_now)
-    assert {("core.token", "agent:agent-a"), ("core.token", "agent:agent-b")} <= set(
+    assert {("core.ending", "agent:agent-a"), ("core.ending", "agent:agent-b")} <= set(
         open_cases(core)
     )
     core.identities.set_active(blocked.id, False)
     core.identities.revoke_token(token_id)
     watch(core, now=real_now)
-    assert ("core.token", "agent:agent-a") not in open_cases(core)
-    assert ("core.token", "agent:agent-b") not in open_cases(core)
+    assert ("core.ending", "agent:agent-a") not in open_cases(core)
+    assert ("core.ending", "agent:agent-b") not in open_cases(core)
+
+
+def test_the_key_of_a_machine_has_a_case_of_its_own(world: tuple[Core, TestClient]) -> None:
+    core, _ = world
+    machine = core.identities.by_name("machine.server-a")
+    assert machine is not None
+    for info in core.identities.tokens(machine.id):
+        core.identities.revoke_token(str(info["id"]))
+    core.identities.issue_token(machine.id, "t", 5)
+    watch(core)
+    assert ("core.token", "agent:machine.server-a") in open_cases(core)
+    assert ("core.ending", "agent:machine.server-a") not in open_cases(core)
+    core.identities.issue_token(machine.id, "t2", 60)
+    watch(core)
+    assert ("core.token", "agent:machine.server-a") not in open_cases(core)
 
 
 def test_a_round_tells_which_machines_are_paused_and_which_have_nothing_new(

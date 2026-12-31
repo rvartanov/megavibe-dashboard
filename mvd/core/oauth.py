@@ -36,6 +36,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode, urlsplit
 
+from mvd.core import idle
 from mvd.core.ends import End
 from mvd.core.identity import (
     Identities,
@@ -711,6 +712,8 @@ class OAuth:
                     utc_now(),
                 ),
             )
+            if isinstance(days, End) and days.unused_days is not None:
+                self._stops_unused(conn, grant_id, entity.id, _grant_end(days), days.unused_days)
             conn.execute(
                 "INSERT INTO oauth_code (hash, grant_id, client, redirect_uri, challenge,"
                 " expires_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -847,13 +850,27 @@ class OAuth:
         disconnected."""
         until = _grant_end(end)
         with self._store.unit() as conn:
-            changed = conn.execute(
-                "UPDATE oauth_grant SET expires_at = ? WHERE id = ? AND revoked_at IS NULL",
-                (until, connection_id),
-            ).rowcount
-        if not changed:
-            raise OAuthError("invalid_request", "no open connection", 404)
-        return None if until == NO_END else until
+            row = conn.execute(
+                "SELECT principal FROM oauth_grant WHERE id = ? AND revoked_at IS NULL",
+                (connection_id,),
+            ).fetchone()
+            if row is None:
+                raise OAuthError("invalid_request", "no open connection", 404)
+            return self._stops_unused(conn, connection_id, str(row[0]), until, end.unused_days)
+
+    @staticmethod
+    def _stops_unused(
+        conn: sqlite3.Connection, grant_id: str, who: str, last: str, days: int | None
+    ) -> str | None:
+        """Store how long a connection lasts and whether it stops without use; the end it has
+        now."""
+        if days is not None and idle.stays(conn, who):
+            raise OAuthError("invalid_request", idle.STAYS)
+        until = idle.keep(conn, "app", grant_id, who, None if last == NO_END else last, days)
+        conn.execute(
+            "UPDATE oauth_grant SET expires_at = ? WHERE id = ?", (until or NO_END, grant_id)
+        )
+        return until
 
     def connections(
         self, principal_id: str | None = None, *, ended: bool = False

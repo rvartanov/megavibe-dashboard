@@ -17,6 +17,8 @@ authority and mode, and the proposal is used in the action's transaction.
 
 from __future__ import annotations
 
+import contextlib
+import sqlite3
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TypeVar
@@ -253,8 +255,14 @@ class Core:
             self.audit.append(principal.actor, action, target, "denied")
             raise Forbidden(action, scope)
         self.refuse_lapsed(principal, action, scope, target)
+        in_use = self.permissions.used(principal, action, scope)
         if not registered.audited:
-            return run()
+            result = run()
+            if in_use is not None:
+                # A read never fails for this; the next use writes it down.
+                with contextlib.suppress(sqlite3.OperationalError):
+                    in_use()
+            return result
         needs_approval = mode is Mode.APPROVE and not (context and key in context.cleared)
         if on_behalf and needs_approval:
             mode = None  # a proposal never runs in mode ``approve``
@@ -307,6 +315,8 @@ class Core:
                         (utc_now(), principal.actor, action, done[:900]),
                     )
                 self.audit.append(principal.actor, action, done, "ok")
+                if in_use is not None:
+                    in_use()
         except Forbidden:
             self.audit.append(principal.actor, action, target, "denied")
             raise

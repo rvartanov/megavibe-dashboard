@@ -304,6 +304,11 @@ you choose, or no end. A single right can have a note that says why it is there.
 - **A key or sign-in lasts 90 days and a secret address 30 when you choose nothing**, a key ten years at most and an address one year, and an address always has an end. One that ran out works again after you
   extend it; one that was revoked or replaced never does. An app may ask you to sign in again anyway: some throw their sign-in away once it was refused.
 - **A key that renews itself keeps its end** ([Renewing an agent's token](agent-identity.md#renewing-an-agents-token)). A shorter end also holds for a key it replaced that still works for a while.
+- **Each can also stop after a number of days without use**; nothing does unless you choose it. Use is an action that succeeded and that this right, role or way in was needed for: signing in or
+  asking for the list of tools is none. When several give the same, it counts for each. The days start when you give it and again with each use, and never go past the end you chose. The page shows
+  the day it stops as things are now. Nothing of a machine or of MVD's own agent stops this way. What an AI does for somebody else counts as use of what it has itself, not of what that person has. Do not choose it for a job that runs once a year: it would fail at the moment it is needed.
+- **MVD tells it once beforehand**: a week before, or a day before when it lasts less than two weeks, and nothing for what lasts a day or less. That is a case of the Concierge
+  ([cases](domains/concierge.md)), one per person or agent for everything of it that stops then; it closes when the end moves or has passed.
 - The rights inside a role have no end of their own: the role ends for whoever has it.
 - **Extending a role that ended brings back what hung on it:** its keys and sign-ins of an app, and a standing order for it until the end of the order itself. End an order that should not come back.
 - The end of a role that a group has does not change: end it and give it to the group again.
@@ -311,7 +316,7 @@ you choose, or no end. A single right can have a note that says why it is there.
 
 On the API: `hours`, `days` or `ends_at` with `POST /api/core/principals/{id}/grants` (also `note`) and `POST /api/core/estate/roles/{id}/assignments`, none for no end; and the same body with
 `PUT /api/core/grants/{id}/end`, `PUT /api/core/estate/assignments/{id}/end`, `PUT /api/core/tokens/{id}/end` and `PUT /api/core/oauth/connections/{id}/end` for what is there already.
-A new or renewed key takes the same three, and `no_end` for none, because there nothing said is the usual time. `gets_end` holds the end of what somebody gets while connecting.
+A new or renewed key takes the same three, and `no_end` for none, because there nothing said is the usual time. `unused_days` (1 to 365) goes with any of them. `gets_end` holds the end of what somebody gets while connecting.
 
 ## A public entrance for agents, a private consent page
 

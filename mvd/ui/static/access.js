@@ -343,7 +343,7 @@ export function roleRows(ctx, who, { can, asleep = [], endText }) {
     const facts = [r.group ? t("access.role.through_group") : "", untilText(ctx, r)].filter(Boolean).join(" · ");
     const mine = can && !r.group;
     const end = mine
-      ? changeEnd(ctx, `estate/assignments/${r.assignment}`, name, r.ended) + confirmPart(ctx, { label: t("agents.role.end"), named: t("agents.role.end_named", { name }), text: t(endText, { name }), attr: `data-end-role="${esc(r.assignment)}"` })
+      ? changeEnd(ctx, `estate/assignments/${r.assignment}`, name, r.ended, { unused: r.unused_days }) + confirmPart(ctx, { label: t("agents.role.end"), named: t("agents.role.end_named", { name }), text: t(endText, { name }), attr: `data-end-role="${esc(r.assignment)}"` })
       : "";
     return `<li class="mvd-route"><span class="mvd-route__body"><a href="#/roles/${esc(r.id)}"><strong>${esc(name)}</strong></a>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${asleep.some((a) => a.assignment === r.assignment) ? sleeping(ctx, mine ? `estate/assignments/${r.assignment}` : "", name) : ""}${end}</li>`;
   };
@@ -368,7 +368,7 @@ function rightRow(ctx, grant, rights, can, asleep = []) {
   const remove = can
     ? confirmPart(ctx, { label: t("access.right.remove"), named: t("access.right.remove_named", { name: what }), text: t(grant.mode === "free" ? "access.right.remove_text" : "access.right.remove_stricter"), attr: `data-remove-grant="${esc(grant.id)}"` })
     : "";
-  return `<li class="mvd-right"><span class="mvd-route__body"><strong>${esc(what)}</strong>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${mode}${can && grant.id.startsWith("g_") ? changeEnd(ctx, `grants/${grant.id}`, what, grant.ended) : ""}${asleep.includes(grant.id) ? sleeping(ctx, can ? `grants/${grant.id}` : "", what) : ""}${remove}</li>`;
+  return `<li class="mvd-right"><span class="mvd-route__body"><strong>${esc(what)}</strong>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${mode}${can && grant.id.startsWith("g_") ? changeEnd(ctx, `grants/${grant.id}`, what, grant.ended, { unused: grant.unused_days }) : ""}${asleep.includes(grant.id) ? sleeping(ctx, can ? `grants/${grant.id}` : "", what) : ""}${remove}</li>`;
 }
 
 // Rights to read only, without the templates and actions to choose from.
