@@ -26,6 +26,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
+from mvd.core.ends import End, stored
 from mvd.core.i18n import LANGUAGES, catalogue
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
@@ -286,6 +287,7 @@ SCHEMA = Schema(
 VIAS = ("bearer", "url")
 # A machine's own agent signs in under this name (``mvd.system.machines.principal_name``).
 MACHINE = "machine."
+FOR_MACHINES = "a name that starts with machine. is for a machine that MVD manages"
 
 
 class Kind(StrEnum):
@@ -452,6 +454,27 @@ def lifetime(days: int | None, via: str) -> int:
     return days or (ADDRESS_DAYS if via == "url" else DEFAULT_TOKEN_DAYS)
 
 
+def key_end(days: int | End, via: str) -> datetime | None:
+    """When a key or a secret address stops that gets this end now; None for never."""
+    most = MAX_ADDRESS_DAYS if via == "url" else MAX_TOKEN_DAYS
+    if isinstance(days, int):
+        if not 1 <= days <= most:
+            raise IdentityError(f"a token lasts between 1 and {most} days")
+        days = End(days=days)
+    moment = days.moment()
+    if moment is None:
+        if via == "url":
+            raise IdentityError("a secret address always has an end")
+        return None
+    try:
+        stored(moment)
+    except ValueError as exc:
+        raise IdentityError(str(exc)) from None
+    if moment > datetime.now(UTC) + timedelta(days=most):
+        raise IdentityError(f"a token lasts between 1 and {most} days")
+    return moment
+
+
 def new_token() -> str:
     return TOKEN_PREFIX + secrets.token_urlsafe(32)
 
@@ -549,12 +572,16 @@ class Identities:
         created_by: str | None = None,
         sort: Sort | None = None,
         beside_role: bool = False,
+        machine: bool = False,
     ) -> Principal:
         """A new principal. ``created_by`` is the id of the principal who made it. A name is
         used once over everybody and every role (ADR 0028 decision 2); with ``beside_role`` a
-        role may have it too: for MVD's own agent and for names that an import brings."""
+        role may have it too: for MVD's own agent and for names that an import brings. A name
+        that starts with ``machine.`` is only for a ``machine`` that enrols here."""
         if not NAME.fullmatch(name):
             raise IdentityError(f"invalid name: {name!r}")
+        if created_by is not None and not machine and name.startswith(MACHINE):
+            raise IdentityError(FOR_MACHINES)
         principal = Principal("p_" + secrets.token_hex(8), name, kind, True)
         try:
             with self._store.transaction() as conn:
@@ -577,6 +604,8 @@ class Identities:
 
     def check_free(self, name: str) -> None:
         """Raise when a new agent cannot have this name (:meth:`add`)."""
+        if name.startswith(MACHINE):
+            raise IdentityError(FOR_MACHINES)
         with self._store.reading() as conn:
             shown = [*self._displayed(conn).values(), *role_names(conn)]
         if self.by_name(name) is not None or any(same_name(name, other) for other in shown):
@@ -730,20 +759,18 @@ class Identities:
         self,
         principal_id: str,
         label: str,
-        days: int = DEFAULT_TOKEN_DAYS,
+        days: int | End = DEFAULT_TOKEN_DAYS,
         restriction: Restriction | None = None,
         assignment: str | None = None,
         via: str = "bearer",
     ) -> tuple[str, str]:
         """A new token for an active principal: ``(token_id, token)``.
 
-        The token is returned once and never stored. Tokens always expire.
+        The token is returned once and never stored. ``days``: how many, or another end.
         With ``assignment`` the token acts as that assignment's role only; the
         assignment must currently give the principal its role.
         """
-        most = MAX_ADDRESS_DAYS if via == "url" else MAX_TOKEN_DAYS
-        if not 1 <= days <= most:
-            raise IdentityError(f"a token lasts between 1 and {most} days")
+        expires = key_end(days, via)
         principal = self.get(principal_id)
         if principal is None or not principal.active:
             raise IdentityError("tokens are only issued to active principals")
@@ -752,7 +779,6 @@ class Identities:
                 if live_assignment(conn, assignment, principal_id) is None:
                     raise IdentityError("the assignment does not give this principal a role")
         token = new_token()
-        expires = datetime.now(UTC) + timedelta(days=days)
         token_id = self.import_token_hash(
             principal_id,
             token_hash(token),
@@ -845,14 +871,15 @@ class Identities:
         token_id: str,
         *,
         grace: timedelta,
-        days: int | None = None,
+        days: int | End | None = None,
         without_role: bool = False,
-    ) -> tuple[str, str, datetime]:
+    ) -> tuple[str, str, datetime | None]:
         """Renew a valid token: ``(new_id, new_token, new_expiry)``.
 
         The new token keeps everything that decides what the old one could do: its
         principal, restriction, assignment and how it is presented, and its label. It lasts
-        ``days`` (default: as long as the old one was issued for). The old token stops
+        ``days``. Without that it keeps the end of the old one (ADR 0028 decision 29), or an end
+        would mean nothing; a machine's lasts as long again. The old token stops
         after ``grace`` (zero stops it now), so an agent can switch over without a gap. A
         revoked or expired token, a blocked principal or an ended assignment renews nothing,
         and neither does one that was replaced before: it may have leaked. One transaction:
@@ -864,7 +891,7 @@ class Identities:
         with self._store.transaction() as conn:
             row = conn.execute(
                 "SELECT p.id, p.name, p.kind, p.active, t.hash, t.expires_at, t.revoked_at, t.id,"
-                " t.patterns, t.scope, t.assignment, t.also, t.label, t.via, t.created_at"
+                " t.patterns, t.scope, t.assignment, t.also, t.label, t.via"
                 " FROM token t JOIN principal p ON p.id = t.principal WHERE t.id = ?",
                 (token_id,),
             ).fetchone()
@@ -874,16 +901,7 @@ class Identities:
                 # A key without a role never makes its own successor; a person replaces it.
                 raise IdentityError("only the token of a role connection can be renewed")
             old_expires = datetime.fromisoformat(str(row[5])) if row[5] is not None else None
-            if days is None:
-                lifetime = (
-                    old_expires - datetime.fromisoformat(str(row[14]))
-                    if old_expires is not None
-                    else timedelta(days=DEFAULT_TOKEN_DAYS)
-                )
-                days = max(1, min(MAX_TOKEN_DAYS, round(lifetime / timedelta(days=1))))
-            most = MAX_ADDRESS_DAYS if str(row[13]) == "url" else MAX_TOKEN_DAYS
-            if not 1 <= days <= most:
-                raise IdentityError(f"a token lasts between 1 and {most} days")
+            expires = old_expires if days is None else key_end(days, str(row[13]))
             # Mark the old token first: a second renewal of it is refused (the conditional
             # update makes the check and the change one step).
             stop = now + grace
@@ -898,7 +916,6 @@ class Identities:
             if not changed:
                 raise IdentityError("this token was already renewed or revoked")
             token = new_token()
-            expires = now + timedelta(days=days)
             conn.execute(
                 "INSERT INTO token (id, principal, hash, label, created_at, expires_at,"
                 " revoked_at, patterns, scope, assignment, also, via)"
@@ -909,7 +926,7 @@ class Identities:
                     token_hash(token),
                     str(row[12]),
                     utc_now(),
-                    expires.isoformat(timespec="seconds"),
+                    expires.isoformat(timespec="seconds") if expires is not None else None,
                     row[8],
                     row[9],
                     row[10],
@@ -919,16 +936,45 @@ class Identities:
             )
         return new_id, token, expires
 
+    def set_token_end(self, token_id: str, end: End) -> datetime | None:
+        """Let a key or a secret address end at another moment, also one that ended. Never one
+        that was revoked or replaced: it may have leaked."""
+        with self._store.unit() as conn:
+            row = conn.execute(
+                "SELECT via FROM token WHERE id = ? AND revoked_at IS NULL AND replaced_by IS NULL",
+                (token_id,),
+            ).fetchone()
+            if row is None:
+                raise IdentityError("this token was already renewed or revoked")
+            expires = key_end(end, str(row[0]))
+            conn.execute(
+                "UPDATE token SET expires_at = ? WHERE id = ?", (stored(expires), token_id)
+            )
+            # What it replaced may still work for a while: never past this end.
+            old = conn.execute("SELECT id FROM token WHERE replaced_by = ?", (token_id,)).fetchone()
+            while old is not None and expires is not None:
+                conn.execute(
+                    "UPDATE token SET expires_at = min(expires_at, ?) WHERE id = ?",
+                    (stored(expires), str(old[0])),
+                )
+                old = conn.execute(
+                    "SELECT id FROM token WHERE replaced_by = ?", (str(old[0]),)
+                ).fetchone()
+        return expires
+
     def agent_token_ends(self) -> list[tuple[str, str, datetime]]:
         """For every active agent with a token that was not revoked: ``(principal id, name,
         end)``, where end is the latest expiry among those tokens (in the past when they all
-        ran out). A renewal moves it forward; a watcher warns when it comes close."""
+        ran out). Left out: who also has one without an end. A new end moves it; a watcher
+        warns when it comes close."""
         with self._store.reading() as conn:
             rows = conn.execute(
                 "SELECT p.id, p.name, MAX(t.expires_at) FROM principal p"
                 " JOIN token t ON t.principal = p.id"
                 " WHERE p.kind = 'agent' AND p.active = 1 AND t.revoked_at IS NULL"
-                " AND t.expires_at IS NOT NULL GROUP BY p.id, p.name ORDER BY p.name"
+                " AND NOT EXISTS (SELECT 1 FROM token n WHERE n.principal = p.id"
+                " AND n.revoked_at IS NULL AND n.expires_at IS NULL)"
+                " GROUP BY p.id, p.name ORDER BY p.name"
             ).fetchall()
         return [(str(r[0]), str(r[1]), datetime.fromisoformat(str(r[2]))) for r in rows]
 

@@ -271,7 +271,7 @@ class Machines:
         made the machine as its creator and only the two agent actions, scoped to it."""
         try:
             principal = self._core.identities.add(
-                principal_name(name), Kind.AGENT, created_by=creator
+                principal_name(name), Kind.AGENT, created_by=creator, machine=True
             )
         except IdentityError:
             raise StateError("machine_exists") from None

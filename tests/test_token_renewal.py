@@ -66,7 +66,8 @@ def test_renewal_keeps_the_reach_and_ends_the_old_token(core: Core) -> None:
     assert found[0] == new_id
     assert found[1].id == agent.id
     assert found[1].assignment == assignment  # same role, so the same grants
-    # Same lifetime as the old token was issued for.
+    # The end stays where it was: renewing gives nothing new.
+    assert expires is not None
     assert timedelta(days=19) < expires - datetime.now(UTC) <= timedelta(days=20)
 
 
@@ -97,7 +98,7 @@ def test_an_agent_renews_its_own_token_near_the_end(core: Core, client: TestClie
     info = client.get("/api/core/token", headers=_bearer(old))
     assert info.status_code == 200
     assert info.json()["id"] == token_id
-    assert info.json()["renewable_from"] is not None
+    assert info.json()["renewable_from"] is None  # only a machine's end moves by it
     renewed = client.post("/api/core/token/rotate", headers=_bearer(old))
     assert renewed.status_code == 201
     body = renewed.json()

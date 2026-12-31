@@ -154,62 +154,25 @@ Move the files into the vault or a systemd credential and delete them.
 
 ## Renewing an agent's token
 
-An agent token lasts 90 days by default. In its last 30 days the agent renews it itself:
+An agent token lasts 90 days by default. In its last 30 days the agent can replace it itself:
 
 ```bash
 curl -fsS -X POST -H "Authorization: Bearer $TOKEN" https://mvd.example.test/api/core/token/rotate
 ```
 
 The answer holds the new token (shown once) and its expiry. The new token has the same reach
-as the old one (same agent, role assignment, restriction and label) and lasts as long as the
-old one was issued for. The old token keeps working for 60 more minutes, so the agent can
+as the old one (same agent, role assignment, restriction and label) and **the same end**: a person
+chose that, so only a person moves it, with Extend on the agent's page (ADR 0028 decision 29).
+So renewing only changes the secret, for example when it may have been seen. A new end also holds for the token it replaced. The old token keeps working for 60 more minutes, so the agent can
 switch without a gap, and cannot be renewed a second time. `GET /api/core/token` shows the
-presented token's expiry and from when it can be renewed. Renewal needs no grant, like
+presented token's expiry. Renewal needs no grant, like
 revoking your own token: it gives nothing new. A revoked or expired token, a blocked agent or
 an ended assignment renews nothing. Every renewal is audited (`core.token.rotate`), never with
 the token itself. Only the token of a role connection (bound to an assignment) is renewed;
 other tokens, such as ones carried over from an earlier service, are not.
 
-### Renewing from a timer
-
-On the machine that keeps the agent's token in a file, a daily systemd timer renews it. The
-examples are in [`examples/systemd/`](../examples/systemd/):
-
-- `renew-mvd-token URL FILE` (needs `curl` and `jq`): asks `GET /api/core/token` whether the
-  token is in its last 30 days; if not, it does nothing. If it is, it calls
-  `POST /api/core/token/rotate` and writes the new token next to the old file with mode 0600,
-  then renames it over the old one. It hands the token to `curl` on standard input, so it
-  never shows on a command line, and never prints it. Any other answer (MVD unreachable, 401,
-  a refused renewal, an answer it cannot read) leaves the file alone and fails. If the
-  renewal went through but the new token could not be put in place, MVD's answer stays next
-  to the token file (`FILE.answer.*`, mode 0600) and the message names it. `FILE` must be the
-  file itself, not a symlink, and gets mode 0600, so the agent runs as the same user.
-- `mvd-token-renew@.service`: a oneshot unit, one instance per agent (`%i`), run as the user
-  that owns the token file, with only its own state directory writable.
-- `mvd-token-renew@.timer`: daily with up to an hour of random delay, and catches up after
-  the machine was off.
-
-```bash
-install -m 0755 examples/systemd/renew-mvd-token /usr/local/bin/renew-mvd-token
-install -m 0644 examples/systemd/mvd-token-renew@.service examples/systemd/mvd-token-renew@.timer \
-  /etc/systemd/system/
-# edit the address, the user and the token path in the service first
-systemctl daemon-reload
-systemctl enable --now mvd-token-renew@agent-a.timer
-```
-
-A failed renewal shows in `systemctl --failed` and the unit's journal. When nothing was
-renewed yet, the next day's run tries again.
-
-When the renewal went through but the new token did not arrive (the connection broke, the
-disk was full), the old token stops an hour later and the next run gets 401. Take the token
-from the kept answer file and delete that file, or make a new one with `mvd operator renew`
-on the MVD machine.
-
-If renewal stops working, `mvd system watch` opens a Concierge case `core.token` for the
-agent a week before its last token runs out (and closes it once a token valid for longer is
-seen), so nobody has to look at expiry dates. Block an agent you no longer use, or its old
-tokens keep that case open.
+The timer that earlier versions had for this (`mvd-token-renew@.timer`) does nothing any more and may be removed: extend the token in MVD. The token
+of a machine that MVD manages has no role and is not renewed here: enrol the machine again when it nears its end.
 
 ## Revoking
 

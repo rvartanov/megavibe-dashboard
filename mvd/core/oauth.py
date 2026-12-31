@@ -36,7 +36,16 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode, urlsplit
 
-from mvd.core.identity import Identities, Kind, Principal, acting_roles, live_assignment
+from mvd.core.ends import End
+from mvd.core.identity import (
+    Identities,
+    IdentityError,
+    Kind,
+    Principal,
+    acting_roles,
+    key_end,
+    live_assignment,
+)
 from mvd.core.passkeys import https_host
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
@@ -187,11 +196,13 @@ class Connection:
     host: str
     created_by: str
     created_at: str
-    expires_at: str
+    expires_at: str | None
     # The client fetched its first tokens (a consent it never came back for stays False).
     used: bool
-    # It works now: the entity is active and its assignment still gives the role.
+    # It works now: not past its end, the entity active and its assignment still giving the role.
     live: bool
+    # Its end passed; it works again when that is moved (:meth:`OAuth.set_end`).
+    ended: bool = False
 
 
 @dataclass(frozen=True)
@@ -218,6 +229,18 @@ def digest(token: str) -> str:
 
 def _later(seconds: int) -> str:
     return (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat(timespec="microseconds")
+
+
+# In a column that is never empty: a sign-in without an end.
+NO_END = "9999-12-31T23:59:59.000000+00:00"
+
+
+def _grant_end(days: int | End) -> str:
+    try:
+        moment = key_end(days, "bearer")
+    except IdentityError as exc:
+        raise OAuthError("invalid_request", str(exc), 400) from None
+    return NO_END if moment is None else moment.astimezone(UTC).isoformat(timespec="microseconds")
 
 
 def _past(value: object) -> bool:
@@ -653,7 +676,7 @@ class OAuth:
         *,
         entity: Principal,
         assignment: str,
-        days: int,
+        days: int | End,
         by: Principal,
         replace: bool = False,
     ) -> str:
@@ -683,7 +706,7 @@ class OAuth:
                     entity.id,
                     assignment,
                     found.resource,
-                    _later(days * 86400),
+                    _grant_end(days),
                     by.actor,
                     utc_now(),
                 ),
@@ -819,18 +842,33 @@ class OAuth:
         # The role and the rights belong to who used it, not to the way in (ADR 0028 decision 8):
         # they stay, and do nothing without a way in.
 
-    def connections(self, principal_id: str | None = None) -> list[Connection]:
-        """The connections that were not ended and are not past their end, newest first;
-        never a token or its digest."""
+    def set_end(self, connection_id: str, end: End) -> str | None:
+        """Let a connection end at another moment, also one that ended. Never one that was
+        disconnected."""
+        until = _grant_end(end)
+        with self._store.unit() as conn:
+            changed = conn.execute(
+                "UPDATE oauth_grant SET expires_at = ? WHERE id = ? AND revoked_at IS NULL",
+                (until, connection_id),
+            ).rowcount
+        if not changed:
+            raise OAuthError("invalid_request", "no open connection", 404)
+        return None if until == NO_END else until
+
+    def connections(
+        self, principal_id: str | None = None, *, ended: bool = False
+    ) -> list[Connection]:
+        """The connections that were not disconnected, newest first; ``ended``: also those past
+        their end. Never a token or its digest."""
         with self._store.reading() as conn:
             rows = conn.execute(
                 "SELECT g.id, g.principal, g.assignment, g.client, g.created_by, g.created_at,"
                 " g.expires_at, g.refresh_hash IS NOT NULL, p.active, c.kind, c.name,"
                 " c.redirect_uris FROM oauth_grant g JOIN principal p ON p.id = g.principal"
                 " LEFT JOIN oauth_client c ON c.id = g.client"
-                " WHERE g.revoked_at IS NULL AND g.expires_at > ?"
+                " WHERE g.revoked_at IS NULL AND (? OR g.expires_at > ?)"
                 " AND (? IS NULL OR g.principal = ?) ORDER BY g.created_at DESC, g.id",
-                (utc_now(), principal_id, principal_id),
+                (ended, utc_now(), principal_id, principal_id),
             ).fetchall()
             found = []
             for r in rows:
@@ -838,7 +876,8 @@ class OAuth:
                 if r[9] is not None:
                     uris = tuple(str(u) for u in json.loads(str(r[11])))
                     client = Client(str(r[3]), str(r[9]), str(r[10]), uris)
-                live = bool(r[8]) and (
+                past = _past(r[6])
+                live = (bool(r[8]) and not past) and (
                     not r[2] or live_assignment(conn, str(r[2]), str(r[1])) is not None
                 )
                 found.append(
@@ -850,9 +889,10 @@ class OAuth:
                         host=client.host if client else "",
                         created_by=str(r[4]),
                         created_at=str(r[5]),
-                        expires_at=str(r[6]),
+                        expires_at=None if str(r[6]) == NO_END else str(r[6]),
                         used=bool(r[7]),
                         live=live,
+                        ended=past,
                     )
                 )
         return found

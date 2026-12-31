@@ -20,12 +20,13 @@ from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import Field, StringConstraints
 
 from mvd.core.builtin import had_a_key
-from mvd.core.connecting import MAX_SINGLE, Singles, connect_new
+from mvd.core.connecting import MAX_SINGLE, Singles, connect_new, way_in_mode
 from mvd.core.context import Core
-from mvd.core.identity import DEFAULT_TOKEN_DAYS, MACHINE, MAX_TOKEN_DAYS, Kind, Principal
+from mvd.core.ends import End, KeyEnd
+from mvd.core.identity import DEFAULT_TOKEN_DAYS, MACHINE, Kind, Principal
 from mvd.core.oauth import (
     ACCESS_SECONDS,
     MCP_RESOURCE_PATH,
@@ -36,7 +37,6 @@ from mvd.core.oauth import (
     canonical_resource,
     with_query,
 )
-from mvd.core.permissions import Mode, strictest
 from mvd.core.roles import RoleError
 from mvd.core.web import (
     BrowserDep,
@@ -298,7 +298,7 @@ def suggested_name(client: str) -> str:
     return re.sub(r"^[^a-z0-9]+", "", slug)[:40].rstrip("._-") or "mcp-client"
 
 
-class OAuthDecision(BaseModel):
+class OAuthDecision(KeyEnd):
     approve: bool
     role: str | None = None
     # More roles for the same connection (plan step 0c): their rights add up, each ends
@@ -312,7 +312,8 @@ class OAuthDecision(BaseModel):
     # Instead of all that: the id of an agent that exists. It keeps its name, roles, tasks and
     # conversations, and this sign-in takes the place of the one it had (ADR 0028 decision 8).
     replaces: str | None = Field(default=None, pattern=r"^p_[0-9a-f]{16}$")
-    days: int = Field(default=DEFAULT_TOKEN_DAYS, ge=1, le=MAX_TOKEN_DAYS)
+    # Of all the roles and single rights; the other end is that of the sign-in.
+    gets_end: End = End()
 
 
 def api_routes(api: APIRouter, core: Core) -> None:
@@ -354,18 +355,19 @@ def api_routes(api: APIRouter, core: Core) -> None:
             except OAuthError as exc:
                 raise HTTPException(exc.status, exc.description) from None
             return {"redirect": redirect}
+        end = body.over(DEFAULT_TOKEN_DAYS)
         if body.replaces is not None:
-            if body.name or body.role or body.grants or body.also:
+            if body.name or body.role or body.grants or body.also or str(body.gets_end) != "never":
                 raise HTTPException(
                     status.HTTP_400_BAD_REQUEST, "an agent that exists keeps its name and roles"
                 )
-            return {"redirect": _reconnect(core, who, request_id, body.replaces, body.days)}
+            return {"redirect": _reconnect(core, who, request_id, body.replaces, end)}
         if body.name is None:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "choose a name")
 
         def approve(entity: Principal, assignment: str) -> str:
             return core.oauth.approve(
-                request_id, entity=entity, assignment=assignment, days=body.days, by=who
+                request_id, entity=entity, assignment=assignment, days=end, by=who
             )
 
         try:
@@ -375,7 +377,8 @@ def api_routes(api: APIRouter, core: Core) -> None:
                 body.name,
                 [r for r in (body.role, *body.also) if r],
                 body.grants,
-                days=body.days,
+                days=end,
+                gets_end=body.gets_end,
                 via=None,
                 finish=approve,
             )
@@ -413,7 +416,7 @@ def _reconnectable(core: Core, who: Principal, client: str) -> list[dict[str, An
     return sorted(found, key=lambda a: (not a["same_app"], a["name"]))
 
 
-def _reconnect(core: Core, who: Principal, request_id: str, agent_id: str, days: int) -> str:
+def _reconnect(core: Core, who: Principal, request_id: str, agent_id: str, days: End) -> str:
     """Approve for an agent that exists: it keeps everything, and every sign-in of an app it had
     stops. By the rule for renewing its key, because the app can then do what the agent may."""
     manage = "core.role.manage"
@@ -431,20 +434,7 @@ def _reconnect(core: Core, who: Principal, request_id: str, agent_id: str, days:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown principal")
 
         return perform(core, who, manage, unknown, detail=f"reconnect principal={agent_id}")
-    # The app acts as all these roles at once, so each is held like the first.
-    scopes: list[str | None] = [f"role:{role}" for _, role, _ in roles] or [None]
-    modes = [core.permissions.mode(who, manage, scope) for scope in scopes]
-    if None in modes or Mode.APPROVE in modes:
-        core.audit.append(who.actor, manage, f"reconnect principal={agent_id}", "denied")
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            {"code": "role_not_allowed", "message": "you may not give one of these roles"}
-            if None in modes
-            else {
-                "code": "roles_need_approval",
-                "message": "one of these roles needs an approval here; connect with fewer",
-            },
-        )
+    scope, strict = way_in_mode(core, who, agent, f"reconnect principal={agent_id}")
     assignment = roles[0][0] if roles else ""
 
     def run() -> tuple[str, str]:
@@ -465,10 +455,10 @@ def _reconnect(core: Core, who: Principal, request_id: str, agent_id: str, days:
             who,
             manage,
             run,
-            scope=scopes[0],
-            detail=f"reconnect principal={agent_id} via=oauth days={days}",
+            scope=scope,
+            detail=f"reconnect principal={agent_id} via=oauth end={days}",
             outcome_detail=lambda r: r[1],
-            at_least=strictest([m for m in modes if m is not None] + [Mode.FREE]),
+            at_least=strict,
         )
         return location
     except RoleError as exc:

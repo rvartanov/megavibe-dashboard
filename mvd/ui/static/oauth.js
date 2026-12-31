@@ -8,6 +8,7 @@ import { figurePage } from "/static/brand.js";
 import { refusalText } from "/static/access.js";
 import { endSession } from "/static/page_person.js";
 import { chosen, nameField, rightsField, rolesField } from "/static/connect.js";
+import { bindDates, endField, endOf, wayEndOf } from "/static/ends.js";
 
 const API = "/api/core";
 
@@ -90,9 +91,8 @@ export async function showOAuth(ctx) {
       <div data-who="new">${nameField(t, request.suggested_name)}
       ${rolesField(t, roles)}
       ${rightsField(t, actions)}</div>
-      <label class="ds-field"><span class="ds-label">${esc(t("oauth.days"))}</span>
-      <input class="ds-input" name="days" type="number" min="1" max="365" value="90" required>
-      <span class="ds-hint">${esc(t("oauth.days_hint", { minutes: request.access_minutes }))}</span></label>
+      ${endField(ctx, { label: "ends.sign_in", start: "quarter", hint: t("oauth.days_hint", { minutes: request.access_minutes }) })}
+      <div data-who="new">${endField(ctx, { label: "ends.gets", name: "gets" })}</div>
       <p id="oauth-status" role="status"></p>
       <div class="mvd-form-actions">
         <button class="ds-btn ds-btn--primary" type="submit">${esc(t("oauth.allow"))}</button>
@@ -115,6 +115,7 @@ export async function showOAuth(ctx) {
     }
   };
   const form = main.querySelector("form");
+  bindDates(form);
   for (const radio of form.querySelectorAll('input[name="who"]')) {
     radio.addEventListener("change", () => {
       for (const part of form.querySelectorAll("[data-who]")) part.hidden = part.dataset.who !== radio.value;
@@ -130,10 +131,10 @@ export async function showOAuth(ctx) {
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const data = new FormData(form);
-    if (data.get("who") === "existing") return decide({ approve: true, replaces: data.get("replaces"), days: Number(data.get("days")) });
+    if (data.get("who") === "existing") return decide({ approve: true, replaces: data.get("replaces"), ...wayEndOf(data) });
     const { gets, wrong } = chosen(t, data);
     if (wrong) return say(wrong);
-    decide({ approve: true, name: data.get("name").trim(), days: Number(data.get("days")), ...gets });
+    decide({ approve: true, name: data.get("name").trim(), ...wayEndOf(data), gets_end: endOf(data, "gets"), ...gets });
   });
   main.querySelector("button[data-deny]").addEventListener("click", () => decide({ approve: false }));
 }

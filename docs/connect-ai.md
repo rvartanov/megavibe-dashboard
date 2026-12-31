@@ -92,7 +92,7 @@ and second step) and choose what the connection gets:
   renew, never MVD's own Concierge.
 
 The service then gets an access key for 15 minutes at a time and renews it itself for the
-number of days you chose. The agent's page (Agents) ends it at once.
+time you chose. The agent's page (Agents) ends it at once.
 The keys come with the scopes `mcp` and `offline_access`, whatever the service asked for; what it may do
 is in its role, not in a scope. MVD logs which other scopes a service asked for, because some stop
 without a word when they do not get one.
@@ -131,7 +131,7 @@ When one address is plainly the agents' entrance (the only public entrance, or t
 address besides the consent address, both below), the pages show that address; otherwise the
 one you are on. The agent's own page renews it (the old one
 keeps working for 24 hours, or stops at once), revokes it, ends or adds roles, and pauses the
-agent. Renewing is `POST /api/core/estate/assignments/{id}/token` with `days` and
+agent. Renewing is `POST /api/core/estate/assignments/{id}/token` with an end and
 `grace_hours` in a fresh strong sign-in, for the person who connected the agent and may still hand out every role it has:
 its key acts as all of them. When that person is switched off, or an agent or an import
 made it, everybody who may hand all of that out does it. A key without a role is renewed with
@@ -290,9 +290,9 @@ other roles after it (`role:web-editor via agent:helper-a with role:assistant`).
 key or a sign-in ends no role: roles, tasks and conversations belong to the agent, and do nothing
 until it has a way in again.
 
-## Until when: roles and single rights
+## Until when: ways in, roles and single rights
 
-A role somebody has and a single right can end by themselves (ADR 0028 decisions 26, 28, 29 and 32). While giving one you choose how long: 1 hour, 1 day, 30 days, 90 days, through a day
+A way in (a key, a secret address or the sign-in of an app), a role somebody has and a single right can end by themselves (ADR 0028 decisions 26, 28, 29 and 32). While giving one you choose how long: 1 hour, 1 day, 30 days, 90 days, through a day
 you choose, or no end. A single right can have a note that says why it is there.
 
 - **What ended gives nothing from the next call on.** It stays on the page with "expired on", to extend or to take away. A person extends it, after a fresh strong sign-in, and only when they
@@ -300,13 +300,18 @@ you choose, or no end. A single right can have a note that says why it is there.
 - **Nobody gives something for longer than they have it themselves**, and nobody changes how long they have something themselves. The right of the first administrator has no end.
 - **An end never leaves something freer.** When a right asks first or reports, and a freer right covers the same, the strict one cannot end before the freer one. MVD refuses that end, and also
   every later change that would lead to it.
+- **The earliest end counts.** Connecting asks twice how long: for the way in, and for all the roles and single rights together. On the agent's page each has its own end afterwards.
+- **A key or sign-in lasts 90 days and a secret address 30 when you choose nothing**, a key ten years at most and an address one year, and an address always has an end. One that ran out works again after you
+  extend it; one that was revoked or replaced never does. An app may ask you to sign in again anyway: some throw their sign-in away once it was refused.
+- **A key that renews itself keeps its end** ([Renewing an agent's token](agent-identity.md#renewing-an-agents-token)). A shorter end also holds for a key it replaced that still works for a while.
 - The rights inside a role have no end of their own: the role ends for whoever has it.
 - **Extending a role that ended brings back what hung on it:** its keys and sign-ins of an app, and a standing order for it until the end of the order itself. End an order that should not come back.
 - The end of a role that a group has does not change: end it and give it to the group again.
 - Whoever holds something until a day gives nothing for longer. So a person whose own administrator role has an end gives no roles, rights or keys without an end.
 
 On the API: `hours`, `days` or `ends_at` with `POST /api/core/principals/{id}/grants` (also `note`) and `POST /api/core/estate/roles/{id}/assignments`, none for no end; and the same body with
-`PUT /api/core/grants/{id}/end` and `PUT /api/core/estate/assignments/{id}/end` for what is there already.
+`PUT /api/core/grants/{id}/end`, `PUT /api/core/estate/assignments/{id}/end`, `PUT /api/core/tokens/{id}/end` and `PUT /api/core/oauth/connections/{id}/end` for what is there already.
+A new or renewed key takes the same three, and `no_end` for none, because there nothing said is the usual time. `gets_end` holds the end of what somebody gets while connecting.
 
 ## A public entrance for agents, a private consent page
 

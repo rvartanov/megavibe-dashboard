@@ -5,7 +5,7 @@ import { refusalReason } from "/static/refusals.js";
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 import { loadDisplayNames, roleShown } from "/static/actor.js";
-import { changeEnd, endField, endOf, untilText } from "/static/ends.js";
+import { bindDates, changeEnd, endField, endOf, untilText } from "/static/ends.js";
 import { needsSignIn } from "/static/oauth.js";
 
 export const API = "/api/core";
@@ -330,11 +330,7 @@ export const bindSleeping = (ctx, change) => onEach(ctx.main)("[data-count]", "c
 // Everywhere `endField` or `changeEnd` stands on the page.
 export function bindEnds(ctx, change) {
   const on = onEach(ctx.main);
-  on('select[name="end"]', "change", (el) => {
-    const day = el.closest("form").querySelector("[data-end-date]");
-    day.hidden = el.value !== "date";
-    day.querySelector("input").required = !day.hidden;
-  });
+  bindDates(ctx.main);
   on("form[data-end-of]", "submit", (el, data) =>
     change(() => send(ctx, `${API}/${el.dataset.endOf}/end`, "PUT", endOf(data)), "access.saved"));
 }

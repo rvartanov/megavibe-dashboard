@@ -12,6 +12,7 @@ from fastapi import HTTPException, status
 from pydantic import BaseModel, BeforeValidator
 
 from mvd.core.context import Core
+from mvd.core.ends import End
 from mvd.core.identity import Principal, Sort
 from mvd.core.permissions import Grant, GrantError, Mode, strictest
 from mvd.core.roles import RoleError
@@ -57,13 +58,15 @@ def connect_new(
     roles: list[str],
     grants: list[SingleRight],
     *,
-    days: int,
+    days: End,
+    gets_end: End,
     via: str | None,
     sort: Sort | None = None,
     finish: Callable[[Principal, str], str] | None = None,
 ) -> Made:
     """Make the who, give it everything and make its way in; all of it or nothing. ``via=None``:
-    ``finish(principal, assignment)`` makes the way in, in the same transaction."""
+    ``finish(principal, assignment)`` makes the way in, in the same transaction. ``days`` is
+    about the way in, ``gets_end`` about everything it gets."""
     wanted = list(dict.fromkeys(roles))
     if not wanted and not grants:
         raise HTTPException(
@@ -75,16 +78,17 @@ def connect_new(
         strict = strictest([strict, _may_give_rights(core, who, name, first)])
 
     def run() -> Made:
+        until = gets_end.moment()
         try:
             if first is None:
                 entity, key = core.roles.connect_alone(name, by=who, days=days, via=via, sort=sort)
                 assignment = ""
             else:
                 entity, given, key = core.roles.connect(
-                    first, name, by=who, days=days, via=via, sort=sort
+                    first, name, by=who, days=days, via=via, sort=sort, role_ends_at=until
                 )
                 assignment = given.id
-            more = [core.roles.assign(r, by=who, principal=entity).id for r in also]
+            more = [core.roles.assign(r, by=who, principal=entity, ends_at=until).id for r in also]
             for one in grants:
                 right = core.permissions.grant(
                     entity,
@@ -93,6 +97,7 @@ def connect_new(
                     pattern=one.pattern,
                     scope=one.scope,
                     mode=one.mode,
+                    ends_at=until.isoformat() if until else None,
                 )
                 # One entry each: together they do not fit in the line of the connection.
                 core.audit.append(
@@ -103,7 +108,7 @@ def connect_new(
         answer = finish(entity, assignment) if finish is not None else key
         return Made(entity, assignment, answer, tuple(more))
 
-    said = f"connect name={name} via={via or 'oauth'} days={days}"
+    said = f"connect name={name} via={via or 'oauth'} end={days} gets_end={gets_end}"
     if also:
         said += f" also={' '.join(also)}"
     if grants:
@@ -153,6 +158,26 @@ def further_roles(
             core.audit.append(who.actor, MANAGE, detail, "denied")
             raise HTTPException(status.HTTP_403_FORBIDDEN, {"code": code, "message": said})
     return more, strictest([*(m for m in modes if m is not None), Mode.FREE])
+
+
+def way_in_mode(core: Core, who: Principal, agent: Principal, said: str) -> tuple[str | None, Mode]:
+    """The first place and the strictest mode in which ``who`` gives this agent another way in,
+    or a longer one. It acts as all its roles at once, so each is held like the first."""
+    roles = core.roles.live_roles_direct(agent)
+    scopes: list[str | None] = [f"role:{role}" for _, role, _ in roles] or [None]
+    modes = [core.permissions.mode(who, MANAGE, scope) for scope in scopes]
+    if None in modes or Mode.APPROVE in modes:
+        core.audit.append(who.actor, MANAGE, said, "denied")
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            {"code": "role_not_allowed", "message": "you may not give one of these roles"}
+            if None in modes
+            else {
+                "code": "roles_need_approval",
+                "message": "one of these roles needs an approval here; connect with fewer",
+            },
+        )
+    return scopes[0], strictest([m for m in modes if m is not None] + [Mode.FREE])
 
 
 def _may_give_rights(core: Core, who: Principal, name: str, first: str | None) -> Mode:
