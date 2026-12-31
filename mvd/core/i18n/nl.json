@@ -1472,7 +1472,7 @@
   "dropbox.sent": "Afgegeven. De ontvangers krijgen een melding.",
   "dropbox.unknown": "Deze afgeefbak bestaat niet, of je hebt er geen toegang toe.",
   "ends.change": "Hoelang wijzigen",
-  "ends.change_named": "Wijzigen hoelang {name} duurt",
+  "ends.change_named": "Hoelang wijzigen: {name}",
   "ends.date": "Tot een dag die je kiest",
   "ends.day": "1 dag",
   "ends.expired": "verlopen op {date}",
