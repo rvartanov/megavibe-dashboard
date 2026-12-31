@@ -659,13 +659,18 @@ def test_a_failure_while_writing_leaves_nothing_behind(
     assert counts(data) == before
 
 
-@pytest.mark.parametrize("answers", ["m_00000000000000ff", "m_0000000000000002"])
+@pytest.mark.parametrize("answers", ["m_00000000000000ff", "m_00000000000000aa"])
 def test_an_answer_to_a_message_that_is_not_there_is_said_in_the_dry_run(
     setup: tuple[Path, Path], capsys: pytest.CaptureFixture[str], answers: str
 ) -> None:
     data, source = setup
     db = sqlite3.connect(source)
-    db.execute("UPDATE message SET reply_to = ? WHERE seq = 2", (answers,))
+    db.execute(
+        "INSERT INTO message (seq, id, conversation, sender, sender_layer, sender_role, kind,"
+        " text, reply_to, created_at, mentions)"
+        " VALUES (900, 'm_00000000000000aa', ?, ?, 1, 'member', 'normal', 'x', ?, ?, '[]')",
+        (CIRCLE, ALEX, answers, T0),
+    )
     db.commit()
     db.close()
     before = counts(data)
