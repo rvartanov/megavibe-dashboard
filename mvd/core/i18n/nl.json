@@ -2371,7 +2371,7 @@
   "reception.recent.title": "Onlangs",
   "reception.title": "Receptie",
   "refusal.act_as_self": "dit kan alleen als jezelf, niet vanuit een rol.",
-  "refusal.address_risky": "een geheim adres en een riskant recht gaan niet samen. Gebruik voor deze agent een sleutel of een aanmelding, of laat het riskante recht weg.",
+  "refusal.address_risky": "{name} heeft of krijgt een geheim adres, en dat gaat nooit samen met een riskant recht. Gebruik daar een sleutel of een aanmelding, of laat het riskante recht weg.",
   "refusal.agent_removed": "deze agent is verwijderd.",
   "refusal.alias_same": "de alias moet anders zijn dan de naam.",
   "refusal.already_member": "zit al in deze groep, of bestaat niet meer.",

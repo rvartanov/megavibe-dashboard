@@ -22,7 +22,7 @@ from pydantic import BaseModel
 
 from mvd.core import removal
 from mvd.core.context import Core
-from mvd.core.identity import MACHINE, IdentityError, Kind, Principal, Sort
+from mvd.core.identity import MACHINE, IdentityError, Kind, Principal, Sort, lifetime
 from mvd.core.may import overview, reach
 from mvd.core.permissions import SCOPE, GrantError
 from mvd.core.sessions import LINK_MINUTES, SessionError
@@ -36,7 +36,7 @@ from mvd.core.web import (
     perform,
     person_strong,
 )
-from mvd.core.web_roles import DisplayName, Renewal, credential, lifetime
+from mvd.core.web_roles import DisplayName, Renewal, credential
 from mvd.core.web_settings import strong_session
 
 READ = "core.principal.read"

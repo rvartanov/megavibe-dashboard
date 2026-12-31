@@ -338,8 +338,9 @@ class GrantError(ValueError):
 class AddressError(GrantError):
     """A secret address and a risky right never go together (ADR 0028 decision 9)."""
 
-    def __init__(self) -> None:
-        super().__init__("a secret address and a risky right do not go together")
+    def __init__(self, names: Iterable[str]) -> None:
+        told = ", ".join(names)
+        super().__init__(f"a secret address and a risky right do not go together: {told}")
 
 
 CORE_ROLES = (
@@ -1118,12 +1119,13 @@ class Permissions:
         """Raise when this agent cannot have a (new) secret address."""
         with self._store.reading() as conn:
             if self._risky_grants(conn, principal_id):
-                raise AddressError
+                raise AddressError(_names(conn, [principal_id]))
 
     def address_guard(self, conn: sqlite3.Connection) -> Callable[[], None]:
         """Call it before a change that gives somebody something, and what it returns after it, in
         the same transaction: that raises when anybody with a secret address has a risky right
-        more. What such an agent had already keeps working."""
+        more. What such an agent had already keeps working, also after its
+        role was off for a while."""
 
         def now() -> set[tuple[str, str]]:
             rows = conn.execute(
@@ -1136,8 +1138,8 @@ class Permissions:
         before = now()
 
         def check() -> None:
-            if now() - before:
-                raise AddressError
+            if more := now() - before:
+                raise AddressError(_names(conn, {who for who, _ in more}))
 
         return check
 
@@ -1204,6 +1206,11 @@ def _mode(
         # On a person's instruction, a risky change still waits for that person.
         return Mode.APPROVE
     return found
+
+
+def _names(conn: sqlite3.Connection, ids: Iterable[str]) -> list[str]:
+    found = (conn.execute("SELECT name FROM principal WHERE id = ?", (i,)).fetchone() for i in ids)
+    return sorted(str(row[0]) for row in found if row is not None)
 
 
 def _created_by(conn: sqlite3.Connection, principal_id: str) -> str | None:

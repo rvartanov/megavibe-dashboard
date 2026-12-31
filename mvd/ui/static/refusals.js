@@ -62,7 +62,7 @@ const SENTENCES = [
   ["the pages use {name} for something else", "display_reserved"],
   ["only an agent has a display name", "display_agent_only"],
   ["only an AI or a program changes sort", "sort_agent_only"],
-  ["a secret address and a risky right do not go together", "address_risky"],
+  ["a secret address and a risky right do not go together: {name}", "address_risky"],
   ["an agent that exists keeps its name and roles", "existing_keeps"],
   ["no name left for {name}", "no_name_left"],
   ["a token lasts between 1 and {count} days", "token_days"],

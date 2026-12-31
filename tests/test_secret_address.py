@@ -57,9 +57,10 @@ def _by_address(core: Core, admin: Principal) -> tuple[Principal, Role]:
 
 def test_no_address_for_who_has_a_risky_right(core: Core, admin: Principal) -> None:
     role = _role(core, admin, "keeper", CALM, RISKY)
-    with pytest.raises(AddressError):
+    with pytest.raises(AddressError) as refused:
         core.roles.connect(role.id, "agent-a", by=admin, days=5, via="url")
     assert core.identities.by_name("agent-a") is None
+    assert "together: agent-a" in str(refused.value)
     core.roles.connect(role.id, "agent-a", by=admin, days=5)
 
 

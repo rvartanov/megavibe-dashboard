@@ -23,12 +23,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from mvd.core.context import Core
 from mvd.core.identity import (
-    DEFAULT_TOKEN_DAYS,
     MAX_TOKEN_DAYS,
     IdentityError,
     Kind,
     Principal,
     Sort,
+    lifetime,
 )
 from mvd.core.may import of_role
 from mvd.core.mcp import URL_PATH
@@ -107,9 +107,6 @@ class NewAssignment(BaseModel):
     ends_at: datetime | None = None
 
 
-ADDRESS_DAYS = 30
-
-
 class NewConnection(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     via: Literal["bearer", "url"] = "bearer"
@@ -122,11 +119,6 @@ class Renewal(BaseModel):
     days: int | None = Field(default=None, ge=1, le=MAX_TOKEN_DAYS)
     # How long the old key keeps working, so the service can switch without a gap.
     grace_hours: int = Field(default=24, ge=0, le=24 * 7)
-
-
-def lifetime(days: int | None, via: str) -> int:
-    """How long a new key or secret address lasts when nobody said it."""
-    return days or (ADDRESS_DAYS if via == "url" else DEFAULT_TOKEN_DAYS)
 
 
 def credential(token: str, via: str) -> dict[str, str]:

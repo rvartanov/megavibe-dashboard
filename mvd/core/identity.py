@@ -36,7 +36,7 @@ MAX_TOKEN_LENGTH = 200
 DEFAULT_TOKEN_DAYS = 90
 MAX_TOKEN_DAYS = 3650
 # A secret address is the key itself: a year at most (ADR 0028 decision 9).
-MAX_ADDRESS_DAYS = 365
+ADDRESS_DAYS, MAX_ADDRESS_DAYS = 30, 365
 ACTOR_ROLES_MAX = 600  # characters of extra role names in an audit actor
 SEEN_SECONDS = 60  # a visit is written at most this often
 NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,47}")
@@ -430,6 +430,11 @@ def role_names(conn: sqlite3.Connection, but: str = "") -> list[str]:
     rows = conn.execute("SELECT name, alias, display_name FROM role WHERE id <> ?", (but,))
     past = conn.execute("SELECT name FROM role_past_name WHERE role <> ?", (but,))
     return [str(n) for row in (*rows, *past) for n in row if n]
+
+
+def lifetime(days: int | None, via: str) -> int:
+    """How long a new key or secret address lasts when nobody said it."""
+    return days or (ADDRESS_DAYS if via == "url" else DEFAULT_TOKEN_DAYS)
 
 
 def new_token() -> str:
