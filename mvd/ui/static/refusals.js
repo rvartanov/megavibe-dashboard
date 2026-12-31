@@ -20,6 +20,7 @@ const SENTENCES = [
   ["the alias is another name than the role's own", "alias_same"],
   ["the name {name} belongs to one role and stays", "fixed_name"],
   ["invalid name: {name}", "invalid_name"],
+  ["a name that starts with machine. is for a machine that MVD manages", "name_for_machines"],
   ["a right or a key is limited to {scope}: end that first", "scope_in_use"],
   ["nobody renames a role they fill", "own_role_name"],
   ["nobody hands out a role they fill", "own_role"],

@@ -844,12 +844,15 @@ class Roles:
         if assignment_id is not None:
             self._check_singles(by, assignment_id)
 
-    def check_way_in(self, agent: Principal, *, by: Principal) -> None:
+    def check_way_in(self, agent: Principal, *, by: Principal, whole: bool = False) -> None:
         """Raise unless ``by`` may give this agent another way in: :meth:`check_credential` for
-        one with a role; the same rule over everything it has for one without."""
+        one with a role; the same rule over everything it has for one without. ``whole``: the way
+        in is bound to no role, so it does whatever the agent may, also by a group."""
         roles = self.live_roles_direct(agent)
         if roles:
             self.check_credential(roles[0][1], by=by, assignment_id=roles[0][0])
+            if whole and not self._permissions.covers_all(by, agent):
+                raise RoleError("you cannot hand out what you do not hold")
             return
         self._check_connector(by)
         self._check_maker(by, agent.id)

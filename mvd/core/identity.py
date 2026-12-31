@@ -287,6 +287,7 @@ SCHEMA = Schema(
 VIAS = ("bearer", "url")
 # A machine's own agent signs in under this name (``mvd.system.machines.principal_name``).
 MACHINE = "machine."
+FOR_MACHINES = "a name that starts with machine. is for a machine that MVD manages"
 
 
 class Kind(StrEnum):
@@ -571,12 +572,16 @@ class Identities:
         created_by: str | None = None,
         sort: Sort | None = None,
         beside_role: bool = False,
+        machine: bool = False,
     ) -> Principal:
         """A new principal. ``created_by`` is the id of the principal who made it. A name is
         used once over everybody and every role (ADR 0028 decision 2); with ``beside_role`` a
-        role may have it too: for MVD's own agent and for names that an import brings."""
+        role may have it too: for MVD's own agent and for names that an import brings. A name
+        that starts with ``machine.`` is only for a ``machine`` that enrols here."""
         if not NAME.fullmatch(name):
             raise IdentityError(f"invalid name: {name!r}")
+        if created_by is not None and not machine and name.startswith(MACHINE):
+            raise IdentityError(FOR_MACHINES)
         principal = Principal("p_" + secrets.token_hex(8), name, kind, True)
         try:
             with self._store.transaction() as conn:
@@ -599,6 +604,8 @@ class Identities:
 
     def check_free(self, name: str) -> None:
         """Raise when a new agent cannot have this name (:meth:`add`)."""
+        if name.startswith(MACHINE):
+            raise IdentityError(FOR_MACHINES)
         with self._store.reading() as conn:
             shown = [*self._displayed(conn).values(), *role_names(conn)]
         if self.by_name(name) is not None or any(same_name(name, other) for other in shown):
@@ -884,7 +891,7 @@ class Identities:
         with self._store.transaction() as conn:
             row = conn.execute(
                 "SELECT p.id, p.name, p.kind, p.active, t.hash, t.expires_at, t.revoked_at, t.id,"
-                " t.patterns, t.scope, t.assignment, t.also, t.label, t.via, t.created_at"
+                " t.patterns, t.scope, t.assignment, t.also, t.label, t.via"
                 " FROM token t JOIN principal p ON p.id = t.principal WHERE t.id = ?",
                 (token_id,),
             ).fetchone()
@@ -894,14 +901,7 @@ class Identities:
                 # A key without a role never makes its own successor; a person replaces it.
                 raise IdentityError("only the token of a role connection can be renewed")
             old_expires = datetime.fromisoformat(str(row[5])) if row[5] is not None else None
-            expires: datetime | None
-            if days is not None:
-                expires = key_end(days, str(row[13]))
-            elif old_expires is not None and str(row[1]).startswith(MACHINE):
-                issued = datetime.fromisoformat(str(row[14]))
-                expires = key_end(max(1, round((old_expires - issued) / timedelta(days=1))), "")
-            else:
-                expires = old_expires
+            expires = old_expires if days is None else key_end(days, str(row[13]))
             # Mark the old token first: a second renewal of it is refused (the conditional
             # update makes the check and the change one step).
             stop = now + grace
@@ -950,6 +950,16 @@ class Identities:
             conn.execute(
                 "UPDATE token SET expires_at = ? WHERE id = ?", (stored(expires), token_id)
             )
+            # What it replaced may still work for a while: never past this end.
+            old = conn.execute("SELECT id FROM token WHERE replaced_by = ?", (token_id,)).fetchone()
+            while old is not None and expires is not None:
+                conn.execute(
+                    "UPDATE token SET expires_at = min(expires_at, ?) WHERE id = ?",
+                    (stored(expires), str(old[0])),
+                )
+                old = conn.execute(
+                    "SELECT id FROM token WHERE replaced_by = ?", (str(old[0]),)
+                ).fetchone()
         return expires
 
     def agent_token_ends(self) -> list[tuple[str, str, datetime]]:

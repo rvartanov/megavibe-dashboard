@@ -2433,6 +2433,7 @@
   "refusal.link_self": "een inloglink is voor iemand anders, niet voor jezelf.",
   "refusal.loose_end": "als dit eindigt, blijft er voor {name} een vrijer recht op hetzelfde over. Haal dat eerst weg, of geef ze allebei hetzelfde einde.",
   "refusal.loosen_not_free": "je kunt dit alleen weghalen als je het recht zelf Vrij hebt. Moet een agent stoppen, zet hem dan op pauze: dat kan altijd.",
+  "refusal.name_for_machines": "een naam die met machine. begint, is alleen voor een machine die MVD beheert. Kies een andere naam.",
   "refusal.no_briefing": "de rol {name} heeft geen instructie.",
   "refusal.no_key_to_renew": "deze verbinding heeft geen werkende sleutel meer. Verbind opnieuw.",
   "refusal.no_name_left": "er is geen vrije naam meer zoals {name}. Kies een andere.",

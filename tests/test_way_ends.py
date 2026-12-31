@@ -220,7 +220,7 @@ def test_whose_key_does_not_change_here(core: Core, client: TestClient, person: 
     assert _set(client, f"tokens/{mine}", days=30).status_code == 200
 
 
-def test_a_key_that_renews_itself_keeps_its_end_and_a_machine_goes_on(core: Core) -> None:
+def test_a_key_that_renews_itself_keeps_its_end(core: Core) -> None:
     admin = core.identities.add("person-a", Kind.PERSON)
     core.permissions.grant(admin, by=admin, bootstrap=True, role="admin")
     core.permissions.grant(admin, by=admin, bootstrap=True, pattern="core.role.manage")
@@ -231,18 +231,6 @@ def test_a_key_that_renews_itself_keeps_its_end_and_a_machine_goes_on(core: Core
     )
     assert until is not None
     assert timedelta(minutes=119) < until - datetime.now(UTC) <= timedelta(hours=2)
-    machine = core.identities.add("machine.server-a", Kind.AGENT)
-    given = core.roles.assign(role.id, by=admin, principal=machine)
-    key = core.identities.issue_token(machine.id, "machine", 90, assignment=given.id)[0]
-    with core.store.transaction() as conn:
-        issued = (datetime.now(UTC) - timedelta(days=80)).isoformat(timespec="seconds")
-        soon = (datetime.now(UTC) + timedelta(days=10)).isoformat(timespec="seconds")
-        conn.execute(
-            "UPDATE token SET created_at = ?, expires_at = ? WHERE id = ?", (issued, soon, key)
-        )
-    _, _, until = core.identities.rotate_token(key, grace=timedelta(hours=1))
-    assert until is not None
-    assert until - datetime.now(UTC) > timedelta(days=89)
     # The watch says nothing about who also has a key without an end.
     assert agent.id in {who for who, *_ in core.identities.agent_token_ends()}
     core.identities.issue_token(agent.id, "for good", End())
@@ -304,3 +292,65 @@ def test_an_app_that_signs_in_gets_the_ends_that_were_chosen(
     assert agent is not None
     [single] = core.permissions.grants(agent)
     assert _left(single.ends_at) <= timedelta(hours=1)
+
+
+def test_a_key_is_only_extended_by_who_could_give_it(
+    core: Core, client: TestClient, person: Principal
+) -> None:
+    """The key of an agent with a role that is bound to none does whatever the agent may, also
+    what it got from somebody else later."""
+    role = core.roles.create_role("role-a", by=person)
+    core.roles.connect(role.id, "agent-a", by=person, days=30)
+    agent = core.identities.by_name("agent-a")
+    assert agent is not None
+    key = core.identities.issue_token(agent.id, "second", 5)[0]
+    assert _set(client, f"tokens/{key}", days=20).status_code == 200
+    core.permissions.grant(agent, by=person, bootstrap=True, pattern="docs.page.write")
+    keeper = core.identities.add("person-b", Kind.PERSON)
+    for pattern in ("core.role.manage", "core.token.issue"):
+        core.permissions.grant(keeper, by=person, bootstrap=True, pattern=pattern)
+    _browser(core, client, keeper)
+    assert _set(client, f"tokens/{key}", days=300).status_code == 400
+    assert _set(client, f"tokens/{key}", days=1).status_code == 200  # shorter is no gift
+
+
+def test_an_end_without_a_time_zone_is_refused(
+    core: Core, client: TestClient, person: Principal
+) -> None:
+    made = _connect(client).json()
+    key = str(_key(core, made["principal"])["id"])
+    assert _set(client, f"tokens/{key}", ends_at="2031-06-01T00:00:00").status_code == 400
+    got = _connected(core, client)
+    assert got
+    _browser(core, client, person)
+    [one] = core.oauth.connections()
+    answer = _set(client, f"oauth/connections/{one.id}", ends_at="2031-06-01T00:00:00")
+    assert answer.status_code == 400
+
+
+def test_a_shorter_end_also_holds_for_the_key_it_replaced(core: Core) -> None:
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    first, _ = core.identities.issue_token(agent.id, "key", 30)
+    week = timedelta(days=7)
+    second, _, _ = core.identities.rotate_token(first, grace=week, without_role=True)
+    third, _, _ = core.identities.rotate_token(second, grace=week, without_role=True)
+    core.identities.set_token_end(third, End(hours=1))
+    for key in (first, second, third):
+        info = core.identities.token_info(key)
+        assert info is not None
+        left = datetime.fromisoformat(str(info["expires_at"])) - datetime.now(UTC)
+        assert left <= timedelta(hours=1)
+    core.identities.set_token_end(third, End(days=20))  # longer only for the key itself
+    info = core.identities.token_info(first)
+    assert info is not None
+    assert datetime.fromisoformat(str(info["expires_at"])) - datetime.now(UTC) < timedelta(hours=2)
+
+
+def test_nobody_names_an_agent_as_a_machine(
+    core: Core, client: TestClient, person: Principal
+) -> None:
+    assert _connect(client, "machine.fake").status_code == 400
+    body = {"name": "machine.fake", "kind": "agent"}
+    core.permissions.grant(person, by=person, bootstrap=True, pattern="core.principal.manage")
+    assert client.post(f"{API}/principals", json=body, headers=ORIGIN).status_code == 400
+    assert core.identities.by_name("machine.fake") is None

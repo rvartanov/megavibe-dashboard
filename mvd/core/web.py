@@ -56,7 +56,6 @@ from mvd.core.domain import Domain, NavItem
 from mvd.core.ends import End, KeyEnd, passed
 from mvd.core.identity import (
     DEFAULT_TOKEN_DAYS,
-    MACHINE,
     NAME,
     IdentityError,
     Kind,
@@ -1652,23 +1651,17 @@ def router(core: Core) -> APIRouter:
 
     @api.get("/token")
     def own_token(request: Request) -> dict[str, Any]:
-        """The token this request carries: when it ends and from when it can be renewed."""
-        token_id, who = presented_token(request)
+        """The token this request carries, and when it ends."""
+        token_id, _ = presented_token(request)
         info = core.identities.token_info(token_id) or {}
-        renewable_from = None
-        # Renewing does not move the end of anybody else's, so there is nothing to wait for.
-        if info.get("expires_at") and who.name.startswith(MACHINE):
-            ends = datetime.fromisoformat(str(info["expires_at"]))
-            renewable_from = (ends - timedelta(days=RENEW_WINDOW_DAYS)).isoformat(
-                timespec="seconds"
-            )
-        return {**info, "renewable_from": renewable_from}
+        # Renewing never moves the end (ADR 0028 decision 29), so nothing waits for a day to do it.
+        # The field stays for a timer that was set up when it did.
+        return {**info, "renewable_from": None}
 
     @api.post("/token/rotate", status_code=201)
     def rotate_own_token(request: Request) -> dict[str, Any]:
         """Renew the token this request carries (issue #101): a new token with the same
-        reach and end (a machine's lasts as long again), shown once; the old one stops after
-        ``ROTATE_GRACE_MINUTES``. Like revoking
+        reach and end, shown once; the old one stops after ``ROTATE_GRACE_MINUTES``. Like revoking
         your own token it needs no grant, because it gives nothing new; it works only in the
         last ``RENEW_WINDOW_DAYS`` of the token's life, so a token cannot be kept alive
         early or twice."""

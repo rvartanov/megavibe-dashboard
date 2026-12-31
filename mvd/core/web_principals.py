@@ -24,7 +24,7 @@ from mvd.core import ends, removal
 from mvd.core.connecting import way_in_mode
 from mvd.core.context import Core
 from mvd.core.ends import End
-from mvd.core.identity import MACHINE, IdentityError, Kind, Principal, Sort, lifetime
+from mvd.core.identity import MACHINE, IdentityError, Kind, Principal, Sort, key_end, lifetime
 from mvd.core.may import overview, reach
 from mvd.core.oauth import OAuthError
 from mvd.core.permissions import SCOPE, GrantError, Mode
@@ -436,10 +436,12 @@ def routes(api: APIRouter, core: Core) -> None:
                     status.HTTP_409_CONFLICT, "the end of this key does not change here"
                 )
             now = core.identities.token_info(token_id) or {}
+            via = core.identities.token_via(token_id)
             try:
+                key_end(end, via or "")
                 if target.id != who.id and ends.outlasts(end.until(), now.get("expires_at")):
-                    core.roles.check_way_in(target, by=who)
-                    if core.identities.token_via(token_id) == "url":
+                    core.roles.check_way_in(target, by=who, whole=action == ISSUE)
+                    if via == "url":
                         core.permissions.check_address(target.id)
                 until = core.identities.set_token_end(token_id, end)
             except (IdentityError, GrantError, RoleError) as exc:
@@ -463,11 +465,12 @@ def routes(api: APIRouter, core: Core) -> None:
         def run() -> str | None:
             now = {c.id: c for c in core.oauth.connections(target.id, ended=True)}
             try:
+                key_end(end, "")
                 found = now.get(connection_id)
                 if found is not None and ends.outlasts(end.until(), found.expires_at):
-                    core.roles.check_way_in(target, by=who)
+                    core.roles.check_way_in(target, by=who, whole=not found.assignment)
                 return core.oauth.set_end(connection_id, end)
-            except (RoleError, GrantError) as exc:
+            except (IdentityError, RoleError, GrantError) as exc:
                 raise bad_request(exc) from None
             except OAuthError as exc:
                 raise HTTPException(exc.status, exc.description) from None
