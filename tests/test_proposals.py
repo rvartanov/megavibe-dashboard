@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from older import as_before
 from strong import make_strong, strong_headers
 
 from mvd.app import build_core, create_app
@@ -440,7 +441,8 @@ def test_people_hear_of_what_the_concierge_may_not_decide(
     _concierge(core, admin)
     filler = core.identities.by_name("concierge-ai")
     assert filler is not None
-    # Its own proposal, over a key of its own without the role.
+    # Its own proposal, over a key of its own that does not have the role's rights.
+    as_before(core.store)
     own = core.identities.issue_token(filler.id, "own")[1]
     assert _propose(_client(core), own).status_code == 202
     assert _told(core, admin) == {"admin": 1}

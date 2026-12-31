@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from older import as_before
 
 from mvd.app import build_core
 from mvd.core.context import Core
@@ -169,6 +170,41 @@ def test_a_token_limited_to_the_new_place_would_gain_it(core: Core, disabled: bo
             carry(core.permissions, OLD, NEW, ACTIONS, by="x", keep_out=keep_out)
         assert {c.holder for c in stopped.value.changes} == {f"token:{token_id}"}
     carry(core.permissions, OLD, NEW, ACTIONS, by="x", accept={f"token:{token_id}"})
+
+
+def _with_a_role(core: Core, who: Principal) -> Principal:
+    role = core.roles.create_role("does-nothing", by=boss(core))
+    held = core.roles.assign(role.id, by=boss(core), principal=who)
+    _, key = core.identities.issue_token(who.id, "key", assignment=held.id)
+    found = core.identities.authenticate(key)
+    assert found is not None
+    return found
+
+
+@pytest.mark.parametrize("keep_out", [False, True])
+def test_a_right_that_sleeps_stays_asleep(core: Core, keep_out: bool) -> None:
+    """From before rights added up it does not count for a key with a role (ADR 0028)."""
+    a = agent(core, "agent-a", (READ, "vault:demo", "free"))
+    as_before(core.store)
+    acting = _with_a_role(core, a)
+    if keep_out:
+        core.permissions.grant(a, by=boss(core), pattern=READ, scope="vault:shared", bootstrap=True)
+        # At the new place one that counts would reach it: the key with the role gains.
+        with pytest.raises(Widens):
+            carry(core.permissions, OLD, NEW, ACTIONS, by="x")
+    carry(core.permissions, OLD, NEW, ACTIONS, by="x", keep_out=keep_out)
+    assert modes(core, a, NEW)[1] is Mode.FREE
+    assert modes(core, acting, NEW) == [None, None, None]
+
+
+def test_a_right_that_counts_keeps_counting(core: Core) -> None:
+    a = agent(core, "agent-a", (READ, "vault:shared", "free"))
+    as_before(core.store)
+    core.permissions.grant(a, by=boss(core), pattern=READ, scope="vault:demo", bootstrap=True)
+    acting = _with_a_role(core, a)
+    carry(core.permissions, OLD, NEW, ACTIONS, by="x")
+    assert modes(core, acting, NEW)[1] is Mode.FREE
+    assert modes(core, acting, OTHER)[1] is None
 
 
 def test_too_many_exceptions_stop_the_move(core: Core) -> None:

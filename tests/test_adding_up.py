@@ -1,0 +1,139 @@
+"""Roles and single rights count together (ADR 0028 decisions 3, 5 and 22). Synthetic names."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from older import as_before
+
+from mvd.app import build_core
+from mvd.core import own_rights
+from mvd.core.context import Core
+from mvd.core.identity import Kind, Principal, Restriction
+from mvd.core.permissions import Mode
+from mvd.core.proposals import as_concierge
+from mvd.core.roles import Role
+
+READ, WRITE, WIKI = "tasks.task.read", "tasks.task.create", "docs.page.write"
+RISKY = "core.role.manage"
+
+
+@pytest.fixture
+def core(tmp_path: Path) -> Iterator[Core]:
+    built = build_core(tmp_path / "data")
+    yield built
+    built.store.close()
+
+
+@pytest.fixture
+def admin(core: Core) -> Principal:
+    who = core.identities.add("person-a", Kind.PERSON)
+    core.permissions.grant(who, by=who, bootstrap=True, role="admin")
+    core.permissions.grant(who, by=who, bootstrap=True, pattern=RISKY)
+    return who
+
+
+def _role(core: Core, admin: Principal, name: str, *patterns: str, mode: Mode = Mode.FREE) -> Role:
+    role = core.roles.create_role(name, by=admin)
+    for pattern in patterns:
+        core.permissions.grant_holder(role.holder, by=admin, pattern=pattern, mode=mode)
+    return role
+
+
+def _came_in(core: Core, token: str | None) -> Principal:
+    who = core.identities.authenticate(token or "")
+    assert who is not None
+    return who
+
+
+def test_an_agent_has_its_roles_and_its_single_rights(core: Core, admin: Principal) -> None:
+    role = _role(core, admin, "keeps-the-wiki", WIKI)
+    agent, _, token = core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    core.permissions.grant(agent, by=admin, pattern=WRITE, scope="board:a")
+    who = _came_in(core, token)
+    may = core.permissions
+    assert may.mode(who, WIKI) is Mode.FREE
+    assert may.mode(who, WRITE, "board:a") is Mode.FREE
+    assert may.mode(who, WRITE, "board:b") is None
+    # Where two cover the same the strictest wins.
+    core.permissions.grant(agent, by=admin, pattern=WIKI, mode=Mode.APPROVE)
+    assert may.mode(who, WIKI) is Mode.APPROVE
+    # What it is told is what it has.
+    told = own_rights.rights(core.permissions, who)["rights"]
+    assert len(told) == len(may.effective_grants(who)) == 3
+    # The right does not outlive its role's way in.
+    [(held, _, _)] = core.roles.live_roles_direct(agent)
+    core.roles.end_assignment(held, by=admin)
+    assert core.identities.authenticate(token or "") is None
+    assert may.effective_grants(who) == []
+
+
+def test_a_key_without_a_role_and_a_person_have_their_roles_too(
+    core: Core, admin: Principal
+) -> None:
+    role = _role(core, admin, "keeps-the-wiki", WIKI)
+    maker = core.identities.add("person-b", Kind.PERSON)
+    for who in (maker, core.identities.add("agent-a", Kind.AGENT)):
+        core.permissions.grant(who, by=admin, pattern=READ)
+        held = core.roles.assign(role.id, by=admin, principal=who)
+        came = _came_in(core, core.identities.issue_token(who.id, "key")[1])
+        assert core.permissions.mode(came, WIKI) is Mode.FREE
+        assert core.permissions.mode(came, READ) is Mode.FREE
+        limit = Restriction(("tasks.*",), None)
+        narrow = _came_in(core, core.identities.issue_token(who.id, "less", restriction=limit)[1])
+        assert core.permissions.mode(narrow, WIKI) is None
+        core.roles.set_role_active(role.id, False, by=admin)
+        assert core.permissions.mode(came, WIKI) is None
+        core.roles.set_role_active(role.id, True, by=admin)
+        core.roles.end_assignment(held.id, by=admin)
+        assert core.permissions.mode(came, WIKI) is None
+
+
+def test_what_came_through_a_role_is_not_handed_on(core: Core, admin: Principal) -> None:
+    role = _role(core, admin, "manages", RISKY, WIKI)
+    other = core.identities.add("person-b", Kind.PERSON)
+    core.roles.assign(role.id, by=admin, principal=other)
+    may = core.permissions
+    # An action that a person decides still asks for approval when it comes through a role.
+    assert may.mode(other, RISKY) is Mode.APPROVE
+    assert may.mode(other, WIKI) is Mode.FREE
+    assert not may.holds(other, WIKI, None)
+    assert may.own_mode(other, WIKI, None) is None
+    core.permissions.grant(other, by=admin, pattern=RISKY)
+    assert may.mode(other, RISKY) is Mode.FREE
+
+
+def test_who_is_narrowed_to_a_role_leans_on_nothing_else(core: Core, admin: Principal) -> None:
+    role = _role(core, admin, "concierge", WIKI)
+    agent, _, token = core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    core.permissions.grant(agent, by=admin, pattern=WRITE)
+    who = _came_in(core, token)
+    assert core.permissions.mode(who, WRITE) is Mode.FREE
+    with core.store.reading() as conn:
+        deciding = as_concierge(conn, who)
+    assert deciding is not None
+    assert core.permissions.mode(deciding, WIKI) is Mode.FREE
+    assert core.permissions.mode(deciding, WRITE) is None
+
+
+def test_the_change_over_gives_nobody_anything(core: Core, admin: Principal) -> None:
+    """Decision 22: a single right or a role that sleeps today stays asleep."""
+    role = _role(core, admin, "keeps-the-wiki", WIKI)
+    agent, _, token = core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    core.permissions.grant(agent, by=admin, pattern=WRITE)
+    plain = _came_in(core, core.identities.issue_token(agent.id, "plain")[1])
+    person = core.identities.add("person-b", Kind.PERSON)
+    core.permissions.grant(person, by=admin, pattern=READ)
+    core.roles.assign(role.id, by=admin, principal=person)
+    as_before(core.store)
+    who = _came_in(core, token)
+    may = core.permissions
+    assert (may.mode(who, WIKI), may.mode(who, WRITE)) == (Mode.FREE, None)
+    assert (may.mode(plain, WIKI), may.mode(plain, WRITE)) == (None, Mode.FREE)
+    assert (may.mode(person, WIKI), may.mode(person, READ)) == (None, Mode.FREE)
+    assert len(own_rights.rights(core.permissions, who)["rights"]) == 1
+    # What is given from now on counts, and only that.
+    core.permissions.grant(agent, by=admin, pattern=READ)
+    assert (may.mode(who, READ), may.mode(who, WRITE)) == (Mode.FREE, None)

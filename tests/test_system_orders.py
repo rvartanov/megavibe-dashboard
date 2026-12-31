@@ -266,6 +266,25 @@ def test_a_person_as_themselves_gives_no_order(world: World) -> None:
     assert world.claim()["order"] is None
 
 
+def test_a_single_right_gives_no_order(world: World) -> None:
+    """Rights add up, but a machine only listens to a role that has the right by name."""
+    world.revoke("system.machine.actions")
+    acting = world.core.identities.authenticate(world.token["Authorization"].split()[1])
+    assert acting is not None
+    who = world.core.identities.get(acting.id)
+    assert who is not None
+    world.core.permissions.grant(
+        who, by=world.person, pattern="system.machine.actions", scope="machine:server-a"
+    )
+    assert world.core.permissions.allowed(acting, "system.machine.actions", "machine:server-a")
+    assert world.ask().json()["detail"]["code"] == "order_role_only"
+    # Neither does a role that only counts beside a key of its own.
+    world.grant("system.machine.actions", "machine:server-a")
+    plain = world.core.identities.issue_token(who.id, "plain")[1]
+    world.token = {"Authorization": f"Bearer {plain}"}
+    assert world.ask().json()["detail"]["code"] == "order_role_only"
+
+
 def test_a_grant_for_every_machine_gives_no_order(world: World) -> None:
     world.revoke("system.machine.actions")
     world.grant("system.machine.actions", None)

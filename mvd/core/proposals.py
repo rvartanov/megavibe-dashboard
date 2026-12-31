@@ -30,7 +30,7 @@ from mvd.core.actions import ActionRegistry, Risk
 from mvd.core.approvals import RequestContext, shown
 from mvd.core.identity import Kind, Principal, direct_roles, live_assignment
 from mvd.core.notices import UNTOLD, Notices, cutoff
-from mvd.core.permissions import Holder, Mode, Permissions
+from mvd.core.permissions import Holder, Mode, Permissions, by_itself
 from mvd.core.storage import Store, utc_now
 
 CONCIERGE = "concierge"
@@ -295,9 +295,12 @@ class Proposals:
         while the decider is no person as themselves: ADR 0028 decision 10)."""
         if not self._may_see(decider, proposal):
             return None
-        mode = self._permissions.mode(decider, proposal.action, proposal.scope)
+        answer = self._permissions.answer(decider, proposal.action, proposal.scope)
+        mode = answer.mode
         if mode is None or mode is Mode.APPROVE:
             return None
+        if decider.assignment is None and not by_itself(answer.because):
+            return None  # what came through a role does not decide for somebody else
         themselves = decider.kind is Kind.PERSON and decider.assignment is None
         risky = self._actions.get(proposal.action).risk is Risk.RISKY
         return None if risky and not themselves else mode
@@ -380,10 +383,12 @@ def as_concierge(conn: sqlite3.Connection, who: Principal) -> Principal | None:
     grants, never the other roles the connection fills. A concierge decision rests on the
     concierge role alone, and the decision records that role (plan step 0c review)."""
     if who.role == CONCIERGE:
-        return replace(who, roles=(CONCIERGE,))
+        return replace(who, roles=(CONCIERGE,), adds=False)
     for assignment, _, name in direct_roles(conn, who.id):
         if name == CONCIERGE:
-            return replace(who, assignment=assignment, role=CONCIERGE, roles=(CONCIERGE,))
+            return replace(
+                who, assignment=assignment, role=CONCIERGE, roles=(CONCIERGE,), adds=False
+            )
     return None
 
 

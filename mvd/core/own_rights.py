@@ -57,12 +57,15 @@ def _role_decided(conn: sqlite3.Connection, assignment: str, grant: given.Given)
 def _roles(conn: sqlite3.Connection, who: Principal) -> dict[str, tuple[str, list[str]]]:
     """``role id -> (name, assignments)`` of what the caller acts as, as
     :meth:`Permissions.effective_grants` counts them."""
+    found: dict[str, tuple[str, list[str]]] = {}
     if who.assignment is None:
-        return {}
+        for assignment, role, name in direct_roles(conn, who.id, adding=True):
+            found.setdefault(role, (name, []))[1].append(assignment)
+        return found
     live = live_assignment(conn, who.assignment, who.id)
     if live is None:
         return {}
-    found = {live[0]: (live[1], [who.assignment])}
+    found[live[0]] = (live[1], [who.assignment])
     for assignment, role, name in direct_roles(conn, who.id):
         if assignment != who.assignment and name in who.roles:
             found.setdefault(role, (name, []))[1].append(assignment)
@@ -76,14 +79,15 @@ def rights(permissions: Permissions, who: Principal) -> dict[str, Any]:
     if who.standing is not None or who.via is not None or who.within is not None:
         return {"rights": [], "limit": None}
     held: list[tuple[Grant | HolderGrant, dict[str, str], list[str] | None]] = []
-    if who.assignment is not None:
-        with permissions.store.reading() as conn:
-            roles = _roles(conn, who)
-        for role, (name, assignments) in roles.items():
-            for grant in permissions.holder_grants(Holder("role", role)):
-                held.append((grant, {"role": name}, assignments))
-    else:
-        held += [(own, {}, None) for own in permissions.grants(who)]
+    with permissions.store.reading() as conn:
+        roles = _roles(conn, who)
+    for role, (name, assignments) in roles.items():
+        for grant in permissions.holder_grants(Holder("role", role)):
+            held.append((grant, {"role": name}, assignments))
+    if who.assignment is None or who.adds:
+        singles = permissions.grants_of(who.id, adding=who.assignment is not None)
+        held += [(own, {}, None) for own in singles]
+    if who.assignment is None:
         with permissions.store.reading() as conn:
             groups = [
                 (g, str(conn.execute(_GROUP_NAME, (g,)).fetchone()[0]))

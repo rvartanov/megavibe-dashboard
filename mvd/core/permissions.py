@@ -247,6 +247,17 @@ SCHEMA = Schema(
                 "UPDATE proposal SET notified_at = created_at",
             ),
         ),
+        Migration(
+            11,
+            "single rights that count beside roles",
+            (
+                # 1: the right also counts for whoever signs in with a role (ADR 0028 decision 3).
+                # What was given before this stays as it was (decision 22): 0, until a yes.
+                "ALTER TABLE grant_entry ADD COLUMN adds_up INTEGER NOT NULL DEFAULT 1"
+                " CHECK (adds_up IN (0, 1))",
+                "UPDATE grant_entry SET adds_up = 0",
+            ),
+        ),
     ),
 )
 
@@ -328,7 +339,7 @@ NO = Answer(None)
 
 # Raise this with every change to how rights are counted (what :meth:`Permissions.answers` says for
 # the same grants): ``mvd rights compare`` then knows that two lists were made by other rules.
-COUNTING = 1
+COUNTING = 2
 
 
 class GrantError(ValueError):
@@ -920,10 +931,12 @@ class Permissions:
     def effective_grants(self, principal: Principal) -> list[Grant | HolderGrant]:
         """The grants a principal acts with right now.
 
-        Acting as a role: that role's grants while the assignment is live, together with
-        those of every other role the principal fills directly right now (plan step 0c),
-        never its own grants or its groups'.
-        Acting as itself: its own grants and those of its groups.
+        Everything it was given adds up (ADR 0028 decision 3).
+        Signed in with a role: that role's grants while the assignment is live, those of every
+        other role the principal fills directly right now (plan step 0c), and its own grants,
+        never its groups'. Narrowed to a role (``adds`` is not set): the role's alone.
+        Acting as itself: its own grants, those of its groups and those of its roles.
+        What was given before rights added up counts only as it did then (``adds_up``).
         """
         if principal.assignment is not None:
             with self._store.reading() as conn:
@@ -940,12 +953,17 @@ class Permissions:
             acting: list[Grant | HolderGrant] = []
             for role_id in dict.fromkeys(role_ids):
                 acting.extend(self.holder_grants(Holder("role", role_id)))
+            if principal.adds:
+                acting.extend(self.grants_of(principal.id, adding=True))
             return acting
         found: list[Grant | HolderGrant] = list(self.grants(principal))
         with self._store.reading() as conn:
             groups = principal_groups(conn, principal.id)
+            roles = direct_roles(conn, principal.id, adding=True)
         for group in groups:
             found.extend(self.holder_grants(Holder("group", group)))
+        for role in dict.fromkeys(r for _, r, _ in roles):
+            found.extend(self.holder_grants(Holder("role", role)))
         return found
 
     def first_administrator(self) -> str | None:
@@ -963,12 +981,14 @@ class Permissions:
     def grants(self, principal: Principal) -> list[Grant]:
         return self.grants_of(principal.id)
 
-    def grants_of(self, principal_id: str) -> list[Grant]:
+    def grants_of(self, principal_id: str, *, adding: bool = False) -> list[Grant]:
+        """Somebody's single rights; with ``adding`` only those that also count for whoever
+        signs in with a role."""
         with self._store.reading() as conn:
             rows = conn.execute(
                 "SELECT id, principal, role, pattern, scope, mode, excluded FROM grant_entry"
-                " WHERE principal = ? ORDER BY granted_at, id",
-                (principal_id,),
+                " WHERE principal = ? AND adds_up >= ? ORDER BY granted_at, id",
+                (principal_id, int(adding)),
             ).fetchall()
         return [
             Grant(str(r[0]), str(r[1]), r[2], r[3], r[4], Mode(str(r[5])), _decode_excluded(r[6]))
@@ -1178,6 +1198,12 @@ class Permissions:
         ]
 
 
+def by_itself(because: Iterable[Grant | HolderGrant]) -> bool:
+    """Whether at least one of these grants is not through a role: what came through a role is
+    not decided with or handed on (ADR 0028 decision 5)."""
+    return any(isinstance(g, Grant) or g.holder.kind == "group" for g in because)
+
+
 def _mode(
     principal: Principal, registered: Action, because: tuple[Grant | HolderGrant, ...]
 ) -> Mode | None:
@@ -1202,7 +1228,9 @@ def _mode(
     if registered.name in principal.asks:
         return Mode.APPROVE
     if registered.person_decides and (
-        principal.kind is not Kind.PERSON or principal.assignment is not None
+        principal.kind is not Kind.PERSON
+        or principal.assignment is not None
+        or not by_itself(because)
     ):
         return Mode.APPROVE
     if principal.via is not None and (registered.risk is Risk.RISKY or registered.person_decides):

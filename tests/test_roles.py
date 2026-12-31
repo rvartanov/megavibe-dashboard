@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from older import as_before
 
 from mvd.core import identity, permissions
 from mvd.core.actions import Action, ActionRegistry, Risk
@@ -52,12 +53,13 @@ def _acting(env: Env, who: Principal, assignment: str) -> Principal:
     return found
 
 
-def test_an_entity_acting_as_a_role_has_only_the_roles_grants(env: Env) -> None:
+def test_what_was_given_before_rights_added_up_stays_apart(env: Env) -> None:
     role = env.roles.create_role("director", by=env.admin)
     env.perms.grant_holder(role.holder, by=env.admin, pattern="monitoring.incident.close")
     agent = env.ids.add("service-a", Kind.AGENT)
     env.perms.grant(agent, by=env.admin, pattern="monitoring.incident.read")
     assignment = env.roles.assign(role.id, by=env.admin, principal=agent)
+    as_before(env.perms.store)
 
     acting = _acting(env, agent, assignment.id)
     assert acting.role == "director"

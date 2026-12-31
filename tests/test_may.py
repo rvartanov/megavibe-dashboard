@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from older import as_before
 
 from mvd.app import build_core, create_app
 from mvd.concierge import own
@@ -112,6 +113,7 @@ def test_a_single_right_that_does_not_count_is_told(core: Core) -> None:
     core.permissions.grant_holder(role.holder, by=admin, pattern=READ)
     agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
     single = core.permissions.grant(agent, by=admin, pattern=WRITE)
+    as_before(core.store)
     found = may.overview(core, agent)
     assert found["asleep"] == [single.id]
     # With a key without a role it counts there, and the two ways are told apart.
@@ -172,6 +174,7 @@ def test_a_role_without_a_key_does_nothing(core: Core) -> None:
     core.permissions.grant_holder(role.holder, by=admin, pattern=READ)
     agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
     core.permissions.grant(agent, by=admin, pattern=WRITE)
+    as_before(core.store)
     core.identities.revoke_token(str(core.identities.tokens(agent.id)[0]["id"]))
     # Nothing works, so nothing is said to sleep beside something that does.
     assert may.overview(core, agent) == {"may": [], "asleep": [], "roles_asleep": False}
@@ -202,14 +205,21 @@ def test_who_is_paused_may_nothing_now(core: Core) -> None:
     assert may.overview(core, paused)["may"] == []
 
 
-def test_a_role_of_a_person_does_not_count_in_their_own_session(core: Core) -> None:
+def test_a_role_from_before_does_not_count_in_a_persons_own_session(core: Core) -> None:
     admin = _admin(core)
     role = core.roles.create_role("reads-tasks", by=admin)
     core.permissions.grant_holder(role.holder, by=admin, pattern=READ)
     person = core.identities.add("person-b", Kind.PERSON)
     assert not may.overview(core, person)["roles_asleep"]
     core.roles.assign(role.id, by=admin, principal=person)
+    as_before(core.store)
     assert may.overview(core, person)["roles_asleep"]
+    # Given now, it counts there.
+    more = core.roles.create_role("makes-tasks", by=admin)
+    core.permissions.grant_holder(more.holder, by=admin, pattern=WRITE)
+    core.roles.assign(more.id, by=admin, principal=person)
+    [found] = may.overview(core, person)["may"]
+    assert {t["name"] for line in found["lines"] for t in line["through"]} == {"makes-tasks"}
 
 
 def test_it_is_only_for_who_may_read_agents_and_roles(core: Core) -> None:

@@ -141,7 +141,7 @@ def acting(core: Core) -> Principal | None:
     if assignment is None:
         return None
     # As this role only: what else the agent may do does not count here.
-    return replace(found, assignment=assignment.id, role=role.name, roles=(role.name,))
+    return replace(found, assignment=assignment.id, role=role.name, roles=(role.name,), adds=True)
 
 
 def works_in(core: Core, agent: str) -> str | None:

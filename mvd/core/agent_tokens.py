@@ -178,7 +178,7 @@ def exchange(
     # The token names one role (``sub``, ``mvd_role``), so that role alone must allow the
     # audience: a connection's other roles (plan step 0c) do not lend it their rights here.
     if who.assignment is not None and who.role is not None:
-        who = replace(who, roles=(who.role,))
+        who = replace(who, roles=(who.role,), adds=False)
     try:
         token = core.perform(who, USE_ACTION, issue, scope=scope, detail="agent-token")
     except (Forbidden, ApprovalRequired, ProposalFiled):
@@ -249,7 +249,7 @@ def introspect(core: Core, service: Service, token: str, *, issuer: str) -> dict
     who = _live_credential(core, str(row[1]), issuer)
     if who is not None:
         # As at the exchange: a signed agent token speaks for its own role only.
-        who = replace(who, roles=(who.role,) if who.role else ())
+        who = replace(who, roles=(who.role,) if who.role else (), adds=False)
     if (
         who is None
         or not who.active

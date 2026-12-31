@@ -1577,6 +1577,10 @@ def router(core: Core) -> APIRouter:
                     status.HTTP_403_FORBIDDEN,
                     "a token acting as a role or with a restriction cannot issue tokens",
                 )
+            if who.kind is not Kind.PERSON:
+                # An agent gives nothing out, whatever its way in (ADR 0028 decision 5). Rights
+                # and roles ask a person first; a new key would be there at once.
+                raise HTTPException(status.HTTP_403_FORBIDDEN, "only a person gives out keys")
             # A token acts as its principal. Only issue one for yourself, or for an
             # agent that can do nothing you cannot; never for another person.
             if target.id != who.id and (

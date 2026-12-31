@@ -34,6 +34,7 @@ const SENTENCES = [
   ["assign a role to either a principal or a group", "one_receiver"],
   ["an assignment ends at a future time with a time zone", "end_in_past"],
   ["only a person connects a service to a role", "person_connects"],
+  ["only a person gives out keys", "person_keys"],
   ["only a person gives out a role's credential", "person_gives_key"],
   ["only a principal acting as itself hands out roles and groups", "act_as_self"],
   ["only the person who gave this agent a standing order renews it", "renew_order"],

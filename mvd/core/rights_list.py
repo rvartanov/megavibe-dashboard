@@ -116,7 +116,7 @@ def _ways(
         for assignment, _, role in filled:
             # MVD's own agent acts in one role without a key, also when it has keys. For anybody
             # else this keeps each role in sight while another one of theirs is off.
-            acting = replace(who, assignment=assignment, role=role, roles=(role,))
+            acting = replace(who, assignment=assignment, role=role, roles=(role,), adds=True)
             yield f"role:{assignment}", "role", "", acting
 
 
