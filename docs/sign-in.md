@@ -177,6 +177,12 @@ the last way to sign in, or the password's last second step, is in the audit log
 passkeys work and whether there is a password, an authenticator and a confirmed mail address;
 never an address, a passkey name or a secret. `last_seen_at` is the last authenticated call or
 visit, written at most once a minute; empty means not since MVD began recording it.
+`GET /api/core/principals/{id}/tokens` gives `last_used_at` for every key in the same way, whoever
+it is of and also when it has no end: a call with it, or a browser session it started. Without one,
+`uses_since` says from when a use would have been seen: what came before MVD kept it is not known,
+so watch for a while before you call a key unused. A call that is refused for want of a right counts
+here too; for stopping after days without use ([ADR 0028](adr/0028-who-roles-connections.md) decision 27) only what
+was done with a right counts.
 
 ## Limits
 

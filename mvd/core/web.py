@@ -342,6 +342,8 @@ def caller(request: Request) -> Principal:
         principal = live.principal if live else None
         if principal is not None and request.method in UNSAFE_METHODS:
             require_same_origin(request)
+        if live is not None and not quiet:
+            core.identities.used(live.token_id)
     if principal is not None and not quiet:
         core.identities.seen(principal.id)
     stand_for = request.headers.get(STANDING_HEADER)
@@ -1226,6 +1228,7 @@ def router(core: Core) -> APIRouter:
             sid, who, expires = core.sessions.start(token_id)
         except SessionError:
             raise sign_in_failed(request, "token", owner) from None
+        core.identities.used(token_id)
         end_old_session(request)
         start_cookie(response, sid, expires)
         signed_in(request, who, "token", f" token={token_id}")
@@ -1555,12 +1558,15 @@ def router(core: Core) -> APIRouter:
         def run() -> list[dict[str, Any]]:
             owner = target_of(principal_id).id
             rules = core.identities.unused(owner)
+            since = core.identities.uses_since()
             # ``passkey``: the token behind a passkey, which goes with the passkey itself.
             return [
                 {
                     **t,
                     "passkey": core.passkeys.owns_token(str(t["id"])),
                     **shown(rules, str(t["id"])),
+                    # From when a use would have been seen: before it, nobody knows.
+                    "uses_since": max(since, str(t["created_at"])),
                 }
                 for t in core.identities.tokens(owner)
             ]
@@ -1657,6 +1663,7 @@ def router(core: Core) -> APIRouter:
                 "a bearer token is required",
                 {"WWW-Authenticate": "Bearer"},
             )
+        core.identities.used(found[0])
         return found
 
     @api.get("/token")

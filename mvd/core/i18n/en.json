@@ -1486,6 +1486,8 @@
   "ends.how_long": "How long",
   "ends.if_unused": "stops after {days} days without use, now on {date}",
   "ends.key": "How long the key or address works",
+  "ends.key_not_used": "no use seen since {when}",
+  "ends.key_used": "last used {when}",
   "ends.last_day": "Last day",
   "ends.month": "30 days",
   "ends.never": "No end",

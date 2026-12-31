@@ -7,7 +7,7 @@ import {
   optional, quietIcon, recentPart, rights, rightsPart, seenText, roleRows, send,
 } from "/static/access.js";
 import { roleShown } from "/static/actor.js";
-import { changeEnd, endField, endOf, untilText, wayEndOf } from "/static/ends.js";
+import { changeEnd, endField, endOf, keyUsed, untilText, wayEndOf } from "/static/ends.js";
 import { loadMay, mayPart } from "/static/may.js";
 import { addPanel, bindAddPanels } from "/static/add_panel.js";
 
@@ -143,7 +143,7 @@ function tokensPart(ctx, tokens, may, own) {
     : "";
   if (!live.length && !add) return "";
   const rows = live.map((k) => {
-    const facts = [t("agents.connection.made", { date: formatDay(k.created_at) }), untilText(ctx, { ...k, ends_at: k.expires_at, ended: past(k) }) || t("people.token.no_end")];
+    const facts = [t("agents.connection.made", { date: formatDay(k.created_at) }), untilText(ctx, { ...k, ends_at: k.expires_at, ended: past(k) }) || t("people.token.no_end"), keyUsed(ctx, k)];
     const revoke = may("core.token.revoke")
       ? confirmPart(ctx, { label: t("people.token.revoke"), named: t("people.token.revoke_named", { name: k.label }), text: t("people.token.revoke_text"), attr: `data-revoke="${esc(k.id)}"` })
       : "";

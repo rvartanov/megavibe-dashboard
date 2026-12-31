@@ -8,7 +8,7 @@ import {
 } from "/static/access.js";
 import { agentShown, roleShown } from "/static/actor.js";
 import { chosen, nameField, rightsField, rolesField, withoutRisky } from "/static/connect.js";
-import { bindDates, changeEnd, endField, endOf, untilText, wayEndOf } from "/static/ends.js";
+import { bindDates, changeEnd, endField, endOf, keyUsed, untilText, wayEndOf } from "/static/ends.js";
 import { loadMay, mayPart } from "/static/may.js";
 import { readerPart } from "/static/vault_reader.js";
 
@@ -239,7 +239,7 @@ function connectionsPart(ctx, agent, clients, tokens, may, me) {
     const revoke = may("core.token.revoke")
       ? confirmPart(ctx, { label: t("agents.connection.revoke"), named: t("agents.connection.revoke_named", { name: k.label }), text: t("agents.connection.revoke_text"), attr: `data-revoke="${esc(k.id)}"` })
       : "";
-    return line(t(`agents.via.${k.via}`), [role ? t("agents.connection.as", { role: roleShown(role) }) : k.label, k.replaced_by ? t("agents.connection.old") : "", made(k.created_at), until(k)], renew + end + revoke);
+    return line(t(`agents.via.${k.via}`), [role ? t("agents.connection.as", { role: roleShown(role) }) : k.label, k.replaced_by ? t("agents.connection.old") : "", made(k.created_at), until(k), keyUsed(ctx, k)], renew + end + revoke);
   });
   const rows = [...clientRows, ...keyRows];
   return `<section class="mvd-mon-section"><h2>${esc(t("agents.connections"))}</h2>

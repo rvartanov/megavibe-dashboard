@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from mvd.app import build_core, create_app
 from mvd.concierge import own
 from mvd.core.context import Core
+from mvd.core.ends import End
 from mvd.core.identity import Kind, Principal, Sort
 from mvd.core.oauth import digest
 from mvd.core.permissions import Mode
@@ -119,6 +120,68 @@ def test_last_seen_is_written_at_most_once_a_minute(core: Core) -> None:
         conn.execute("UPDATE principal SET last_seen_at = ? WHERE id = ?", (old, who.id))
     core.identities.seen(who.id)
     assert (core.identities.times()[who.id][1] or "") > old
+
+
+def test_every_key_says_when_it_was_last_used(core: Core, client: TestClient) -> None:
+    """Also a person's own and one without an end."""
+    admin = _admin(core)
+    used, secret = core.identities.issue_token(admin.id, "in use", End())
+    idle, _ = core.identities.issue_token(admin.id, "not in use", End())
+    pasted, other = core.identities.issue_token(admin.id, "pasted", End())
+
+    def last() -> dict[str | None, str | None]:
+        return {t["id"]: t["last_used_at"] for t in core.identities.tokens(admin.id)}
+
+    assert [last()[i] for i in (used, idle, pasted)] == [None, None, None]
+    headers = {"Authorization": f"Bearer {secret}"}
+    rows = client.get(f"/api/core/principals/{admin.id}/tokens", headers=headers).json()
+    told = {r["id"]: r["last_used_at"] for r in rows}
+    assert told[used] is not None
+    assert (told[idle], told[pasted]) == (None, None)
+    # A browser session counts for the key it was started with; a refused key for none.
+    origin = {"Origin": str(client.base_url).rstrip("/")}
+    answer = client.post("/api/core/session", json={"token": other}, headers=origin)
+    assert answer.status_code == 200
+    assert last()[pasted] is not None
+    # A later call of that session counts, what a page reads by itself does not.
+    before = "2026-01-01T00:00:00.000000+00:00"
+    for background, counts in ((True, False), (False, True)):
+        with core.store.transaction() as conn:
+            conn.execute("UPDATE token SET last_used_at = ? WHERE id = ?", (before, pasted))
+        assert client.get(
+            "/api/core/me", headers={"mvd-background": "1"} if background else {}
+        ).is_success
+        assert (last()[pasted] != before) is counts
+    client.cookies.clear()
+    # The two routes of a key about itself count too, also when it is too early to renew.
+    asks, own = core.identities.issue_token(admin.id, "asks", 80)
+    renews, early = core.identities.issue_token(admin.id, "renews", 80)
+    bearer = {"Authorization": f"Bearer {own}"}
+    assert client.get("/api/core/token", headers=bearer).status_code == 200
+    bearer = {"Authorization": f"Bearer {early}"}
+    assert client.post("/api/core/token/rotate", headers=bearer).status_code == 409
+    assert None not in (last()[asks], last()[renews])
+    core.identities.revoke_token(idle)
+    assert core.identities.authenticate(secret + "x") is None
+    assert last()[idle] is None
+
+
+def test_a_key_from_before_its_use_was_kept_says_since_when_it_is(
+    core: Core, client: TestClient
+) -> None:
+    admin = _admin(core)
+    old, _ = core.identities.issue_token(admin.id, "old", End())
+    with core.store.transaction() as conn:
+        conn.execute(
+            "UPDATE token SET created_at = '2026-01-01T00:00:00+00:00' WHERE id = ?", (old,)
+        )
+    new, secret = core.identities.issue_token(admin.id, "new", End())
+    url = f"/api/core/principals/{admin.id}/tokens"
+    rows = client.get(url, headers={"Authorization": f"Bearer {secret}"}).json()
+    told = {r["id"]: r for r in rows}
+    assert told[old]["last_used_at"] is None
+    assert told[old]["uses_since"] == core.identities.uses_since() > told[old]["created_at"]
+    assert told[new]["uses_since"] == told[new]["created_at"]
 
 
 def test_a_refused_credential_is_not_a_visit(core: Core, client: TestClient) -> None:
