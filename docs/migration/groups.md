@@ -15,7 +15,8 @@ worse than an update that waits. So take the groups out with the version before:
    `mvd rights list --data DIR --out before.json` and `mvd rights plan --data DIR --out plan.md`. The
    plan names every group with its members, its roles and its rights.
 2. Give each member under Who what the group gave: the same role, or the same right with the same place
-   and mode. For more than one member a role is easiest. **Whoever has a key, an app or an open
+   and mode. A right of the group that asks first or only reports holds its members back too: give
+   it as well, or they become freer. For more than one member a role is easiest. **Whoever has a key, an app or an open
    request that works through a role of the group needs that role directly**, and with an end no later than the
    group has. What did not work any more needs nothing: step 5 closes it for good.
 3. Give open tasks of a group another owner, and drop boxes that tell a group other receivers. What you

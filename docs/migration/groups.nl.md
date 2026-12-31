@@ -15,7 +15,8 @@ een update die wacht. Haal de groepen er dus uit met de versie ervoor:
    `mvd rights list --data DIR --out before.json` en `mvd rights plan --data DIR --out plan.md`. Het
    plan noemt elke groep met haar leden, rollen en rechten.
 2. Geef elk lid onder Wie wat de groep gaf: dezelfde rol, of hetzelfde recht met dezelfde plek
-   en stand. Bij meer leden is een rol het makkelijkst. **Wie een sleutel, app of open aanvraag
+   en stand. Een recht van de groep dat eerst vraagt of alleen meldt,
+   houdt de leden ook tegen: geef het ook, anders worden ze vrijer. Bij meer leden is een rol het makkelijkst. **Wie een sleutel, app of open aanvraag
    heeft die werkt via een rol van de groep, heeft die rol zelf nodig**, met een einde dat niet later is dan dat van de
    groep. Wat al niet meer werkte, heeft niets nodig: stap 5 sluit het voorgoed.
 3. Geef open taken van een groep een andere eigenaar, en afgeefbakken die een groep melden andere ontvangers. Wat je
