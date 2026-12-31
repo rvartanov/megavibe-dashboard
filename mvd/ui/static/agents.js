@@ -51,13 +51,14 @@ export async function showConnect(ctx) {
       <label class="ds-field"><span class="ds-label">${esc(t("agents.key.name"))}</span>
       <input class="ds-input" name="name" required maxlength="48" pattern="${NAME_PATTERN}" autocomplete="off" autocapitalize="none" spellcheck="false"><span class="ds-hint">${esc(t("agents.key.name_hint"))}</span></label>
       <label class="ds-field"><span class="ds-label">${esc(t("agents.key.role"))}</span>
-      <select class="ds-select" name="role">${roles.map((r) => `<option value="${esc(r.id)}"${r.id === wanted ? " selected" : ""}>${esc(roleShown(r.name))}</option>`).join("")}</select>
+      <select class="ds-select" name="role" required><option value="">${esc(t("agents.key.role_choose"))}</option>${roles.map((r) => `<option value="${esc(r.id)}"${r.risky ? " data-risky" : ""}${r.id === wanted ? " selected" : ""}>${esc(roleShown(r.name))}</option>`).join("")}</select>
       <span class="ds-hint">${esc(t("agents.key.role_hint"))}</span></label>
       <fieldset class="ds-field mvd-choice"><legend class="ds-label">${esc(t("who.sort"))}</legend>
       ${["ai", "program"].map((s) => `<label class="ds-check"><input type="radio" name="sort" value="${s}" required> ${esc(t(`who.sort.${s}`))}</label>`).join("")}</fieldset>
       <fieldset class="ds-field mvd-choice"><legend class="ds-label">${esc(t("agents.key.via"))}</legend>
       <label class="ds-check"><input type="radio" name="via" value="bearer" checked> ${esc(t("agents.key.via_bearer"))}</label>
-      <label class="ds-check"><input type="radio" name="via" value="url"> ${esc(t("agents.key.via_url"))}</label></fieldset>
+      <label class="ds-check"><input type="radio" name="via" value="url"> ${esc(t("agents.key.via_url"))}</label>
+      <span class="ds-hint" data-address hidden>${esc(t("agents.key.via_url_hint"))}</span></fieldset>
       <label class="ds-field"><span class="ds-label">${esc(t("agents.key.days"))}</span>
       <input class="ds-input" name="days" type="number" min="1" max="365" value="90" required></label>
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("agents.key.submit"))}</button></div></form>`
@@ -65,7 +66,18 @@ export async function showConnect(ctx) {
   bindOnce(ctx, main);
   const say = (text) => { document.getElementById("agents-status").textContent = text; };
   const fail = (error) => (error.signin ? ctx.signin() : say(errorText(ctx, error)));
-  main.querySelector("form[data-connect]")?.addEventListener("submit", async (event) => {
+  // A secret address: no role with risky rights, and shorter unless somebody says otherwise.
+  const form = main.querySelector("form[data-connect]");
+  for (const way of form?.querySelectorAll("input[name=via]") || []) {
+    way.addEventListener("change", () => {
+      const secret = way.value === "url";
+      form.querySelector("[data-address]").hidden = !secret;
+      for (const option of form.querySelectorAll("option[data-risky]")) option.disabled = secret;
+      if (secret && form.role.selectedOptions[0]?.disabled) form.role.value = "";
+      if (form.days.value === (secret ? "90" : "30")) form.days.value = secret ? "30" : "90";
+    });
+  }
+  form?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const button = event.target.querySelector("button[type=submit]");
     const data = new FormData(event.target);
@@ -213,7 +225,7 @@ function connectionsPart(ctx, agent, clients, tokens, may, me) {
     const role = roleOf(k.assignment);
     const renew = agent.active && !k.replaced_by && (role ? may(MANAGE) && mine : !k.assignment && may("core.token.issue"))
       ? `<details class="mvd-confirm-step"><summary aria-label="${esc(role ? t("agents.connection.renew_named", { role: roleShown(role) }) : t("agents.connection.replace_named", { name: k.label }))}">${esc(t("agents.connection.renew"))}</summary><form class="mvd-route-form" data-renew="${esc(role ? `estate/assignments/${encodeURIComponent(k.assignment)}/token` : `tokens/${encodeURIComponent(k.id)}/replace`)}" data-role="${esc(role || "")}">
-        <label class="ds-field"><span class="ds-label">${esc(t("agents.key.days"))}</span><input class="ds-input" name="days" type="number" min="1" max="365" value="90" required></label>
+        <label class="ds-field"><span class="ds-label">${esc(t("agents.key.days"))}</span><input class="ds-input" name="days" type="number" min="1" max="365" value="${k.via === "url" ? 30 : 90}" required></label>
         <label class="ds-field"><span class="ds-label">${esc(t("agents.connection.grace"))}</span><select class="ds-select" name="grace"><option value="24">${esc(t("agents.connection.grace_day"))}</option><option value="0">${esc(t("agents.connection.grace_now"))}</option></select></label>
         <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("agents.connection.renew"))}</button></div></form></details>`
       : "";

@@ -147,9 +147,7 @@ def add_parsers(commands: Any, t: Callable[[str], str]) -> None:
     renew.add_argument(
         "--token-file", type=Path, required=True, metavar="PATH", help=t("cli.help.operator_token")
     )
-    renew.add_argument(
-        "--days", type=int, default=DEFAULT_TOKEN_DAYS, help=t("cli.help.operator_days")
-    )
+    renew.add_argument("--days", type=int, default=None, help=t("cli.help.operator_days"))
     renew.add_argument(
         "--grace-hours", type=int, default=24, help=t("cli.help.operator_grace_hours")
     )
@@ -579,10 +577,11 @@ def _renew(args: argparse.Namespace, lang: str) -> int:
     def step(core: Any, admin: Any) -> str:
         from datetime import timedelta
 
-        from mvd.core.identity import MAX_TOKEN_DAYS, IdentityError, Kind
+        from mvd.core.identity import MAX_TOKEN_DAYS, IdentityError, Kind, lifetime
+        from mvd.core.permissions import GrantError
         from mvd.core.roles import RoleError
 
-        if not 1 <= args.days <= MAX_TOKEN_DAYS:
+        if args.days is not None and not 1 <= args.days <= MAX_TOKEN_DAYS:
             raise Refused(i18n.translate("cli.operator.bad_days", lang, most=MAX_TOKEN_DAYS))
         if not 0 <= args.grace_hours <= 24 * 7:
             raise Refused(i18n.translate("cli.operator.bad_grace", lang))
@@ -603,6 +602,8 @@ def _renew(args: argparse.Namespace, lang: str) -> int:
         # tokens in their grace period are left (their successor revoked, say), a fresh
         # token is issued instead.
         current = core.identities.renewable_token(assignment.id)
+        via = "bearer" if current is None else core.identities.token_via(current)
+        days = lifetime(args.days, via)
         with new_private_file(args.token_file, lang) as write:
 
             def renew() -> Any:
@@ -611,17 +612,19 @@ def _renew(args: argparse.Namespace, lang: str) -> int:
                     # role's grants and does not fill it.
                     core.roles.check_credential(role.id, by=admin, assignment_id=assignment.id)
                     if current is not None:
+                        if via == "url":
+                            core.permissions.check_address(agent.id)
                         new_id, token, _ = core.identities.rotate_token(
-                            current, grace=timedelta(hours=args.grace_hours), days=args.days
+                            current, grace=timedelta(hours=args.grace_hours), days=days
                         )
                     else:
                         new_id, token = core.identities.issue_token(
                             agent.id,
                             f"connection {role.name}",
-                            args.days,
+                            days,
                             assignment=assignment.id,
                         )
-                except (IdentityError, RoleError) as exc:
+                except (IdentityError, RoleError, GrantError) as exc:
                     raise ValueError(str(exc)) from None
                 # Inside the transaction: if the file cannot be written, nothing is kept.
                 write(token)
@@ -636,7 +639,7 @@ def _renew(args: argparse.Namespace, lang: str) -> int:
                 scope=f"role:{role.id}",
                 detail=(
                     f"renew principal={agent.id} assignment={assignment.id}"
-                    f" old={current} days={args.days} grace_hours={args.grace_hours} {VIA}"
+                    f" old={current} days={days} grace_hours={args.grace_hours} {VIA}"
                 ),
                 outcome_detail=lambda new_id: f"token={new_id}",
             )

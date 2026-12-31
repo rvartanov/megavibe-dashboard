@@ -335,6 +335,14 @@ class GrantError(ValueError):
     """A grant request is not acceptable."""
 
 
+class AddressError(GrantError):
+    """A secret address and a risky right never go together (ADR 0028 decision 9)."""
+
+    def __init__(self, names: Iterable[str]) -> None:
+        told = ", ".join(names)
+        super().__init__(f"a secret address and a risky right do not go together: {told}")
+
+
 CORE_ROLES = (
     RoleTemplate("viewer", "role.viewer", ("*.read",)),
     RoleTemplate("admin", "role.admin", ("*",)),
@@ -509,6 +517,7 @@ class Permissions:
             grant = Grant(
                 "g_" + secrets.token_hex(8), principal.id, role, pattern, scope, chosen, cut
             )
+            guard = self.address_guard(conn)
             conn.execute(
                 "INSERT INTO grant_entry (id, principal, role, pattern, scope, mode, granted_by,"
                 " granted_at, excluded) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -524,6 +533,7 @@ class Permissions:
                     _encode_excluded(cut),
                 ),
             )
+            guard()
             given.record(conn, grant.id)
         return grant
 
@@ -764,6 +774,7 @@ class Permissions:
             grant = HolderGrant(
                 "hg_" + secrets.token_hex(8), holder, role, pattern, scope, chosen, cut
             )
+            guard = self.address_guard(conn)
             conn.execute(
                 "INSERT INTO holder_grant (id, role, grp, template, pattern, scope, mode,"
                 " granted_by, granted_at, excluded) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -780,6 +791,7 @@ class Permissions:
                     _encode_excluded(cut),
                 ),
             )
+            guard()
             given.record(conn, grant.id)
         return grant
 
@@ -1081,6 +1093,59 @@ class Permissions:
             for grant in self.holder_grants(h)
         )
 
+    # -- secret addresses (ADR 0028 decision 9) ----------------------------------
+
+    def risky(self, grant: Grant | HolderGrant) -> bool:
+        """Whether a grant is for a risky action, at whatever place."""
+        return any(a.risk is Risk.RISKY and self.gives(grant, a) for a in self._actions)
+
+    def _risky_grants(self, conn: sqlite3.Connection, principal_id: str) -> set[str]:
+        """The ids of every risky grant somebody has, by itself, through a group or through a
+        role. One that does not count now, such as of a role that is off, is there too."""
+        groups = principal_groups(conn, principal_id)
+        marks = ",".join("?" * len(groups))
+        rows = conn.execute(
+            "SELECT DISTINCT role FROM assignment WHERE ended_at IS NULL"  # noqa: S608 (placeholders only)
+            f" AND (ends_at IS NULL OR ends_at > ?) AND (principal = ? OR grp IN ({marks}))",
+            (utc_now(), principal_id, *groups),
+        ).fetchall()
+        holders = [Holder("group", g) for g in groups] + [Holder("role", str(r[0])) for r in rows]
+        found: list[Grant | HolderGrant] = [*self.grants_of(principal_id)]
+        for holder in holders:
+            found += self.holder_grants(holder)
+        return {g.id for g in found if self.risky(g)}
+
+    def check_address(self, principal_id: str) -> None:
+        """Raise when this agent cannot have a (new) secret address."""
+        with self._store.reading() as conn:
+            if self._risky_grants(conn, principal_id):
+                raise AddressError(_names(conn, [principal_id]))
+
+    def address_guard(self, conn: sqlite3.Connection) -> Callable[[], None]:
+        """Call it before a change that gives somebody something, and what it returns after it, in
+        the same transaction: that raises when anybody with a secret address has a risky right
+        more. What such an agent had already keeps working, also after its
+        role was off for a while."""
+
+        def now() -> set[tuple[str, str]]:
+            rows = conn.execute(
+                "SELECT DISTINCT principal FROM token WHERE via = 'url' AND revoked_at IS NULL"
+                " AND (expires_at IS NULL OR expires_at > ?)"
+                # The address of a role that was ended for good never works again.
+                " AND NOT EXISTS (SELECT 1 FROM assignment a WHERE a.id = token.assignment"
+                " AND a.ended_at IS NOT NULL)",
+                (utc_now(),),
+            ).fetchall()
+            return {(str(r[0]), g) for r in rows for g in self._risky_grants(conn, str(r[0]))}
+
+        before = now()
+
+        def check() -> None:
+            if more := now() - before:
+                raise AddressError(_names(conn, {who for who, _ in more}))
+
+        return check
+
     def gives(self, grant: Grant | HolderGrant, action: Action) -> bool:
         """Whether a grant is for this action, at whatever place."""
         return any(_covers(p, action.name, action.risk) for p in self._patterns(grant))
@@ -1144,6 +1209,11 @@ def _mode(
         # On a person's instruction, a risky change still waits for that person.
         return Mode.APPROVE
     return found
+
+
+def _names(conn: sqlite3.Connection, ids: Iterable[str]) -> list[str]:
+    found = (conn.execute("SELECT name FROM principal WHERE id = ?", (i,)).fetchone() for i in ids)
+    return sorted(str(row[0]) for row in found if row is not None)
 
 
 def _created_by(conn: sqlite3.Connection, principal_id: str) -> str | None:

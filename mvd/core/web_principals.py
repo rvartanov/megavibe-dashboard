@@ -22,9 +22,9 @@ from pydantic import BaseModel
 
 from mvd.core import removal
 from mvd.core.context import Core
-from mvd.core.identity import MACHINE, IdentityError, Kind, Principal, Sort
+from mvd.core.identity import MACHINE, IdentityError, Kind, Principal, Sort, lifetime
 from mvd.core.may import overview, reach
-from mvd.core.permissions import SCOPE
+from mvd.core.permissions import SCOPE, GrantError
 from mvd.core.sessions import LINK_MINUTES, SessionError
 from mvd.core.web import (
     LINK_FOR,
@@ -372,14 +372,17 @@ def routes(api: APIRouter, core: Core) -> None:
                     "a token can only be issued for yourself "
                     "or for an agent with no more rights than you",
                 )
+            via = core.identities.token_via(token_id)
             try:
+                if via == "url":
+                    core.permissions.check_address(target.id)
                 new_id, token, _ = core.identities.rotate_token(
                     token_id,
                     grace=timedelta(hours=body.grace_hours),
-                    days=body.days,
+                    days=lifetime(body.days, via),
                     without_role=True,
                 )
-            except IdentityError as exc:
+            except (IdentityError, GrantError) as exc:
                 raise bad_request(exc) from None
             return new_id, token
 

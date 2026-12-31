@@ -35,6 +35,8 @@ TOKEN_PREFIX = "mvd_"  # noqa: S105 (a prefix, not a secret)
 MAX_TOKEN_LENGTH = 200
 DEFAULT_TOKEN_DAYS = 90
 MAX_TOKEN_DAYS = 3650
+# A secret address is the key itself: a year at most (ADR 0028 decision 9).
+ADDRESS_DAYS, MAX_ADDRESS_DAYS = 30, 365
 ACTOR_ROLES_MAX = 600  # characters of extra role names in an audit actor
 SEEN_SECONDS = 60  # a visit is written at most this often
 NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,47}")
@@ -430,6 +432,11 @@ def role_names(conn: sqlite3.Connection, but: str = "") -> list[str]:
     return [str(n) for row in (*rows, *past) for n in row if n]
 
 
+def lifetime(days: int | None, via: str) -> int:
+    """How long a new key or secret address lasts when nobody said it."""
+    return days or (ADDRESS_DAYS if via == "url" else DEFAULT_TOKEN_DAYS)
+
+
 def new_token() -> str:
     return TOKEN_PREFIX + secrets.token_urlsafe(32)
 
@@ -716,8 +723,9 @@ class Identities:
         With ``assignment`` the token acts as that assignment's role only; the
         assignment must currently give the principal its role.
         """
-        if not 1 <= days <= MAX_TOKEN_DAYS:
-            raise IdentityError(f"a token lasts between 1 and {MAX_TOKEN_DAYS} days")
+        most = MAX_ADDRESS_DAYS if via == "url" else MAX_TOKEN_DAYS
+        if not 1 <= days <= most:
+            raise IdentityError(f"a token lasts between 1 and {most} days")
         principal = self.get(principal_id)
         if principal is None or not principal.active:
             raise IdentityError("tokens are only issued to active principals")
@@ -855,8 +863,9 @@ class Identities:
                     else timedelta(days=DEFAULT_TOKEN_DAYS)
                 )
                 days = max(1, min(MAX_TOKEN_DAYS, round(lifetime / timedelta(days=1))))
-            if not 1 <= days <= MAX_TOKEN_DAYS:
-                raise IdentityError(f"a token lasts between 1 and {MAX_TOKEN_DAYS} days")
+            most = MAX_ADDRESS_DAYS if str(row[13]) == "url" else MAX_TOKEN_DAYS
+            if not 1 <= days <= most:
+                raise IdentityError(f"a token lasts between 1 and {most} days")
             # Mark the old token first: a second renewal of it is refused (the conditional
             # update makes the check and the change one step).
             stop = now + grace
