@@ -371,15 +371,37 @@ Records are `A`, `AAAA`, `CNAME`, `TXT`, `MX`, `CAA` or `SRV`, with a TTL of 60,
 86400 seconds. `dns_change_preview` takes `{action, zone, record, old, revision}` and answers
 what will be added, removed and taken over, whether it is public and a `plan_id` that covers
 the revision, the change and the zone as the provider has it now. `dns_change_apply` takes the
-same plus `plan_id` (and `acknowledge_public: true` for a public change); it reads the zone
-again and refuses when anything moved (`dns_plan_changed`, `dns_revision_changed`), asks a
-write token of five minutes, writes, reads the zone back and records only what is really
-there. A public change is a risky action, so with the usual grant mode it waits for a person's
-approval and runs when the same call is sent again with `mvd_approval`. When the read-back
-does not show the whole change the answer is the error `dns_apply_incomplete`; what did happen is recorded, so MVD never loses track of a record it
-made. When the read-back itself fails, MVD records what the provider acknowledged; a record
-that turns out not to be there can then be removed, which only stops managing it. Audit
-entries carry counts and the revision, never names or addresses.
+same plus `plan_id` (and `acknowledge_public: true` for a public change). It reads the zone
+again, refuses when anything moved (`dns_plan_changed`, `dns_revision_changed`), and then works
+in three steps:
+
+1. In one short store transaction it checks the rights, and that the caller's account and token
+   still work, uses up the approval, takes the revision and writes `started` in the audit log.
+2. With no transaction open, so that a slow provider holds up nobody, it asks a write token of
+   five minutes, writes and reads the zone back.
+3. In a second short transaction it records only what is really there, with the outcome in the
+   audit log.
+
+A refusal before step 2 changes nothing and keeps the approval. A record that somebody changes at
+the provider between that reading and the write is not noticed beforehand: MVD only removes a
+record exactly as it read it, and the read-back shows what came of it.
+
+One change runs at a time; a second one gets `busy` and keeps its approval. A `dns.lock` in the
+data directory that is not a private file of the server stops every change
+(`dns_lock_unusable`). A request to the provider takes at most 30 seconds in all. A revision and an
+approval work once: when step 2 fails, or MVD stops halfway, the same call is refused, and a new
+preview shows what the provider has. A record that was added but not recorded can then be taken
+over. In the audit log a `started` without an outcome is a change that MVD could not finish.
+
+A public change is a risky action, so with the usual grant mode it waits for a person's approval
+and runs when the same call is sent again with `mvd_approval`. When the read-back does not show
+the whole change the answer is the error `dns_apply_incomplete`; what did happen is recorded, so
+MVD never loses track of a record it made. When it does show the whole change, the change is
+complete, also when the provider's answer to the write was lost. When the read-back itself
+fails, or MVD cannot record the result, the answer is `dns_outcome_unknown`. Without a read-back
+MVD records what the provider acknowledged; a record that turns out
+not to be there can then be removed, which only stops managing it. Audit entries carry counts
+and the revision, never names or addresses.
 
 MVD asks for read-only tokens of 30 minutes and renews them a minute early. The key is a
 credential file for now; once connections exist (ADR 0002) it moves to the vault. A wrong

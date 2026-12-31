@@ -12,7 +12,9 @@ tools below:
   revision (``system.dns.read``).
 - ``dns_change_preview``: what a change does to the zone now, with a ``plan_id``
   (``system.dns.manage``; a public change also needs ``system.dns.publish``).
-- ``dns_change_apply``: the previewed change, written, read back and audited. A public change
+- ``dns_change_apply``: the previewed change, written, read back and audited. The zone is read
+  once more, the rights, the approval and the revision are settled in one transaction, then the
+  provider is asked with none open, then the outcome is recorded. A public change
   is recorded under ``system.dns.publish`` with the stricter mode of both actions (a risky
   action: it waits for a person's approval) and must be acknowledged
   (``acknowledge_public``). Audit entries carry counts and the revision, never names or
@@ -21,21 +23,25 @@ tools below:
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from typing import Any
 
 from fastapi import APIRouter
 
-from mvd.core.context import Core
+from mvd.core.context import Core, Forbidden
 from mvd.core.identity import Principal
+from mvd.core.mcp import credential_still_valid
 from mvd.core.permissions import Mode, strictest
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, perform
 from mvd.system import actions
 from mvd.system.dns import Dns, SharedDns
-from mvd.system.dns_changes import TTLS, TYPES, Change, DnsChanges, change_from
+from mvd.system.dns_changes import TTLS, TYPES, Change, DnsChanges, Done, Plan, change_from
 from mvd.system.errors import StateError
+
+log = logging.getLogger(__name__)
 
 Errors = Callable[[], AbstractContextManager[None]]
 
@@ -93,6 +99,21 @@ def _parsed(args: Mapping[str, Any]) -> tuple[Change, int]:
     return change_from(values), revision
 
 
+def _still_has_access(core: Core, who: Principal) -> bool:
+    """Whether the caller's credential still signs in, and everyone it acts for or within is
+    still active. An agent that carries out a person's instruction (``via``) is the one that
+    signed in, or the role in ``within``."""
+    if not credential_still_valid():
+        return False
+    asked: Principal | None = who
+    while asked is not None:
+        found = core.identities.get(asked.id)
+        if found is None or not found.active:
+            return False
+        asked = asked.within
+    return True
+
+
 def tools(core: Core, errors: Errors, shared: SharedDns) -> list[Tool]:
     def refuse_unless(who: Principal, action: str) -> None:
         if not core.permissions.allowed(who, action):
@@ -131,41 +152,93 @@ def tools(core: Core, errors: Errors, shared: SharedDns) -> list[Tool]:
             reader = shared.get(core)
             flow = _changes(core, reader)
             change, revision = _parsed(args)
-            found = flow.plan(change, revision)
-            action, floor = actions.DNS_MANAGE, Mode.FREE
-            if found["public"]:
-                if args.get("acknowledge_public") is not True:
-                    raise StateError("dns_plan_changed", "acknowledge_public")
-                # One change, one decision: recorded under publish with the stricter mode of
-                # both, so one approval by someone who holds publish covers it.
-                action = actions.DNS_PUBLISH
-                modes = (core.permissions.mode(who, m) for m in (actions.DNS_MANAGE, action))
-                floor = strictest([m for m in modes if m is not None])
-            done = perform(
-                core,
-                who,
-                action,
-                lambda: flow.apply(change, revision, plan_id, who.actor),
-                at_least=floor,
-                detail=(
-                    f"dns revision={revision} add={len(found['add'])}"
-                    f" remove={len(found['remove'])} take-over={len(found['take_over'])}"
-                    f" forget={len(found['forget'])}"
-                ),
-                outcome_detail=lambda r: (
-                    f"revision={r['revision']} complete={r['complete']}".lower()
-                ),
-            )
+            with flow.lock():
+                action, plan = _claimed(who, args, flow, change, revision, plan_id)
+                done = _carried_out(who, action, flow, change, plan)
+            # After the lock: it waits for a read of the zones that is still going.
             reader.forget()
-            if not done["complete"]:
+            if done is None or done.unknown:
+                raise StateError("dns_outcome_unknown")
+            if not done.result["complete"]:
+                raise StateError("dns_apply_incomplete")
+            return done.result
+
+    def _claimed(
+        who: Principal,
+        args: Mapping[str, Any],
+        flow: DnsChanges,
+        change: Change,
+        revision: int,
+        plan_id: str,
+    ) -> tuple[str, Plan]:
+        """Step 1: settle everything about the change before the provider is asked to make it.
+        Whatever this raises, nothing was changed and the approval still counts."""
+        # The last thing before the claim, so that the zone is as fresh as it can be.
+        plan = flow.planned(change, revision)
+        found = plan.shown
+        action, floor = actions.DNS_MANAGE, Mode.FREE
+        if found["public"]:
+            if args.get("acknowledge_public") is not True:
+                raise StateError("dns_plan_changed", "acknowledge_public")
+            # One change, one decision: recorded under publish with the stricter mode of
+            # both, so one approval by someone who holds publish covers it.
+            action = actions.DNS_PUBLISH
+            refuse_unless(who, action)
+            modes = (core.permissions.mode(who, m) for m in (actions.DNS_MANAGE, action))
+            floor = strictest([m for m in modes if m is not None])
+        if found["plan_id"] != plan_id:  # before an approval is asked or used for it
+            raise StateError("dns_plan_changed", "the zone changed since the preview")
+
+        def claim() -> None:
+            # Reading the zone took time, and ``who`` is from before it.
+            if not _still_has_access(core, who):
+                raise Forbidden(action, None)
+            flow.claim(revision)
+
+        # One transaction: the rights, the approval (used up), the revision (taken) and the
+        # audit entry. A crash after this leaves "started" without an outcome.
+        perform(
+            core,
+            who,
+            action,
+            claim,
+            at_least=floor,
+            detail=(
+                f"dns revision={revision} add={len(found['add'])}"
+                f" remove={len(found['remove'])} take-over={len(found['take_over'])}"
+                f" forget={len(found['forget'])} started"
+            ),
+        )
+        return action, plan
+
+    def _carried_out(
+        who: Principal, action: str, flow: DnsChanges, change: Change, plan: Plan
+    ) -> Done | None:
+        """Steps 2 and 3: the change at the provider and its record; None when MVD failed on
+        the way, so that nobody can say what came of it."""
+        target = f"system dns revision={plan.shown['revision'] + 1}"
+        try:
+            # Outside any transaction: the provider may take long.
+            done = flow.carry_out(change, plan)
+            # One transaction: the result with its audit entry. No second check of the
+            # rights: what happened is recorded, also when a right was withdrawn meanwhile.
+            with core.store.unit():
+                flow.record(change, done, who.actor)
+                complete = done.result["complete"]
                 core.audit.append(
                     who.actor,
                     action,
-                    f"system dns revision={done['revision']} incomplete",
-                    "failed",
+                    f"{target} complete={complete}".lower() + (" unknown" if done.unknown else ""),
+                    "ok" if complete else "failed",
                 )
-                raise StateError("dns_apply_incomplete")
             return done
+        except Exception as exc:  # noqa: BLE001 (the change may be made: the caller has to know)
+            log.error("a DNS change was not finished: %s", type(exc).__name__)
+        try:
+            core.audit.append(who.actor, action, f"{target} unknown", "failed")
+        except Exception as exc:  # noqa: BLE001 (it can fail for the same reason)
+            log.error("the unknown DNS change could not be audited: %s", type(exc).__name__)
+        return None
 
     return [
         Tool(

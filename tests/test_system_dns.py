@@ -5,11 +5,14 @@ only."""
 from __future__ import annotations
 
 import base64
-import http.client
+import contextlib
 import json
 import os
+import socket
+import threading
+import time
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -317,14 +320,110 @@ def test_without_a_provider_dns_is_not_configured(
         core.store.close()
 
 
-def test_an_answer_that_breaks_off_is_a_provider_that_is_away(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class Opener:
-        def open(self, *_: object, **__: object) -> Any:
-            raise http.client.IncompleteRead(b"{")
+@pytest.fixture
+def answering() -> Iterator[Callable[..., tuple[str, list[bytes]]]]:
+    """A server on this machine that sends one made-up answer, and then drips when asked."""
+    stop = threading.Event()
+    listener = socket.create_server(("127.0.0.1", 0))
+    # A backstop, so that a missing deadline fails the test instead of hanging it.
+    backstop = threading.Timer(12, stop.set)
+    backstop.start()
 
-    monkeypatch.setattr(dns, "_OPENER", Opener())
+    def serve(answer: bytes, drip: bytes = b"") -> tuple[str, list[bytes]]:
+        asked: list[bytes] = []
+
+        def run() -> None:
+            connection, _ = listener.accept()
+            with connection, contextlib.suppress(OSError):
+                asked.append(connection.recv(65536))
+                connection.sendall(answer)
+                while drip and not stop.wait(0.05):
+                    connection.sendall(drip)
+
+        threading.Thread(target=run, daemon=True).start()
+        return f"http://127.0.0.1:{listener.getsockname()[1]}/domains", asked
+
+    yield serve
+    stop.set()
+    backstop.cancel()
+    listener.close()
+
+
+def test_an_answer_that_breaks_off_is_a_provider_that_is_away(
+    answering: Callable[..., tuple[str, list[bytes]]],
+) -> None:
+    url, _ = answering(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n{")
     with pytest.raises(StateError) as told:
-        dns._fetch(urllib.request.Request("https://api.example.test/domains"))
+        dns._fetch(urllib.request.Request(url))  # noqa: S310 (this machine)
     assert told.value.code == "dns_unavailable"
+
+
+@pytest.mark.parametrize(
+    ("start", "drip"),
+    [
+        (b"HTTP/1.1 200 OK\r\nX-Slow: ", b"a"),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n", b" "),
+    ],
+    ids=["head", "body"],
+)
+def test_a_provider_that_drips_its_answer_is_cut_off(
+    answering: Callable[..., tuple[str, list[bytes]]],
+    monkeypatch: pytest.MonkeyPatch,
+    start: bytes,
+    drip: bytes,
+) -> None:
+    monkeypatch.setattr(dns, "DEADLINE", 0.5)
+    url, _ = answering(start, drip)
+    began = time.monotonic()
+    with pytest.raises(StateError) as told:
+        dns._fetch(urllib.request.Request(url))  # noqa: S310 (this machine)
+    assert told.value.code == "dns_unavailable"
+    assert told.value.detail == "TimeoutError"
+    assert time.monotonic() - began < 6
+
+
+def test_a_request_goes_out_as_it_was_made(
+    answering: Callable[..., tuple[str, list[bytes]]],
+) -> None:
+    url, asked = answering(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n")
+    headers = {"Authorization": "Bearer made-up", "Content-Type": "application/json"}
+    request = urllib.request.Request(  # noqa: S310 (this machine)
+        url, data=b"{}", headers=headers, method="DELETE"
+    )
+    assert dns._fetch(request) == b""
+    head, _, _ = asked[0].partition(b"\r\n\r\n")
+    sent = head.decode().lower().split("\r\n")
+    assert sent[0] == "delete /domains http/1.1"
+    assert {
+        "authorization: bearer made-up",
+        "content-type: application/json",
+        "content-length: 2",
+    } <= set(sent)
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [
+        (
+            b"HTTP/1.1 302 Found\r\nLocation: /elsewhere\r\nContent-Length: 0\r\n\r\n",
+            "provider answered 302",
+        ),
+        (
+            b"HTTP/1.1 406 Not Acceptable\r\nContent-Length: 0\r\n\r\n",
+            "provider answered 406",
+        ),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n123456789", "answer too large"),
+    ],
+)
+def test_an_answer_that_is_no_use_says_why(
+    answering: Callable[..., tuple[str, list[bytes]]],
+    monkeypatch: pytest.MonkeyPatch,
+    answer: bytes,
+    why: str,
+) -> None:
+    monkeypatch.setattr(dns, "MAX_RESPONSE_BYTES", 8)
+    url, _ = answering(answer)
+    with pytest.raises(StateError) as told:
+        dns._fetch(urllib.request.Request(url))  # noqa: S310 (this machine)
+    assert told.value.code == "dns_unavailable"
+    assert told.value.detail == why
