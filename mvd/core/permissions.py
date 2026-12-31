@@ -400,6 +400,17 @@ def _grant_covers(grant: Grant | HolderGrant, scope: str | None) -> bool:
     )
 
 
+def _narrower(one: Grant | HolderGrant, other: Grant | HolderGrant) -> str | None:
+    """The scope of the narrower of two grants, one of which lies inside the other."""
+    return other.scope if _scope_covers(one.scope, other.scope) else one.scope
+
+
+def _outer(scope: str | None, *grants: Grant | HolderGrant) -> tuple[str, ...]:
+    """The exceptions of these grants inside ``scope``, without one that lies in another."""
+    cut = {x for g in grants for x in g.excluded if x != scope and _scope_covers(scope, x)}
+    return tuple(sorted(x for x in cut if not any(y != x and _scope_covers(y, x) for y in cut)))
+
+
 def _grant_holds_within(
     grant: Grant | HolderGrant, scope: str | None, excluded: tuple[str, ...]
 ) -> bool:
@@ -1014,17 +1025,28 @@ class Permissions:
 
     def loosened(
         self, gone: Iterable[HolderGrant], left: Iterable[Grant | HolderGrant]
-    ) -> list[HolderGrant]:
-        """Those of ``gone`` that hold something back: without them a looser one of ``left``
-        decides for the same thing, because the strictest mode wins."""
+    ) -> list[Grant]:
+        """What ``gone`` holds back, as the free rights it takes to give that: each action, at the
+        places where a looser one of ``left`` decides without it, because the strictest mode
+        wins. Another strict one in ``left`` changes nothing: it may not count on every way in."""
         rest = list(left)
-        return [g for g in gone if any(self._holds_back(g, other) for other in rest)]
+        return list(
+            dict.fromkeys(
+                Grant("", "", None, a.name, both, Mode.FREE, _outer(both, strict, other))
+                for strict in gone
+                for other in rest
+                if self._holds_back(strict, other)
+                for both in (_narrower(strict, other),)
+                for a in self._actions
+                if a.risk is not Risk.READ and self.gives(strict, a) and self.gives(other, a)
+            )
+        )
 
     def _holds_back(self, strict: HolderGrant, other: Grant | HolderGrant) -> bool:
         if _STRICTNESS[strict.mode] <= _STRICTNESS[other.mode]:
             return False
         # Where both could reach: the narrower of the two, unless one makes an exception of it.
-        both = other.scope if _scope_covers(strict.scope, other.scope) else strict.scope
+        both = _narrower(strict, other)
         if not (_grant_covers(strict, both) and _grant_covers(other, both)):
             return False
         return any(

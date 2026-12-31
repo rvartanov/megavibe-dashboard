@@ -777,7 +777,7 @@ class Roles:
                 raise RoleError("a standing order never ends a role that holds somebody back")
             if who.id == by.id:
                 raise RoleError("nobody loosens their own grant")
-            if not self._permissions.holds_all(by, [replace(g, mode=Mode.FREE) for g in opened]):
+            if not self._permissions.holds_all(by, opened):
                 raise RoleError("you cannot loosen what you do not hold freely")
 
     def _check_authority(self, by: Principal) -> None:

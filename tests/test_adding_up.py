@@ -225,6 +225,42 @@ def test_a_role_that_holds_nothing_back_is_ended_by_whoever_manages_roles(
     assert core.roles.end_assignment(given.id, by=third)
 
 
+def test_only_what_is_really_loosened_takes_the_right_to_give_it(
+    core: Core, admin: Principal
+) -> None:
+    other = core.identities.add("person-b", Kind.PERSON)
+    core.permissions.grant(other, by=admin, pattern=WRITE, scope="board:a")
+    role = _role(core, admin, "strict", WRITE, WIKI, mode=Mode.APPROVE)
+    given = core.roles.assign(role.id, by=admin, principal=other)
+    elsewhere, there = (core.identities.add(f"person-{n}", Kind.PERSON) for n in ("c", "d"))
+    for one, board in ((elsewhere, "board:b"), (there, "board:a")):
+        core.permissions.grant(one, by=admin, pattern=RISKY)
+        core.permissions.grant(one, by=admin, pattern=WRITE, scope=board)
+    with pytest.raises(RoleError, match="do not hold freely"):
+        core.roles.end_assignment(given.id, by=elsewhere)
+    # Not the whole role, which also holds back at places where nothing else gives it.
+    assert core.roles.end_assignment(given.id, by=there)
+
+
+def test_a_second_strict_role_does_not_make_the_first_one_free_to_end(
+    core: Core, admin: Principal
+) -> None:
+    """The second may not count on every way in, so ending the first is still a decision."""
+    other = core.identities.add("person-b", Kind.PERSON)
+    core.permissions.grant(other, by=admin, pattern=WRITE)
+    first, _ = (
+        core.roles.assign(
+            _role(core, admin, name, WRITE, mode=Mode.APPROVE).id, by=admin, principal=other
+        )
+        for name in ("strict", "strict-too")
+    )
+    third = core.identities.add("person-c", Kind.PERSON)
+    core.permissions.grant(third, by=admin, pattern=RISKY)
+    with pytest.raises(RoleError, match="do not hold freely"):
+        core.roles.end_assignment(first.id, by=third)
+    assert core.roles.end_assignment(first.id, by=admin)
+
+
 def test_an_exception_beside_a_right_of_ones_own_still_holds_it_back(
     core: Core, admin: Principal
 ) -> None:
