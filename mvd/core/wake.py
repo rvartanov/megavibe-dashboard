@@ -29,7 +29,8 @@ lease, so two processes never send it at once, and it is only marked done after 
 succeeded: a process that stops in between leaves a claim that expires and is taken again.
 When the entity has not been seen (an authenticated call to MVD) an hour after a wake, it is
 reminded once. A failed delivery, wake or reminder, is tried again as the same kind with a
-growing pause, at most an hour.
+growing pause, at most an hour. A paused agent is not called: what waits for it goes as one
+wake when it is on again, if any of it still waits then, and so does a reminder.
 """
 
 from __future__ import annotations
@@ -50,9 +51,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
-import httpx
-
 from mvd.core.identity import Kind, Principal
+from mvd.core.posting import post_status
 from mvd.core.settings import SecretStore
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
@@ -71,7 +71,7 @@ MIN_EVERY, MAX_EVERY = 5, 1440
 SPACING = timedelta(minutes=1)
 REMIND_AFTER = timedelta(hours=1)
 MAX_BACKOFF = timedelta(hours=1)
-TIMEOUT = 5.0
+TIMEOUT = 5.0  # seconds for one send, from the name lookup to the status
 CLAUDE_SPACING = timedelta(minutes=5)
 CLAUDE_SOON = timedelta(minutes=2)  # what a task can take all day long
 CLAUDE_TIMEOUT = 15.0  # it answers after the session is found or made
@@ -267,7 +267,10 @@ def check_url(url: object) -> str:
     """An absolute https address with a host, no user or password, at most 500 characters."""
     if not isinstance(url, str) or not url or len(url) > MAX_URL:
         raise WakeError(f"a webhook address is 1 to {MAX_URL} characters")
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:  # such as a bracket that is never closed
+        parts = urlsplit("")
     if parts.scheme != "https" or not parts.hostname:
         raise WakeError("a webhook address starts with https:// and names a host")
     if parts.username is not None or parts.password is not None or parts.fragment:
@@ -309,12 +312,10 @@ Sender = Callable[[str, Mapping[str, str], bytes], None]
 
 def http_send(url: str, headers: Mapping[str, str], body: bytes) -> None:
     """POST without following redirects; anything but 2xx is a failure."""
-    timeout = CLAUDE_TIMEOUT if is_claude(url) else TIMEOUT
-    response = httpx.post(
-        url, content=body, headers=dict(headers), timeout=timeout, follow_redirects=False
-    )
-    if not 200 <= response.status_code < 300:
-        raise WakeError(f"HTTP {response.status_code}")
+    seconds = CLAUDE_TIMEOUT if is_claude(url) else TIMEOUT
+    status = post_status(url, seconds=seconds, headers=headers, content=body)
+    if not 200 <= status < 300:
+        raise WakeError(f"HTTP {status}")
 
 
 def _reason(exc: Exception) -> str:
@@ -585,7 +586,9 @@ class Wakes:
             rows = conn.execute(
                 "SELECT principal, url, salt, pending_since, sent_at, seen_at, reminded,"
                 " due_kind, claimed_at, tried_at, failures, soon FROM wake_option"
-                " WHERE kind = 'webhook' ORDER BY principal"
+                # What waits for a paused agent stays, and goes as usual when it is on again.
+                " WHERE kind = 'webhook' AND principal IN"
+                " (SELECT id FROM principal WHERE active = 1) ORDER BY principal"
             ).fetchall()
             for (
                 principal,

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import random
+import re
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -62,3 +65,29 @@ def test_a_web_address_does_not_go_along(address: str) -> None:
 def test_a_name_and_a_date_stay() -> None:
     text = "web-a.example.test was full on 11-12-2026; 3/4 is free now."
     assert without_addresses(text, "[link]") == text
+
+
+# What counts as a web address, in one pattern: exact, but slow on a long word.
+ADDRESS = re.compile(r"(?i)\S*://\S+|\bwww\.\S+|\b[\w-]+(\.[\w-]+)*\.[a-z]{2,}(:\d+)?/\S*")
+
+
+def test_the_same_addresses_as_the_one_pattern_finds() -> None:
+    pick = random.Random(7)  # noqa: S311 (texts for a test)
+    parts = ["a", "B", "7", "-", "_", ".", "..", ":", "/", "://", "www.", "WWW.", ".nl", ".test/"]
+    parts += [":80", ":80/", " ", "\n", "\u00a0", "(", "@", "é", "\u017f", "\u212a", "٣"]
+    texts = ["", "http://", "see (https://example.test/a) and www.", "a..nl/ -a.nl/x .a.nl/"]
+    texts += ["".join(pick.choices(parts, k=pick.randint(1, 14))) for _ in range(40_000)]
+    found = 0
+    for text in texts:
+        expected = ADDRESS.sub("[link]", text)
+        found += expected != text
+        assert without_addresses(text, "[link]") == expected, ascii(text)
+    assert 5_000 < found < 35_000  # both kinds are well represented
+
+
+@pytest.mark.parametrize("piece", ["a-", "a.", "a", "www.", "a.nl:", "a.nl:1", "1", ":/", "-"])
+def test_a_long_word_takes_no_long_time(piece: str) -> None:
+    text = (piece * 20_000)[:20_000]
+    began = time.monotonic()
+    without_addresses(text, "[link]")
+    assert time.monotonic() - began < 1

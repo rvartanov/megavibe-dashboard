@@ -131,6 +131,62 @@ def test_a_failure_is_recorded_and_tried_again_after_a_pause(core: Core) -> None
     assert option.failures == 0
 
 
+def test_a_paused_agent_is_woken_once_when_it_is_on_again(core: Core) -> None:
+    person = _person(core)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.wakes.set_webhook(agent.id, HOOK, person)
+    inbox = Inbox()
+    core.wakes.wake([agent.id])
+    core.identities.set_active(agent.id, False)
+    core.wakes.wake([agent.id])  # what comes in meanwhile waits too
+    assert core.wakes.deliver_due(inbox, now=T0) == 0
+    assert inbox.calls == []
+    core.identities.set_active(agent.id, True)
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(hours=5)) == 1
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(hours=5, minutes=2)) == 0
+
+
+def test_a_paused_agent_gets_no_retry_and_no_reminder(core: Core) -> None:
+    person = _person(core)
+    failed = core.identities.add("agent-a", Kind.AGENT)
+    silent = core.identities.add("agent-b", Kind.AGENT)
+    for who in (failed, silent):
+        core.wakes.set_webhook(who.id, HOOK, person)
+    inbox = Inbox()
+    core.wakes.wake([silent.id])
+    assert core.wakes.deliver_due(inbox, now=T0) == 1
+    inbox.fail = "connection refused"
+    core.wakes.wake([failed.id])
+    assert core.wakes.deliver_due(inbox, now=T0) == 0
+    inbox.fail = None
+    for who in (failed, silent):
+        core.identities.set_active(who.id, False)
+    before = len(inbox.calls)
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(hours=2)) == 0
+    assert len(inbox.calls) == before
+    for who in (failed, silent):
+        core.identities.set_active(who.id, True)
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(hours=3)) == 2
+    told = {b["entity"]: b["reminder"] for b in (json.loads(c[2]) for c in inbox.calls[before:])}
+    assert told == {failed.id: False, silent.id: True}
+
+
+def test_what_is_over_when_the_agent_is_on_again_wakes_nobody(core: Core) -> None:
+    person = _person(core)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.wakes.set_webhook(agent.id, HOOK, person)
+    waits = [True]
+    core.wakes.check("case", lambda *_: waits[0])
+    inbox = Inbox()
+    core.identities.set_active(agent.id, False)
+    core.wakes.wake([agent.id], "case", "1")
+    assert core.wakes.deliver_due(inbox, now=T0) == 0
+    waits[0] = False
+    core.identities.set_active(agent.id, True)
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(hours=1)) == 0
+    assert inbox.calls == []
+
+
 def test_a_schedule_sends_nothing(core: Core) -> None:
     person = _person(core)
     agent = core.identities.add("agent-a", Kind.AGENT)
@@ -151,6 +207,8 @@ def test_wake_options_are_checked(core: Core) -> None:
         "https://agent.example.test/a b",
         "https://agent.example.test/#x",
         "https://" + "a" * 500,
+        "https://[",
+        "https://[agent.example.test]/wake",
     ):
         with pytest.raises(WakeError):
             core.wakes.set_webhook(agent.id, url, person)
@@ -205,6 +263,10 @@ def test_the_api_sets_a_wake_option_once_with_its_secret(core: Core) -> None:
             headers=auth,
         )
         assert bad.status_code == 400
+        broken = client.put(
+            f"/api/core/wake/{agent.id}", json={"kind": "webhook", "url": "https://["}, headers=auth
+        )
+        assert broken.status_code == 400
         assert client.delete(f"/api/core/wake/{agent.id}", headers=auth).json() == {"cleared": True}
         # An agent cannot set its own wake option.
         own = {"Authorization": f"Bearer {core.identities.issue_token(agent.id, 't')[1]}"}
