@@ -471,6 +471,23 @@ def routes(api: APIRouter, core: Core) -> None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no open assignment")
         return {"ended": True}
 
+    @api.post("/estate/assignments/{assignment_id}/count")
+    def count_role(assignment_id: str, who: BrowserDep, request: Request) -> dict[str, bool]:
+        """Let a role that somebody has and that does not count yet count along."""
+        person_strong(request, who, MANAGE, f"assignment={assignment_id} count")
+        found = core.roles.assignment(assignment_id)
+        done = perform(
+            core,
+            who,
+            MANAGE,
+            checked(lambda: core.roles.count(assignment_id, by=who)),
+            scope=f"role:{found.role}" if found else None,
+            detail=f"count assignment={assignment_id}",
+        )
+        if not done:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no open assignment")
+        return {"counts": True}
+
     @api.post("/estate/assignments/{assignment_id}/token", status_code=201)
     def renew(
         assignment_id: str, body: Renewal, who: BrowserDep, request: Request

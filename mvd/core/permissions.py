@@ -526,15 +526,7 @@ class Permissions:
             if row is not None and row[0] is not None:
                 raise GrantError("this agent was removed")
             if not bootstrap:
-                if by.id == principal.id:
-                    raise GrantError("nobody grants rights to themselves")
-                if by.standing is not None and by.standing.agent == principal.id:
-                    raise GrantError("a standing order never widens its own agent")
-                if by.standing is not None and _created_by(conn, principal.id) in (
-                    by.standing.agent,
-                    by.id,
-                ):
-                    raise GrantError("a standing order never widens a principal its agent made")
+                self._check_receiver(conn, principal.id, by)
                 self._check_holds(by, patterns, scope, chosen, cut)
             grant = Grant(
                 "g_" + secrets.token_hex(8), principal.id, role, pattern, scope, chosen, cut
@@ -558,6 +550,42 @@ class Permissions:
             guard()
             given.record(conn, grant.id)
         return grant
+
+    def count(self, grant_id: str, *, by: Principal) -> bool:
+        """Let a single right that sleeps (from before rights added up) count along from now
+        on (ADR 0028 decision 22): checked as giving it now. False when there is none."""
+        with self._store.unit() as conn:
+            row = conn.execute(
+                "SELECT principal, role, pattern, scope, mode, excluded, adds_up FROM grant_entry"
+                " WHERE id = ?",
+                (grant_id,),
+            ).fetchone()
+            if row is None:
+                return False
+            if row[6]:
+                return True
+            self._check_receiver(conn, str(row[0]), by)
+            cut = _decode_excluded(row[5])
+            asked = self._check_request(row[1], row[2], row[3])
+            self._check_holds(by, asked, row[3], Mode(str(row[4])), cut)
+            self.check_wakes(
+                conn, str(row[0]), [g for g in self.grants_of(str(row[0])) if g.id == grant_id]
+            )
+            conn.execute("UPDATE grant_entry SET adds_up = 1 WHERE id = ?", (grant_id,))
+            given.record(conn, grant_id)
+        return True
+
+    @staticmethod
+    def _check_receiver(conn: sqlite3.Connection, principal_id: str, by: Principal) -> None:
+        if by.id == principal_id:
+            raise GrantError("nobody grants rights to themselves")
+        if by.standing is not None and by.standing.agent == principal_id:
+            raise GrantError("a standing order never widens its own agent")
+        if by.standing is not None and _created_by(conn, principal_id) in (
+            by.standing.agent,
+            by.id,
+        ):
+            raise GrantError("a standing order never widens a principal its agent made")
 
     def set_mode(self, grant_id: str, mode: Mode | str, *, by: Principal) -> bool:
         """Change the mode of a grant to a principal (``g_``) or a role or group (``hg_``).
@@ -1206,6 +1234,14 @@ class Permissions:
             if self._risky_grants(conn, principal_id):
                 raise AddressError(_names(conn, [principal_id]))
 
+    def check_wakes(
+        self, conn: sqlite3.Connection, principal_id: str, grants: Iterable[Grant | HolderGrant]
+    ) -> None:
+        """Raise when what slept until now is risky and its agent has a secret address.
+        :meth:`address_guard` does not see it: what sleeps is there for it already."""
+        if (principal_id in _addressed(conn)) and any(self.risky(g) for g in grants):
+            raise AddressError(_names(conn, [principal_id]))
+
     def address_guard(self, conn: sqlite3.Connection) -> Callable[[], None]:
         """Call it before a change that gives somebody something, and what it returns after it, in
         the same transaction: that raises when anybody with a secret address has a risky right
@@ -1213,15 +1249,7 @@ class Permissions:
         role was off for a while."""
 
         def now() -> set[tuple[str, str]]:
-            rows = conn.execute(
-                "SELECT DISTINCT principal FROM token WHERE via = 'url' AND revoked_at IS NULL"
-                " AND (expires_at IS NULL OR expires_at > ?)"
-                # The address of a role that was ended for good never works again.
-                " AND NOT EXISTS (SELECT 1 FROM assignment a WHERE a.id = token.assignment"
-                " AND a.ended_at IS NOT NULL)",
-                (utc_now(),),
-            ).fetchall()
-            return {(str(r[0]), g) for r in rows for g in self._risky_grants(conn, str(r[0]))}
+            return {(who, g) for who in _addressed(conn) for g in self._risky_grants(conn, who)}
 
         before = now()
 
@@ -1304,6 +1332,19 @@ def _mode(
         # On a person's instruction, a risky change still waits for that person.
         return Mode.APPROVE
     return found
+
+
+def _addressed(conn: sqlite3.Connection) -> set[str]:
+    """Who has a secret address that works."""
+    rows = conn.execute(
+        "SELECT DISTINCT principal FROM token WHERE via = 'url' AND revoked_at IS NULL"
+        " AND (expires_at IS NULL OR expires_at > ?)"
+        # The address of a role that was ended for good never works again.
+        " AND NOT EXISTS (SELECT 1 FROM assignment a WHERE a.id = token.assignment"
+        " AND a.ended_at IS NOT NULL)",
+        (utc_now(),),
+    ).fetchall()
+    return {str(r[0]) for r in rows}
 
 
 def _names(conn: sqlite3.Connection, ids: Iterable[str]) -> list[str]:

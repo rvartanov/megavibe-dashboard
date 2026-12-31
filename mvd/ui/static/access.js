@@ -317,7 +317,16 @@ function rightText(ctx, grant, rights) {
   return labelled(ctx, `action.${grant.pattern}`, grant.pattern);
 }
 
-function rightRow(ctx, grant, rights, can) {
+// Something from before rights added up: said where it stands, with the yes that makes it count.
+// `what` is where that yes goes: "grants/ID" or "estate/assignments/ID".
+export const sleeping = (ctx, what, name) => `<span class="ds-muted">${esc(ctx.t("rights.asleep.here"))}</span>${what
+  ? confirmPart(ctx, { label: ctx.t("rights.asleep.count"), named: ctx.t("rights.asleep.count_named", { name }), text: ctx.t("rights.asleep.count_text"), attr: `data-count="${esc(what)}"` })
+  : ""}`;
+
+export const bindSleeping = (ctx, change) => onEach(ctx.main)("[data-count]", "click", (el) =>
+  change(() => send(ctx, `${API}/${el.dataset.count}/count`, "POST"), "rights.asleep.counts"));
+
+function rightRow(ctx, grant, rights, can, asleep = []) {
   const { t } = ctx;
   const what = rightText(ctx, grant, rights);
   const facts = [
@@ -333,7 +342,7 @@ function rightRow(ctx, grant, rights, can) {
   const remove = can
     ? confirmPart(ctx, { label: t("access.right.remove"), named: t("access.right.remove_named", { name: what }), text: t(grant.mode === "free" ? "access.right.remove_text" : "access.right.remove_stricter"), attr: `data-remove-grant="${esc(grant.id)}"` })
     : "";
-  return `<li class="mvd-right"><span class="mvd-route__body"><strong>${esc(what)}</strong>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${mode}${remove}</li>`;
+  return `<li class="mvd-right"><span class="mvd-route__body"><strong>${esc(what)}</strong>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${mode}${asleep.includes(grant.id) ? sleeping(ctx, can ? `grants/${grant.id}` : "", what) : ""}${remove}</li>`;
 }
 
 // Rights to read only, without the templates and actions to choose from.
@@ -372,8 +381,8 @@ function rightForm(ctx, rights) {
     <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("access.right.give"))}</button></div></form></details>`;
 }
 
-export function rightsPart(ctx, { title, grants, rights, can, empty }) {
-  const rows = grants.map((g) => rightRow(ctx, g, rights, can)).join("");
+export function rightsPart(ctx, { title, grants, rights, can, empty, asleep }) {
+  const rows = grants.map((g) => rightRow(ctx, g, rights, can, asleep)).join("");
   return `<section class="mvd-mon-section"><h2>${esc(title)}</h2>
     ${rows ? `<ul class="mvd-role__list">${rows}</ul>` : `<p class="ds-muted">${esc(empty)}</p>`}${can ? rightForm(ctx, rights) : ""}</section>`;
 }

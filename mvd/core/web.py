@@ -1807,6 +1807,25 @@ def router(core: Core) -> APIRouter:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such grant")
         return {"id": grant_id, "mode": body.mode}
 
+    @api.post("/grants/{grant_id}/count")
+    def count_grant(grant_id: str, who: BrowserDep, request: Request) -> dict[str, bool]:
+        """Let a single right that does not count yet count along (ADR 0028 decision 22)."""
+        person_strong(request, who, "core.grant.manage", f"grant={grant_id} count")
+
+        def run() -> bool:
+            try:
+                return core.permissions.count(grant_id, by=who)
+            except GrantError as exc:
+                raise bad_request(exc) from None
+
+        affected = core.permissions.affected(grant_id)
+        if affected is None:
+            no_such_grant(who)
+        detail = f"grant={grant_id} count"
+        if not perform(core, who, "core.grant.manage", run, scope=affected, detail=detail):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such grant")
+        return {"counts": True}
+
     @api.get("/wake")
     def wake_options(who: CallerDep) -> dict[str, Any]:
         """Every agent's wake option (ADR 0009 decision 5); none set means "looks when

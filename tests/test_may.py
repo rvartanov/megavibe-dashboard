@@ -118,8 +118,10 @@ def test_a_single_right_that_does_not_count_is_told(core: Core) -> None:
     assert found["asleep"] == [single.id]
     # With a key without a role it counts there, and the two ways are told apart.
     core.identities.issue_token(agent.id, "plain")
+    # Each sleeps for the other one, so both can be told to count.
     found = may.overview(core, agent)
-    assert found["asleep"] == []
+    assert found["asleep"] == [single.id]
+    assert [r["name"] for r in found["roles_asleep"]] == ["reads-tasks"]
     assert [[w["way"] for w in one["ways"]] for one in found["may"]] == [["key"], ["key"]]
     throughs = [one["lines"][0]["through"][0]["kind"] for one in found["may"]]
     assert sorted(throughs) == ["role", "single"]
@@ -177,7 +179,7 @@ def test_a_role_without_a_key_does_nothing(core: Core) -> None:
     as_before(core.store)
     core.identities.revoke_token(str(core.identities.tokens(agent.id)[0]["id"]))
     # Nothing works, so nothing is said to sleep beside something that does.
-    assert may.overview(core, agent) == {"may": [], "asleep": [], "roles_asleep": False}
+    assert may.overview(core, agent) == {"may": [], "asleep": [], "roles_asleep": []}
     # A key without the role: the single right counts, and the role is what sleeps.
     core.identities.issue_token(agent.id, "plain")
     found = may.overview(core, agent)
@@ -211,9 +213,10 @@ def test_a_role_from_before_does_not_count_in_a_persons_own_session(core: Core) 
     core.permissions.grant_holder(role.holder, by=admin, pattern=READ)
     person = core.identities.add("person-b", Kind.PERSON)
     assert not may.overview(core, person)["roles_asleep"]
-    core.roles.assign(role.id, by=admin, principal=person)
+    given = core.roles.assign(role.id, by=admin, principal=person)
     as_before(core.store)
-    assert may.overview(core, person)["roles_asleep"]
+    asleep = [{"assignment": given.id, "name": "reads-tasks"}]
+    assert may.overview(core, person)["roles_asleep"] == asleep
     # Given now, it counts there.
     more = core.roles.create_role("makes-tasks", by=admin)
     core.permissions.grant_holder(more.holder, by=admin, pattern=WRITE)
