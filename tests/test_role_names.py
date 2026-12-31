@@ -14,12 +14,14 @@ from mvd.cli import main
 from mvd.core.context import Core
 from mvd.core.identity import (
     Kind,
+    NameTakenError,
     Principal,
     Restriction,
     Standing,
     live_assignment,
 )
 from mvd.core.roles import Role, RoleError
+from mvd.core.storage import utc_now
 
 
 @pytest.fixture
@@ -191,3 +193,50 @@ def test_a_role_has_a_briefing_written_by_who_holds_the_right(core: Core, admin:
     fixed = core.roles.create_role("concierge", by=admin)
     with pytest.raises(RoleError, match="no briefing"):
         core.roles.brief_role(fixed.id, by=admin, briefing="x")
+
+
+def test_a_new_name_is_used_once_over_roles_and_everybody(core: Core, admin: Principal) -> None:
+    """ADR 0028 decision 2, whichever of the two is there first."""
+    role = core.roles.create_role("wiki", by=admin)
+    core.roles.set_display_name(role.id, "Keeps the wiki", by=admin)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.identities.set_display_name(agent.id, "Little helper")
+    for kind in (Kind.AGENT, Kind.PERSON):
+        for name in ("wiki", "w-i-k-i", "keeps-the-wiki"):
+            with pytest.raises(NameTakenError):
+                core.identities.add(name, kind)
+    with pytest.raises(NameTakenError):
+        core.identities.set_display_name(agent.id, "Wiki")
+    with pytest.raises(RoleError) as refused:
+        core.roles.connect(role.id, "wiki", by=admin, days=5)
+    assert refused.value.code == "name_taken"
+    for name in ("agent-a", "agent.a", "little-helper", "person-a"):
+        with pytest.raises(RoleError) as used:
+            core.roles.create_role(name, by=admin)
+        assert used.value.code == "name_used"
+        with pytest.raises(RoleError):
+            _rename(core, role, admin, name)
+        with pytest.raises(RoleError):
+            _rename(core, role, admin, "wiki", name)
+    with pytest.raises(RoleError):
+        core.roles.set_display_name(role.id, "Agent A", by=admin)
+    assert core.roles.free_name("wiki") == "wiki-2"
+    # The log still names who was removed.
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE principal SET removed_at = ? WHERE id = ?", (utc_now(), agent.id))
+    with pytest.raises(RoleError):
+        core.roles.create_role("agent-a", by=admin)
+
+
+def test_a_name_that_was_double_keeps_working(core: Core, admin: Principal) -> None:
+    role = core.roles.create_role("wiki", by=admin)
+    agent = core.identities.add("wiki", Kind.AGENT, beside_role=True)
+    assert _rename(core, role, admin, "wiki", None).name == "wiki"
+    assert core.roles.set_display_name(role.id, None, by=admin).name == "wiki"
+    assert core.identities.set_display_name(agent.id, None) is None
+    assignment = core.roles.assign(role.id, by=admin, principal=agent)
+    assert assignment.principal == agent.id
+    # One of the two gets another name, and the name does not come back.
+    _rename(core, role, admin, "keeper")
+    with pytest.raises(RoleError):
+        _rename(core, role, admin, "wiki")

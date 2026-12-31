@@ -422,6 +422,12 @@ def same_name(one: str, other: str) -> bool:
     return _bare(one) == _bare(other)
 
 
+def role_names(conn: sqlite3.Connection, but: str = "") -> list[str]:
+    """What every role is called: name, alias and display name."""
+    rows = conn.execute("SELECT name, alias, display_name FROM role WHERE id <> ?", (but,))
+    return [str(n) for row in rows for n in row if n]
+
+
 def new_token() -> str:
     return TOKEN_PREFIX + secrets.token_urlsafe(32)
 
@@ -515,15 +521,20 @@ class Identities:
         *,
         created_by: str | None = None,
         sort: Sort | None = None,
+        beside_role: bool = False,
     ) -> Principal:
-        """A new principal. ``created_by`` is the id of the principal who made it."""
+        """A new principal. ``created_by`` is the id of the principal who made it. A name is
+        used once over everybody and every role (ADR 0028 decision 2); with ``beside_role`` a
+        role may have it too: for MVD's own agent and for names that an import brings."""
         if not NAME.fullmatch(name):
             raise IdentityError(f"invalid name: {name!r}")
         principal = Principal("p_" + secrets.token_hex(8), name, kind, True)
         try:
             with self._store.transaction() as conn:
                 shown = list(self._displayed(conn).values())
-                if kind is Kind.PERSON:  # a role is never shown under a person's name
+                if not beside_role:
+                    shown += role_names(conn)
+                elif kind is Kind.PERSON:  # a role is never shown under a person's name
                     rows = conn.execute("SELECT display_name FROM role WHERE display_name <> ''")
                     shown += [str(row[0]) for row in rows]
                 if any(same_name(name, other) for other in shown):
@@ -540,7 +551,7 @@ class Identities:
     def check_free(self, name: str) -> None:
         """Raise when a new agent cannot have this name (:meth:`add`)."""
         with self._store.reading() as conn:
-            shown = self._displayed(conn).values()
+            shown = [*self._displayed(conn).values(), *role_names(conn)]
         if self.by_name(name) is not None or any(same_name(name, other) for other in shown):
             raise NameTakenError(name)
 
@@ -605,7 +616,7 @@ class Identities:
     def set_display_name(self, principal_id: str, text: str | None) -> str | None:
         """What people read instead of an agent's name; None or empty: the name itself. It is
         never the name or display name of another person or agent, so nobody is taken for
-        another. An agent may be shown under the name of a role, such as the one it fills."""
+        another, and no new one is the name of a role (ADR 0028 decision 2)."""
         shown = clean_display_name(text)
         with self._store.unit() as conn:
             one = self.present(principal_id)
@@ -616,6 +627,10 @@ class Identities:
                 for names in (taken, self._displayed(conn)):
                     if any(same_name(shown, n) for i, n in names.items() if i != one.id):
                         raise NameTakenError(shown)
+                if shown != self._displayed(conn).get(one.id) and any(
+                    same_name(shown, n) for n in role_names(conn)
+                ):
+                    raise NameTakenError(shown)
             conn.execute(
                 "UPDATE principal SET display_name = ? WHERE id = ?", (shown, principal_id)
             )
