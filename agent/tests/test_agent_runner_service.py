@@ -13,7 +13,7 @@ import pwd
 import socket
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -413,13 +413,143 @@ def test_a_stop_on_the_machine_ends_the_commands_itself(
     assert (told.out, "mvd-orders.slice" in told.err) == ("", True)
 
 
-def test_a_stop_that_cannot_be_kept_still_ends_the_commands(
-    place: Place, monkeypatch: pytest.MonkeyPatch
+# As systemd-run and systemctl do it: a unit that was asked to stop counts as a success, and a
+# unit that is not there yet is no failure.
+RUN_CLEAN = """#!/bin/sh
+for a in "$@"; do case "$a" in --unit=*) unit="${a#--unit=}";; esac; done
+sleep "$(cat "{base}/slow" 2>/dev/null || echo 0)"
+while [ "$1" != "--" ]; do shift; done
+shift
+"$@" &
+echo $! > "{base}/pid.tmp"; mv "{base}/pid.tmp" "{base}/pid"
+wait
+exit 0
+"""
+STOP_CLEAN = """#!/bin/sh
+echo asked >> "{base}/asked"
+[ -f "{base}/pid" ] || exit 5
+kill "$(cat "{base}/pid")" 2>/dev/null
+exit 0
+"""
+
+
+def until(true: Callable[[], object], seconds: float = 10) -> None:
+    ends = time.monotonic() + seconds
+    while not true():
+        assert time.monotonic() < ends
+        time.sleep(0.02)
+
+
+@pytest.fixture
+def clean(place: Place, monkeypatch: pytest.MonkeyPatch) -> Place:
+    tool(place.tools / "systemd-run", RUN_CLEAN)
+    monkeypatch.setattr(work, "SYSTEMCTL", tool(place.tools / "systemctl", STOP_CLEAN))
+    return place
+
+
+def test_a_stop_that_cannot_be_written_still_ends_the_commands(
+    clean: Place, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(work, "SYSTEMCTL", place.stop)
+    clean.work.start(command(15, "/bin/sleep", "30"))
+    until((clean.tools / "pid").exists)
     monkeypatch.setattr(Path, "touch", lambda *_, **__: full_disk(None))
-    assert service.main(["--state", str(place.state), "stop"]) == 1
-    assert (place.tools / "stopped-units").read_text() == "mvd-orders.slice\n"
+    assert service.main(["--state", str(clean.state), "stop"]) == 1
+    told = capsys.readouterr()
+    assert told.out == ""
+    assert told.err.splitlines() == [
+        service.text("runner.stop.open", kind="OSError"),
+        service.text("runner.stop.ended"),
+    ]
+    found = result(clean.work)
+    assert (found["status"], found["exit_code"]) == ("stopped", None)
+    # As it says: new ones are still taken.
+    clean.work.start(command(16, "/bin/true"))
+    assert result(clean.work)["status"] == "done"
+
+
+def test_a_stop_waits_for_a_command_that_is_being_started(clean: Place) -> None:
+    """systemd-run was called, and systemd does not have the unit yet."""
+    (clean.tools / "slow").write_text("1")
+    mark = clean.tools / "ran-to-its-end"
+    clean.work.start(command(15, "/bin/sh", "-c", f"sleep 2; touch {mark}"))
+    until(lambda: (clean.state / "output" / "15").exists())
+    assert service.main(["--state", str(clean.state), "stop"]) == 0
+    assert (clean.tools / "pid").exists()  # it did start, and the stop waited for its end
+    assert result(clean.work, 1)["status"] == "stopped"
+    time.sleep(2)
+    assert not mark.exists()
+
+
+def test_a_stop_before_a_command_starts_keeps_it_from_starting(
+    clean: Place, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    at, on = threading.Event(), threading.Event()
+    follow = clean.work._follow
+
+    def slow(*given: Any) -> None:
+        at.set()
+        on.wait(10)
+        follow(*given)
+
+    monkeypatch.setattr(clean.work, "_follow", slow)
+    clean.work.start(command(15, "/bin/true"))
+    assert at.wait(5)
+    assert service.main(["--state", str(clean.state), "stop"]) == 0
+    on.set()
+    found = result(clean.work)
+    assert (found["status"], found["code"]) == ("refused", "stopped_here")
+    assert not (clean.tools / "pid").exists()
+
+
+def test_a_stop_gives_up_in_time_and_says_so(
+    clean: Place, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(work, "STOP_ALL", 0.5)
+    (clean.tools / "slow").write_text("2")
+    clean.work.start(command(15, "/bin/true"))
+    until(lambda: (clean.state / "output" / "15").exists())
+    assert service.main(["--state", str(clean.state), "stop"]) == 1
+    assert service.text("runner.stop.left") in capsys.readouterr().err
+    assert result(clean.work)["status"] == "stopped"
+
+
+@pytest.mark.parametrize("name", ["records", "output"])
+def test_a_stop_locks_no_folder_of_someone_else(clean: Place, tmp_path: Path, name: str) -> None:
+    folder = clean.state / name
+    folder.rmdir()
+    (tmp_path / "elsewhere").mkdir(mode=0o700)
+    folder.symlink_to(tmp_path / "elsewhere")
+    assert service.main(["--state", str(clean.state), "stop"]) == 1
+    assert (clean.tools / "asked").exists()  # systemd is asked all the same
+    folder.unlink()
+    folder.mkdir()
+    folder.chmod(0o777)
+    assert service.main(["--state", str(clean.state), "stop"]) == 1
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_a_disk_that_became_read_only_holds_up_no_later_result(
+    place: Place, monkeypatch: pytest.MonkeyPatch, saved: bool
+) -> None:
+    def start() -> None:
+        for number in (15, 16):
+            place.work.start(command(number, "/bin/sleep", "0.5"))
+
+    def ended() -> None:
+        until(lambda: not place.work._running)
+
+    start()
+    if saved:
+        ended()
+    with monkeypatch.context() as patched:
+        patched.setattr(place.work, "_write", full_disk)
+        patched.setattr(Path, "unlink", lambda *_, **__: full_disk(None))
+        ended()
+        assert [result(place.work)["number"] for _ in range(2)] == [15, 16]
+        place.work.save()
+        assert place.work.results() == []
+    place.work.save()
+    assert list((place.state / "records").iterdir()) == []
 
 
 def test_a_command_that_systemd_stopped_is_not_told_as_done(place: Place) -> None:

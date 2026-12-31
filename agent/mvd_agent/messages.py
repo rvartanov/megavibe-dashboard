@@ -105,8 +105,12 @@ TEXTS: dict[str, dict[str, str]] = {
         "runner.serve.help": "take orders over the socket that systemd hands over",
         "runner.stop.help": "stop every order on this machine and take no new ones",
         "runner.stop.done": "stopped: no order runs any more and no new ones start",
-        "runner.stop.left": "no new orders start, but systemd did not say that every running one"
-        " ended: look at systemctl status mvd-orders.slice",
+        "runner.stop.closed": "no new orders start",
+        "runner.stop.open": "NOT stopped: this machine still takes new orders, as the stop could"
+        " not be written ({kind}); is the disk full, or are you not root?",
+        "runner.stop.ended": "the orders that ran were stopped",
+        "runner.stop.left": "NOT sure that every running order ended: look at"
+        " systemctl status mvd-orders.slice",
         "runner.start-again.help": "take orders again after a stop",
         "runner.start.done": "this machine takes orders again",
         "runner.agent.help": "the user mvd-agent runs as",
@@ -218,8 +222,12 @@ TEXTS: dict[str, dict[str, str]] = {
         "runner.serve.help": "neem opdrachten aan over de socket die systemd aanreikt",
         "runner.stop.help": "stop elke opdracht op deze machine en neem geen nieuwe aan",
         "runner.stop.done": "gestopt: er loopt geen opdracht meer en er start niets nieuws",
-        "runner.stop.left": "er start niets nieuws, maar systemd zei niet dat elke lopende opdracht"
-        " eindigde: kijk met systemctl status mvd-orders.slice",
+        "runner.stop.closed": "er start niets nieuws",
+        "runner.stop.open": "NIET gestopt: deze machine neemt nog nieuwe opdrachten aan, want de"
+        " stop kon niet worden opgeschreven ({kind}); is de schijf vol, of ben je geen root?",
+        "runner.stop.ended": "de opdrachten die liepen, zijn gestopt",
+        "runner.stop.left": "NIET zeker dat elke lopende opdracht eindigde: kijk met"
+        " systemctl status mvd-orders.slice",
         "runner.start-again.help": "neem na een stop weer opdrachten aan",
         "runner.start.done": "deze machine neemt weer opdrachten aan",
         "runner.agent.help": "de gebruiker waaronder mvd-agent draait",

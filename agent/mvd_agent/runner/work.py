@@ -5,6 +5,10 @@ gives it the account, the time and memory limit and, except for root, no way to 
 (``NoNewPrivileges``). When it ends, whatever it left behind ends with it. The runner itself
 has no network; the command has what its account has.
 
+A stop on the machine itself (:func:`stop_here`) and the orders meet at two locks, on folders that
+are there anyway, so that a full disk does not matter: every order holds ``records`` from its last
+look at the stop until its command is gone, and the stop holds ``output`` while it is at work.
+
 Per order there are two files under the runner's own folder, which only root can read: a record
 (until MVD has the result) and the output (30 days, at most 64 MiB of it, 1 GiB of all together).
 """
@@ -13,16 +17,18 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import fcntl
 import hashlib
 import json
 import os
 import pwd
 import selectors
+import stat
 import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
@@ -68,9 +74,55 @@ def _systemctl_stop(program: str, *what: str, timeout: float) -> bool:
     return False
 
 
-def stop_every() -> bool:
-    """Stop every command on this machine through systemd, also when the runner is not there."""
-    return _systemctl_stop(SYSTEMCTL, SLICE, timeout=STOP_ALL)
+@contextlib.contextmanager
+def _opened(folder: Path) -> Iterator[int]:
+    """A folder to lock: a real one, that nobody else can put something in."""
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        found = os.fstat(fd)
+        if found.st_uid != os.geteuid() or stat.S_IMODE(found.st_mode) & 0o022:
+            raise PermissionError(folder)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _locks(fd: int, how: int) -> bool:
+    """Whether the lock could be had at once."""
+    try:
+        fcntl.flock(fd, how | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+def stop_here(state: Path) -> bool:
+    """Stop every command on this machine through systemd, also when the runner is not there.
+    True when none is left, and none is on its way to systemd either."""
+    ends = time.monotonic() + STOP_ALL
+
+    def stop_every() -> bool:
+        return _systemctl_stop(SYSTEMCTL, SLICE, timeout=max(1.0, ends - time.monotonic()))
+
+    try:
+        with _opened(state / "output") as stopping, _opened(state / "records") as orders:
+            while not _locks(stopping, fcntl.LOCK_EX):  # an order that looks, or another stop
+                if time.monotonic() >= ends:
+                    stop_every()
+                    return False
+                time.sleep(0.01)
+            while True:
+                gone = stop_every()
+                if _locks(orders, fcntl.LOCK_EX):
+                    return gone
+                if time.monotonic() >= ends:
+                    return False
+                time.sleep(LOOK_EVERY)  # one is being started: again, once systemd has it
+    except FileNotFoundError:  # no runner ever started here
+        return stop_every()
+    except OSError:
+        stop_every()
+        return False
 
 
 @dataclass
@@ -103,6 +155,7 @@ class Work:
         self._changed = threading.Condition()
         self._running: dict[int, _Running] = {}
         self._unsaved: dict[int, dict[str, Any]] = {}  # results the disk did not take yet
+        self._gone: set[int] = set()  # MVD has the result, and its record could not be removed
 
     def begin(self) -> None:
         """Make the folders. A command of before a restart cannot be followed any more: it is
@@ -243,6 +296,28 @@ class Work:
         running: _Running,
         place: Place | None,
     ) -> dict[str, Any]:
+        """Run it, unless a stop on the machine came first. That stop waits for the lock."""
+        with _opened(self._records) as orders, _opened(self._outputs) as stopping:
+            fcntl.flock(orders, fcntl.LOCK_SH)
+            if self._stopped_here(stopping):
+                return {"status": "refused", "code": "stopped_here"}
+            return self._carry_out(command, account, running, place, stopping)
+
+    def _stopped_here(self, stopping: int) -> bool:
+        """Whether this machine is stopped, or a stop is at work that could not be written."""
+        if os.path.lexists(self._stopped) or not _locks(stopping, fcntl.LOCK_SH):
+            return True
+        fcntl.flock(stopping, fcntl.LOCK_UN)
+        return False
+
+    def _carry_out(
+        self,
+        command: Command,
+        account: pwd.struct_passwd,
+        running: _Running,
+        place: Place | None,
+        stopping: int,
+    ) -> dict[str, Any]:
         ends = time.monotonic() + command.seconds
         why: str | None = None
         code: str | None = None
@@ -279,7 +354,7 @@ class Work:
                         output.add(data)
                     if process.poll() is not None:
                         continue
-                    if why is None and running.stop.is_set():
+                    if why is None and (running.stop.is_set() or self._stopped_here(stopping)):
                         why, began = "stopped", time.monotonic()
                     elif why is None and time.monotonic() >= ends:
                         why, began = "timeout", time.monotonic()
@@ -298,7 +373,7 @@ class Work:
                 process.kill()
                 raise
         # ``mvd-agent-runner stop`` stops the units itself, and systemd calls such an end a success.
-        if why is None and os.path.lexists(self._stopped):
+        if why is None and self._stopped_here(stopping):
             why = "stopped"
         exit_code = process.returncode
         return {
@@ -358,12 +433,24 @@ class Work:
         """MVD has the result: only the output stays."""
         with self._changed:
             if number not in self._running:
-                (self._records / f"{number}.json").unlink(missing_ok=True)
                 self._unsaved.pop(number, None)
+                self._drop(number)
+
+    def _drop(self, number: int) -> None:
+        """Remove a record. One that stays, on a disk that became read-only, is not told again:
+        it would hold up every later result."""
+        try:
+            (self._records / f"{number}.json").unlink(missing_ok=True)
+        except OSError:
+            self._gone.add(number)
+        else:
+            self._gone.discard(number)
 
     def save(self) -> None:
-        """Try again to write the results the disk did not take."""
+        """Try again what the disk did not take: results to write, and records to remove."""
         with self._changed:
+            for number in list(self._gone):
+                self._drop(number)
             for record in list(self._unsaved.values()):
                 self._keep(record)
 
@@ -409,7 +496,7 @@ class Work:
                 record = json.loads(path.read_text(encoding="utf-8"))
                 found[int(record["number"])] = record
         found |= self._unsaved  # the disk still says that these run
-        return [found[number] for number in sorted(found)]
+        return [found[number] for number in sorted(found) if number not in self._gone]
 
     def _write(self, record: dict[str, Any]) -> None:
         path = self._records / f"{record['number']}.json"

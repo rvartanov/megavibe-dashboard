@@ -41,7 +41,7 @@ from mvd_agent.runner import Refused, actions, orders, policy, trusted
 from mvd_agent.runner.accounts import Accounts
 from mvd_agent.runner.folders import Folders
 from mvd_agent.runner.gate import FOLDER, NUMBERS, Gate
-from mvd_agent.runner.work import STOPPED, Work, stop_every
+from mvd_agent.runner.work import STOPPED, Work, stop_here
 
 STATE = NUMBERS.parent
 MAX_LINE = 256 * 1024
@@ -310,15 +310,21 @@ def _serve(args: argparse.Namespace) -> int:
 
 
 def _stop(args: argparse.Namespace) -> int:
+    failed = None
     try:
         (args.state / STOPPED).touch(mode=0o600)
-    finally:  # also when the disk is full; and the runner may not be there to do it
-        ended = stop_every()
-    if not ended:
-        print(text("runner.stop.left"), file=sys.stderr)
-        return 1
-    print(text("runner.stop.done"))
-    return 0
+    except OSError as exc:  # a full disk: what runs has to end all the same
+        failed = type(exc).__name__
+    ended = stop_here(args.state)
+    if failed is None and ended:
+        print(text("runner.stop.done"))
+        return 0
+    if failed is None:
+        print(text("runner.stop.closed"), file=sys.stderr)
+    else:
+        print(text("runner.stop.open", kind=failed), file=sys.stderr)
+    print(text("runner.stop.ended" if ended else "runner.stop.left"), file=sys.stderr)
+    return 1
 
 
 def _start_again(args: argparse.Namespace) -> int:
