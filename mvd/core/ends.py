@@ -1,4 +1,4 @@
-"""Until when a role somebody has and a single right last (ADR 0028 part F)."""
+"""Until when a way in, a role somebody has and a single right last (ADR 0028 part F)."""
 
 from __future__ import annotations
 
@@ -38,6 +38,30 @@ class End(BaseModel):
         if self.hours is None and self.days is None:
             return self.ends_at
         return datetime.now(UTC) + timedelta(hours=self.hours or 0, days=self.days or 0)
+
+
+class KeyEnd(End):
+    """The end of a new way in. There saying nothing is the usual time, so "no end" is said."""
+
+    # A key lasts a year at most (mvd.core.identity.MAX_TOKEN_DAYS).
+    days: int | None = Field(default=None, ge=1, le=365)
+    no_end: bool = False
+
+    @model_validator(mode="after")
+    def _said(self) -> KeyEnd:
+        if self.no_end and super().__str__() != "never":
+            raise ValueError("choose one end: hours, days or a moment")
+        return self
+
+    def __str__(self) -> str:
+        said = super().__str__()
+        return "usual" if said == "never" and not self.no_end else said
+
+    def over(self, usual: int) -> End:
+        """What was chosen, or ``usual`` days."""
+        if str(self) == "usual":
+            return End(days=usual)
+        return End(hours=self.hours, days=self.days, ends_at=self.ends_at)
 
 
 def stored(moment: datetime | None) -> str | None:

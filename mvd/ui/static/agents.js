@@ -8,7 +8,7 @@ import {
 } from "/static/access.js";
 import { agentShown, roleShown } from "/static/actor.js";
 import { chosen, nameField, rightsField, rolesField, withoutRisky } from "/static/connect.js";
-import { endField, endOf } from "/static/ends.js";
+import { bindDates, changeEnd, endField, endOf, untilText, wayEndOf } from "/static/ends.js";
 import { loadMay, mayPart } from "/static/may.js";
 import { readerPart } from "/static/vault_reader.js";
 
@@ -60,8 +60,8 @@ export async function showConnect(ctx) {
       <label class="ds-check"><input type="radio" name="via" value="bearer" checked> ${esc(t("agents.key.via_bearer"))}</label>
       <label class="ds-check"><input type="radio" name="via" value="url"> ${esc(t("agents.key.via_url"))}</label>
       <span class="ds-hint" data-address hidden>${esc(t("agents.key.via_url_hint"))}</span></fieldset>
-      <label class="ds-field"><span class="ds-label">${esc(t("agents.key.days"))}</span>
-      <input class="ds-input" name="days" type="number" min="1" max="365" value="90" required></label>
+      ${endField(ctx, { label: "ends.key", start: "quarter" })}
+      ${endField(ctx, { label: "ends.gets", name: "gets" })}
       <p id="connect-status" role="status"></p>
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("agents.key.submit"))}</button></div></form></details>`;
   bindOnce(ctx, main);
@@ -70,12 +70,16 @@ export async function showConnect(ctx) {
   const fail = (error) => (error.signin ? ctx.signin() : say(errorText(ctx, error)));
   // A secret address: nothing risky, and shorter unless somebody says otherwise.
   const form = main.querySelector("form[data-connect]");
+  bindDates(form);
   for (const way of form.querySelectorAll("input[name=via]")) {
     way.addEventListener("change", () => {
       const secret = way.value === "url";
       form.querySelector("[data-address]").hidden = !secret;
       withoutRisky(form, secret);
-      if (form.days.value === (secret ? "90" : "30")) form.days.value = secret ? "30" : "90";
+      const end = form.elements.end;
+      const never = end.querySelector('option[value="never"]');
+      never.disabled = never.hidden = secret;
+      if (end.value === (secret ? "quarter" : "month") || (secret && end.value === "never")) end.value = secret ? "month" : "quarter";
     });
   }
   form.addEventListener("submit", async (event) => {
@@ -87,7 +91,7 @@ export async function showConnect(ctx) {
     if (wrong) return say(wrong);
     button.disabled = true;
     try {
-      const answer = await send(ctx, `${API}/estate/connections`, "POST", { name, ...gets, sort: data.get("sort"), via: data.get("via"), days: Number(data.get("days")) });
+      const answer = await send(ctx, `${API}/estate/connections`, "POST", { name, ...gets, sort: data.get("sort"), via: data.get("via"), ...wayEndOf(data), gets_end: endOf(data, "gets") });
       const role = roles.find((r) => r.id === gets.role)?.name || "";
       keepOnce(answer.assignment || answer.principal, credentialEntry(ctx, answer, name, role, me));
       // Without the right to see agents there is no page to go to: show the key here.
@@ -206,30 +210,36 @@ function connectionsPart(ctx, agent, clients, tokens, may, me) {
   const roleOf = (assignment) => agent.roles?.find((r) => r.assignment === assignment)?.name;
   // A key made for a role that ended stops with it, so it is not a way in any more.
   const ended = (k) => Boolean(k.assignment && agent.roles && !roleOf(k.assignment));
-  const live = tokens.filter((k) => !k.revoked_at && !ended(k) && (!k.expires_at || Date.parse(k.expires_at) > now));
+  const past = (k) => Boolean(k.expires_at && Date.parse(k.expires_at) <= now);
+  // What ran out stays here to extend, unless another one took its place.
+  const shown = tokens.filter((k) => !k.revoked_at && !ended(k) && !(past(k) && k.replaced_by));
   const line = (title, facts, buttons) => `<li class="mvd-route"><span class="mvd-route__body"><strong>${esc(title)}</strong>
     <span class="ds-muted">${esc(facts.filter(Boolean).join(" · "))}</span></span><span class="mvd-route__actions">${buttons}</span></li>`;
   const made = (d) => t("agents.connection.made", { date: formatDay(d) });
-  const until = (d) => (d ? t("agents.connection.until", { date: formatDay(d) }) : "");
+  const until = (k) => untilText(ctx, { ends_at: k.expires_at, ended: past(k) }) || t("ends.never");
   const clientRows = clients.map((c) => line(
     t("agents.connection.oauth", { client: c.client || t("agents.connection.unknown_client") }),
-    [c.host, c.role ? t("agents.connection.as", { role: roleShown(c.role) }) : "", made(c.created_at), until(c.expires_at), c.used ? "" : t("agents.connection.never_used"), c.live ? "" : t("agents.connection.not_live")],
-    may("core.token.revoke")
+    [c.host, c.role ? t("agents.connection.as", { role: roleShown(c.role) }) : "", made(c.created_at), until(c), c.used ? "" : t("agents.connection.never_used"), c.live || c.ended ? "" : t("agents.connection.not_live")],
+    (agent.active && may(MANAGE) && mine ? changeEnd(ctx, `oauth/connections/${encodeURIComponent(c.id)}`, c.client || t("agents.connection.unknown_client"), c.ended, { start: "quarter" }) : "") + (may("core.token.revoke")
       ? confirmPart(ctx, { label: t("agents.connection.end"), named: t("agents.connection.end_named", { name: c.client }), text: t("agents.connection.end_text"), attr: `data-end-client="${esc(c.id)}"` })
-      : "",
+      : ""),
   ));
-  const keyRows = live.map((k) => {
+  const keyRows = shown.map((k) => {
     const role = roleOf(k.assignment);
-    const renew = agent.active && !k.replaced_by && (role ? may(MANAGE) && mine : !k.assignment && may("core.token.issue"))
+    const mayGive = agent.active && agent.sort !== "machine" && !k.replaced_by && (role ? may(MANAGE) && mine : !k.assignment && may("core.token.issue"));
+    const end = mayGive
+      ? changeEnd(ctx, `tokens/${encodeURIComponent(k.id)}`, role ? roleShown(role) : k.label, past(k), { start: k.via === "url" ? "month" : "quarter", never: k.via !== "url" })
+      : "";
+    const renew = mayGive && !past(k)
       ? `<details class="mvd-confirm-step"><summary aria-label="${esc(role ? t("agents.connection.renew_named", { role: roleShown(role) }) : t("agents.connection.replace_named", { name: k.label }))}">${esc(t("agents.connection.renew"))}</summary><form class="mvd-route-form" data-renew="${esc(role ? `estate/assignments/${encodeURIComponent(k.assignment)}/token` : `tokens/${encodeURIComponent(k.id)}/replace`)}" data-role="${esc(role || "")}">
-        <label class="ds-field"><span class="ds-label">${esc(t("agents.key.days"))}</span><input class="ds-input" name="days" type="number" min="1" max="365" value="${k.via === "url" ? 30 : 90}" required></label>
+        ${endField(ctx, { label: "ends.key", start: k.via === "url" ? "month" : "quarter", never: k.via !== "url" })}
         <label class="ds-field"><span class="ds-label">${esc(t("agents.connection.grace"))}</span><select class="ds-select" name="grace"><option value="24">${esc(t("agents.connection.grace_day"))}</option><option value="0">${esc(t("agents.connection.grace_now"))}</option></select></label>
         <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("agents.connection.renew"))}</button></div></form></details>`
       : "";
     const revoke = may("core.token.revoke")
       ? confirmPart(ctx, { label: t("agents.connection.revoke"), named: t("agents.connection.revoke_named", { name: k.label }), text: t("agents.connection.revoke_text"), attr: `data-revoke="${esc(k.id)}"` })
       : "";
-    return line(t(`agents.via.${k.via}`), [role ? t("agents.connection.as", { role: roleShown(role) }) : k.label, k.replaced_by ? t("agents.connection.old") : "", made(k.created_at), until(k.expires_at)], renew + revoke);
+    return line(t(`agents.via.${k.via}`), [role ? t("agents.connection.as", { role: roleShown(role) }) : k.label, k.replaced_by ? t("agents.connection.old") : "", made(k.created_at), until(k)], renew + end + revoke);
   });
   const rows = [...clientRows, ...keyRows];
   return `<section class="mvd-mon-section"><h2>${esc(t("agents.connections"))}</h2>
@@ -342,7 +352,7 @@ export async function showAgent(ctx, id) {
     change(() => send(ctx, `${API}/tokens/${encodeURIComponent(el.dataset.revoke)}`, "DELETE"), "agents.connection.revoked"));
   on("form[data-renew]", "submit", (el, data) =>
     change(async () => {
-      const answer = await send(ctx, `${API}/${el.dataset.renew}`, "POST", { days: Number(data.get("days")), grace_hours: Number(data.get("grace")) });
+      const answer = await send(ctx, `${API}/${el.dataset.renew}`, "POST", { ...wayEndOf(data), grace_hours: Number(data.get("grace")) });
       // Who is signed in now, in case another tab changed that since this page was drawn.
       const now = await ctx.json(`${API}/me`).catch(() => me);
       keepOnce(`renew:${el.dataset.renew}`, credentialEntry(ctx, answer, agent.name, el.dataset.role, now));

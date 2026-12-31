@@ -23,9 +23,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from mvd.core.connecting import MAX_SINGLE, Singles, connect_new
 from mvd.core.context import Core
-from mvd.core.ends import End
+from mvd.core.ends import End, KeyEnd
 from mvd.core.identity import (
-    MAX_TOKEN_DAYS,
     IdentityError,
     Kind,
     Principal,
@@ -108,7 +107,7 @@ class NewAssignment(End):
     principal: str
 
 
-class NewConnection(BaseModel):
+class NewConnection(KeyEnd):
     """A new AI or program with a key or a secret address."""
 
     name: str = Field(min_length=1, max_length=64)
@@ -120,16 +119,16 @@ class NewConnection(BaseModel):
     # Single rights beside the roles, or instead of them (ADR 0028 decisions 3 and 7).
     grants: Singles = Field(default_factory=list, max_length=MAX_SINGLE)
     sort: Sort | None = None
-    # Not said: 90 for a key, 30 for a secret address (ADR 0028 decision 9).
-    days: int | None = Field(default=None, ge=1, le=MAX_TOKEN_DAYS)
+    # The end is that of the key or address; not said: 90 days for a key, 30 for a secret
+    # address (ADR 0028 decision 9). This one is of all the roles and single rights it gets.
+    gets_end: End = End()
 
 
 class NewWho(NewConnection):
     role: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,64}$")
 
 
-class Renewal(BaseModel):
-    days: int | None = Field(default=None, ge=1, le=MAX_TOKEN_DAYS)
+class Renewal(KeyEnd):
     # How long the old key keeps working, so the service can switch without a gap.
     grace_hours: int = Field(default=24, ge=0, le=24 * 7)
 
@@ -531,7 +530,7 @@ def routes(api: APIRouter, core: Core) -> None:
                 new_id, token, _ = core.identities.rotate_token(
                     current,
                     grace=timedelta(hours=body.grace_hours),
-                    days=lifetime(body.days, via),
+                    days=body.over(lifetime(None, via)),
                 )
             except IdentityError as exc:
                 raise RoleError(str(exc)) from None
@@ -543,7 +542,7 @@ def routes(api: APIRouter, core: Core) -> None:
             MANAGE,
             checked(run),
             scope=f"role:{found.role}" if found else None,
-            detail=f"renew assignment={assignment_id} days={body.days} grace={body.grace_hours}h",
+            detail=f"renew assignment={assignment_id} end={body} grace={body.grace_hours}h",
             outcome_detail=lambda r: f"token={r[0]}",
         )
         return credential(token, core.identities.token_via(new_id))
@@ -561,7 +560,8 @@ def routes(api: APIRouter, core: Core) -> None:
             body.name,
             [r for r in (body.role, *body.also) if r],
             body.grants,
-            days=lifetime(body.days, body.via),
+            days=body.over(lifetime(None, body.via)),
+            gets_end=body.gets_end,
             via=body.via,
             sort=body.sort,
         )

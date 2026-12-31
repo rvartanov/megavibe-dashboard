@@ -78,6 +78,8 @@ const SENTENCES = [
   ["a secret address and a risky right do not go together: {name}", "address_risky"],
   ["an agent that exists keeps its name and roles", "existing_keeps"],
   ["no name left for {name}", "no_name_left"],
+  ["a secret address always has an end", "address_no_end"],
+  ["the end of this key does not change here", "key_end_elsewhere"],
   ["a token lasts between 1 and {count} days", "token_days"],
   ["tokens are only issued to active principals", "token_active"],
   ["the assignment does not give this principal a role", "token_role"],

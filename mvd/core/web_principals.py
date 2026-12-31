@@ -20,11 +20,14 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, status
 from pydantic import BaseModel
 
-from mvd.core import removal
+from mvd.core import ends, removal
+from mvd.core.connecting import way_in_mode
 from mvd.core.context import Core
+from mvd.core.ends import End
 from mvd.core.identity import MACHINE, IdentityError, Kind, Principal, Sort, lifetime
 from mvd.core.may import overview, reach
-from mvd.core.permissions import SCOPE, GrantError
+from mvd.core.oauth import OAuthError
+from mvd.core.permissions import SCOPE, GrantError, Mode
 from mvd.core.roles import RoleError
 from mvd.core.sessions import LINK_MINUTES, SessionError
 from mvd.core.web import (
@@ -45,6 +48,7 @@ ROLES = "core.role.read"
 MANAGE = "core.principal.manage"
 REVOKE = "core.token.revoke"
 ISSUE = "core.token.issue"
+GIVE = "core.role.manage"
 
 
 def _works_as(core: Core, p: Principal) -> bool:
@@ -388,7 +392,7 @@ def routes(api: APIRouter, core: Core) -> None:
                 new_id, token, _ = core.identities.rotate_token(
                     token_id,
                     grace=timedelta(hours=body.grace_hours),
-                    days=lifetime(body.days, via),
+                    days=body.over(lifetime(None, via)),
                     without_role=True,
                 )
             except (IdentityError, GrantError, RoleError) as exc:
@@ -401,10 +405,75 @@ def routes(api: APIRouter, core: Core) -> None:
             ISSUE,
             run,
             scope=scope,
-            detail=f"replace token={token_id} days={body.days} grace={body.grace_hours}h",
+            detail=f"replace token={token_id} end={body} grace={body.grace_hours}h",
             outcome_detail=lambda r: f"token={r[0]}",
         )
         return {"id": new_id, **credential(token, core.identities.token_via(new_id))}
+
+    @api.put("/tokens/{token_id}/end")
+    def end_of_key(
+        token_id: str, body: End, who: BrowserDep, request: Request
+    ) -> dict[str, str | None]:
+        """Let a key or a secret address end at another moment, also after it ended (ADR 0028
+        decision 29). By the rule for a new one; longer only for who may give it now."""
+        owner = core.identities.token_owner(token_id) or "unknown"
+        said = f"end token={token_id} end={body}"
+        person_strong(request, who, ISSUE, f"principal:{owner} {said}")
+        target = target_of(owner)
+        action, strict = ISSUE, Mode.FREE
+        scope: str | None = f"principal:{owner}"
+        if core.identities.token_assignment(token_id) is not None:
+            action, (scope, strict) = GIVE, way_in_mode(core, who, target, said)
+        end = End(ends_at=body.moment())
+
+        def run() -> str | None:
+            if (
+                (target.kind is Kind.PERSON and target.id != who.id)
+                or target.name.startswith(MACHINE)
+                or core.passkeys.owns_token(token_id)
+            ):
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "the end of this key does not change here"
+                )
+            now = core.identities.token_info(token_id) or {}
+            try:
+                if target.id != who.id and ends.outlasts(end.until(), now.get("expires_at")):
+                    core.roles.check_way_in(target, by=who)
+                    if core.identities.token_via(token_id) == "url":
+                        core.permissions.check_address(target.id)
+                until = core.identities.set_token_end(token_id, end)
+            except (IdentityError, GrantError, RoleError) as exc:
+                raise bad_request(exc) from None
+            return ends.stored(until)
+
+        until = perform(core, who, action, run, scope=scope, detail=said, at_least=strict)
+        return {"ends_at": until}
+
+    @api.put("/oauth/connections/{connection_id}/end")
+    def end_of_connection(
+        connection_id: str, body: End, who: BrowserDep, request: Request
+    ) -> dict[str, str | None]:
+        """As :func:`end_of_key`, for the sign-in of an app."""
+        said = f"end connection={connection_id} end={body}"
+        person_strong(request, who, GIVE, said)
+        target = target_of(core.oauth.connection_owner(connection_id) or "unknown")
+        scope, strict = way_in_mode(core, who, target, said)
+        end = End(ends_at=body.moment())
+
+        def run() -> str | None:
+            now = {c.id: c for c in core.oauth.connections(target.id, ended=True)}
+            try:
+                found = now.get(connection_id)
+                if found is not None and ends.outlasts(end.until(), found.expires_at):
+                    core.roles.check_way_in(target, by=who)
+                return core.oauth.set_end(connection_id, end)
+            except (RoleError, GrantError) as exc:
+                raise bad_request(exc) from None
+            except OAuthError as exc:
+                raise HTTPException(exc.status, exc.description) from None
+
+        until = perform(core, who, GIVE, run, scope=scope, detail=said, at_least=strict)
+        return {"ends_at": until}
 
     @api.get("/oauth/connections")
     def connections(who: CallerDep, principal: str | None = None) -> list[dict[str, Any]]:
@@ -414,7 +483,7 @@ def routes(api: APIRouter, core: Core) -> None:
             names = {p.id: p.name for p in core.identities.all()}
             roles = core.permissions.allowed(who, ROLES)
             found = []
-            for c in core.oauth.connections(principal):
+            for c in core.oauth.connections(principal, ended=True):
                 assignment = core.roles.assignment(c.assignment)
                 role = core.roles.role(assignment.role) if assignment else None
                 found.append(

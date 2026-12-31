@@ -664,9 +664,10 @@ class Roles:
         name: str,
         *,
         by: Principal,
-        days: int,
+        days: int | ends.End,
         via: str | None = "bearer",
         sort: Sort | None = None,
+        role_ends_at: datetime | None = None,
     ) -> tuple[Principal, Assignment, str | None]:
         """Connect an AI service as a role (ADR 0003 decision 9): a new agent entity, its
         assignment of the role and one credential for it, in one step.
@@ -678,6 +679,7 @@ class Roles:
         not fill it. Returns ``(entity, assignment, token)``; the token is shown once. With
         ``via=None`` no token is made: an OAuth grant is the credential (:mod:`mvd.core.oauth`).
         ``sort``: whether it is an AI or a program; an app that signs in is an AI.
+        ``role_ends_at``: until when it has the role; ``days`` is about the token.
         """
         role = self.role(role_id)
         if role is None:
@@ -689,16 +691,17 @@ class Roles:
             raise RoleError("nobody hands out a role they fill")
         if self._permissions.touches_stand_in(by, role.holder):
             raise RoleError("a standing order never hands out a role its agent fills")
-        self._check_holder(by, role.holder)
+        until = _end(role_ends_at)
+        self._check_holder(by, role.holder, until)
         with self._store.unit() as conn:
             entity = self._new_agent(name, by, Sort.AI if via is None else sort)
             assignment = Assignment(
-                "a_" + secrets.token_hex(8), role.id, entity.id, None, None, None
+                "a_" + secrets.token_hex(8), role.id, entity.id, None, until, None
             )
             conn.execute(
-                "INSERT INTO assignment (id, role, principal, grp, created_by, created_at)"
-                " VALUES (?, ?, ?, NULL, ?, ?)",
-                (assignment.id, role.id, entity.id, by.actor, utc_now()),
+                "INSERT INTO assignment (id, role, principal, grp, created_by, created_at,"
+                " ends_at) VALUES (?, ?, ?, NULL, ?, ?, ?)",
+                (assignment.id, role.id, entity.id, by.actor, utc_now(), until),
             )
             given.record(conn, assignment.id)
             if via is None:
@@ -718,7 +721,7 @@ class Roles:
         name: str,
         *,
         by: Principal,
-        days: int,
+        days: int | ends.End,
         via: str | None = "bearer",
         sort: Sort | None = None,
     ) -> tuple[Principal, str | None]:

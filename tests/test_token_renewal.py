@@ -66,7 +66,8 @@ def test_renewal_keeps_the_reach_and_ends_the_old_token(core: Core) -> None:
     assert found[0] == new_id
     assert found[1].id == agent.id
     assert found[1].assignment == assignment  # same role, so the same grants
-    # Same lifetime as the old token was issued for.
+    # The end stays where it was: renewing gives nothing new.
+    assert expires is not None
     assert timedelta(days=19) < expires - datetime.now(UTC) <= timedelta(days=20)
 
 

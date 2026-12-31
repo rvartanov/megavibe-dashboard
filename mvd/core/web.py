@@ -53,10 +53,10 @@ from mvd.core.credentials import (
     SignInFailed,
 )
 from mvd.core.domain import Domain, NavItem
-from mvd.core.ends import End, passed
+from mvd.core.ends import End, KeyEnd, passed
 from mvd.core.identity import (
     DEFAULT_TOKEN_DAYS,
-    MAX_TOKEN_DAYS,
+    MACHINE,
     NAME,
     IdentityError,
     Kind,
@@ -712,9 +712,8 @@ class Activity(BaseModel):
     active: bool
 
 
-class NewToken(BaseModel):
+class NewToken(KeyEnd):
     label: str = Field(min_length=1, max_length=100)
-    days: int = Field(default=DEFAULT_TOKEN_DAYS, ge=1, le=MAX_TOKEN_DAYS)
     # Optional narrowing: the token may only do these actions, under this scope.
     patterns: list[str] | None = Field(default=None, max_length=50)
     scope: str | None = None
@@ -1570,6 +1569,7 @@ def router(core: Core) -> APIRouter:
         principal_id: str, body: NewToken, who: CallerDep, request: Request
     ) -> dict[str, str]:
         person_strong(request, who, "core.token.issue", f"principal:{principal_id}")
+        end = body.over(DEFAULT_TOKEN_DAYS)
 
         def run() -> tuple[str, str]:
             target = target_of(principal_id)
@@ -1606,7 +1606,7 @@ def router(core: Core) -> APIRouter:
                 restriction = Restriction(tuple(body.patterns), body.scope)
             try:
                 return core.identities.issue_token(
-                    target.id, body.label, body.days, restriction=restriction
+                    target.id, body.label, end, restriction=restriction
                 )
             except IdentityError as exc:
                 raise bad_request(exc) from None
@@ -1617,8 +1617,7 @@ def router(core: Core) -> APIRouter:
             "core.token.issue",
             run,
             scope=f"principal:{principal_id}",
-            detail=f"label={body.label} days={body.days} patterns={body.patterns} "
-            f"scope={body.scope}",
+            detail=f"label={body.label} end={end} patterns={body.patterns} scope={body.scope}",
             outcome_detail=lambda r: f"token={r[0]}",
         )
         return {"id": token_id, "token": token}
@@ -1654,10 +1653,11 @@ def router(core: Core) -> APIRouter:
     @api.get("/token")
     def own_token(request: Request) -> dict[str, Any]:
         """The token this request carries: when it ends and from when it can be renewed."""
-        token_id, _ = presented_token(request)
+        token_id, who = presented_token(request)
         info = core.identities.token_info(token_id) or {}
         renewable_from = None
-        if info.get("expires_at"):
+        # Renewing does not move the end of anybody else's, so there is nothing to wait for.
+        if info.get("expires_at") and who.name.startswith(MACHINE):
             ends = datetime.fromisoformat(str(info["expires_at"]))
             renewable_from = (ends - timedelta(days=RENEW_WINDOW_DAYS)).isoformat(
                 timespec="seconds"
@@ -1667,7 +1667,8 @@ def router(core: Core) -> APIRouter:
     @api.post("/token/rotate", status_code=201)
     def rotate_own_token(request: Request) -> dict[str, Any]:
         """Renew the token this request carries (issue #101): a new token with the same
-        reach, shown once; the old one stops after ``ROTATE_GRACE_MINUTES``. Like revoking
+        reach and end (a machine's lasts as long again), shown once; the old one stops after
+        ``ROTATE_GRACE_MINUTES``. Like revoking
         your own token it needs no grant, because it gives nothing new; it works only in the
         last ``RENEW_WINDOW_DAYS`` of the token's life, so a token cannot be kept alive
         early or twice."""
@@ -1700,7 +1701,7 @@ def router(core: Core) -> APIRouter:
         return {
             "id": new_id,
             "token": token,
-            "expires_at": expires.isoformat(timespec="seconds"),
+            "expires_at": expires.isoformat(timespec="seconds") if expires else None,
             "old_token_ends_in_minutes": ROTATE_GRACE_MINUTES,
         }
 
