@@ -1003,9 +1003,7 @@ def test_a_report_on_a_public_apply_names_the_change_once(world: World) -> None:
     assert "revision=0 authorized" in str(reports[0]["target"])
 
 
-def test_a_slow_preview_holds_up_nobody(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_slow_preview_holds_up_nobody(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     w = build(tmp_path)
     auth = operator(w.core)
     free: list[bool] = []
