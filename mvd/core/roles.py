@@ -930,8 +930,8 @@ class Roles:
     def _adds_to_connection(self, by: Principal, receiver: Principal) -> bool:
         """Whether ``by`` adds a role to an AI connection it made itself (plan step 0c):
         the same exception as connecting it (a person acting as themselves, giving an
-        agent that already fills a role or was given single rights), so one connection can
-        carry several roles.
+        agent that already fills a role or was given single rights, also when those ended by
+        themselves), so one connection can carry several roles and is extended after its end.
         Under a standing order the person's connections count too (the order is for this);
         the acting agent and what it made are refused before this. Groups stay out."""
         return (
@@ -942,7 +942,8 @@ class Roles:
             and receiver.kind is Kind.AGENT
             and bool(
                 self.live_roles_direct(receiver)
-                or self._permissions.grants_of(receiver.id, adding=True)
+                or self.expired(receiver)
+                or self._permissions.grants_of(receiver.id, adding=True, ended=True)
             )
         )
 

@@ -29,6 +29,7 @@ import sqlite3
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
+from mvd.core import ends
 from mvd.core.given import Way, giving, record
 from mvd.core.identity import Restriction, principal_groups
 from mvd.core.permissions import (
@@ -244,9 +245,11 @@ def carry(
         if keep_out:
             kept_out = _keep_out(perms, conn, new, actions, before, adding)
         now = _reach(perms, _adding(perms), new, actions)
-        kept += _give_missing(conn, adding, now, new, by, until_adding, adds=True)
+        there = _ends(perms, _adding(perms), new, actions, now)
+        kept += _give_missing(conn, adding, now, new, by, until_adding, there, adds=True)
         now = reach(perms, new, actions)
-        kept += _give_missing(conn, before, now, new, by, until, adds=False)
+        there = _ends(perms, _all_grants(perms), new, actions, now)
+        kept += _give_missing(conn, before, now, new, by, until, there, adds=False)
         kept += _keep_tokens(perms, conn, tokens, old, new, actions)
         after = reach(perms, new, actions)
         changes = _changes(before, after)
@@ -273,15 +276,21 @@ def _ends(
     everybody: Mapping[str, Sequence[Grant | HolderGrant]],
     scope: str,
     actions: Sequence[str],
+    held: Reach | None = None,
 ) -> Until:
-    """``(holder, action)`` with the moment it stops at ``scope``, for what stops there."""
+    """``(holder, action)`` with the moment it stops at ``scope``, for what stops there. With
+    ``held``, the moment that the mode it has there stops, whatever else goes on."""
     found: Until = {}
     for holder, grants in everybody.items():
         if all(getattr(g, "ends_at", None) is None for g in grants):
             continue
         for action in actions:
+            mode = held.get(holder, {}).get(action) if held is not None else None
             last: list[str | None] = [
-                getattr(g, "ends_at", None) for g in grants if perms.grants_mode([g], action, scope)
+                getattr(g, "ends_at", None)
+                for g in grants
+                if (gives := perms.grants_mode([g], action, scope))
+                and (held is None or gives is mode)
             ]
             if last and None not in last:
                 found[holder, action] = max(end for end in last if end is not None)
@@ -295,16 +304,20 @@ def _give_missing(
     new: str,
     by: str,
     until: Until,
+    there: Until,
     *,
     adds: bool,
 ) -> int:
-    """What a holder had and does not have at ``new``, or looser there, as a right on it alone."""
+    """What a holder had and does not have at ``new``, or looser or for a shorter time (``there``)
+    than until ``until``, as a right on it alone."""
     count = 0
     for holder, held in before.items():
         for action, mode in held.items():
             at_new = now.get(holder, {}).get(action)
-            if at_new is None or stricter(mode, at_new):
-                _give(conn, holder, action, new, mode, by, until.get((holder, action)), adds=adds)
+            key = (holder, action)
+            sooner = at_new is mode and ends.outlasts(until.get(key), there.get(key))
+            if at_new is None or stricter(mode, at_new) or sooner:
+                _give(conn, holder, action, new, mode, by, until.get(key), adds=adds)
                 count += 1
     return count
 

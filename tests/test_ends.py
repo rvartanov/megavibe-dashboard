@@ -208,6 +208,41 @@ def test_a_move_carries_the_end_along(core: Core, admin: Principal, agent: Princ
     )
 
 
+@pytest.mark.parametrize("mode", [Mode.FREE, Mode.APPROVE])
+def test_a_move_to_where_it_ends_sooner_takes_no_time_away(
+    core: Core, admin: Principal, agent: Principal, mode: Mode
+) -> None:
+    may = core.permissions
+    old, new = "vault:demo/%2F00000000000000aa", "vault:shared/%2F00000000000000bb"
+    write = "security.secret.write"
+    may.grant(admin, by=admin, bootstrap=True, pattern=write)
+    may.grant(agent, by=admin, pattern=write, scope="vault:demo", mode=mode)
+    may.grant(agent, by=admin, pattern=write, scope="vault:shared", mode=mode, ends_at=_in(days=1))
+    moves.carry(may, old, new, [write], by="person:person-a")
+    [there] = [g for g in may.grants(agent) if g.scope == new]
+    assert (there.mode, there.ends_at) == (mode, None)
+    # And back at a place where it goes on as long, nothing is added.
+    moves.carry(may, new, old, [write], by="person:person-a")
+    count = len(may.grants(agent))
+    moves.carry(may, old, "vault:demo/%2F00000000000000cc", [write], by="person:person-a")
+    assert len(may.grants(agent)) == count
+
+
+def test_whoever_connected_an_agent_extends_its_only_role_after_its_end(
+    core: Core, admin: Principal
+) -> None:
+    role = _role(core, admin, "keeps-the-wiki", WIKI)
+    made, given, _ = core.roles.connect(role.id, "agent-b", by=admin, days=5)
+    assert core.identities.created_by(made.id) == admin.id
+    _past(core, "assignment", given.id)
+    assert core.roles.set_end(given.id, None, by=admin)
+    assert core.permissions.allowed(made, WIKI)
+    # An agent that never had anything stays out of reach for who made it.
+    bare = core.identities.add("agent-c", Kind.AGENT, created_by=admin.id)
+    with pytest.raises(RoleError, match="they created"):
+        core.roles.assign(role.id, by=admin, principal=bare)
+
+
 def test_the_page_sets_an_end(core: Core, admin: Principal, agent: Principal) -> None:
     role = _role(core, admin, "keeps-the-wiki", WIKI)
     client = TestClient(create_app(core), base_url=MVD)
