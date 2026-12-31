@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from strong import make_strong
-from test_oauth import _connected
+from test_oauth import _connected, documents, fake_fetch  # noqa: F401 (a fixture)
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core, Forbidden
@@ -30,14 +30,14 @@ READ, WRITE, WIKI = "tasks.task.read", "tasks.task.create", "docs.page.write"
 
 @pytest.fixture
 def core(tmp_path: Path) -> Iterator[Core]:
-    built = build_core(tmp_path / "data", origins=[MVD])
+    built = build_core(tmp_path / "data", origins=[MVD], oauth_fetch=fake_fetch)
     yield built
     built.store.close()
 
 
 @pytest.fixture
 def client(core: Core) -> Iterator[TestClient]:
-    with TestClient(create_app(core), base_url=MVD) as c:
+    with TestClient(create_app(core), base_url=MVD, follow_redirects=False) as c:
         yield c
 
 
