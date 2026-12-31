@@ -659,6 +659,38 @@ def test_a_failure_while_writing_leaves_nothing_behind(
     assert counts(data) == before
 
 
+@pytest.mark.parametrize("answers", ["m_00000000000000ff", "m_0000000000000002"])
+def test_an_answer_to_a_message_that_is_not_there_is_said_in_the_dry_run(
+    setup: tuple[Path, Path], capsys: pytest.CaptureFixture[str], answers: str
+) -> None:
+    data, source = setup
+    db = sqlite3.connect(source)
+    db.execute("UPDATE message SET reply_to = ? WHERE seq = 2", (answers,))
+    db.commit()
+    db.close()
+    before = counts(data)
+    for more in ([], ["--apply"]):
+        code, out = run(capsys, "--data", str(data), "--hub-db", str(source), *more)
+        assert code == 1
+        assert "answers one that is not before it" in out
+    assert counts(data) == before
+
+
+def test_what_the_database_refuses_is_said_without_a_traceback(
+    setup: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data, source = setup
+    before = counts(data)
+
+    def refused(db: sqlite3.Connection, *args: object) -> None:
+        db.execute("INSERT INTO comm_member (conversation, principal) VALUES ('x', 'y')")
+
+    monkeypatch.setattr(communication_hub, "write", refused)
+    code, out = run(capsys, "--data", str(data), "--hub-db", str(source), "--apply")
+    assert (code, "MVD cannot take this database" in out) == (1, True)
+    assert counts(data) == before
+
+
 def test_another_schema_a_missing_file_or_a_name_clash_is_refused(
     setup: tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -3,6 +3,8 @@
 ## Unreleased / Niet uitgebracht
 - A proposal that waits for a person is told to the people who can approve it, by mail and push as they chose for approvals: a risky one at once, any other when the Concierge passes it on or when no AI in that role can come in. Until now it only stood on the page.
 - Een voorstel dat op een mens wacht, wordt gemeld aan wie het kan goedkeuren, per mail en push zoals gekozen voor goedkeuringen: een riskant voorstel meteen, een ander als de Concierge het doorgeeft of als geen AI in die rol binnen kan. Tot nu toe stond het alleen op de pagina.
+- `mvd hub import` says what is wrong with a hub database that does not fit, also in the dry run, instead of ending in a technical error. Nothing is written then, as before.
+- `mvd hub import` zegt wat er mis is met een hub-database die niet past, ook bij de droge proef, in plaats van te eindigen met een technische fout. Er wordt dan niets geschreven, net als eerst.
 - MVD keeps answering everybody while Caddy or Tailscale is slow with the preview of a route. When a start of MVD fails late, no Caddy stays behind with the routes open.
 - MVD blijft iedereen antwoorden terwijl Caddy of Tailscale traag is met het voorbeeld van een route. Mislukt het starten van MVD op het laatst, dan blijft er geen Caddy achter met de routes open.
 - Every agent stands by itself: "Connection of" is gone (ADR 0028 decision 10). Each has its own tasks and is paused or removed alone; an open task stays with the one it was given to. No right changes. The API call `connection-of`, the field `agent` when connecting and the command `mvd operator connection` are gone too.
