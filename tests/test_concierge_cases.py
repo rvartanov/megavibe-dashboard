@@ -316,7 +316,11 @@ def open_cases(core: Core) -> dict[str, str]:
 
 def checked(core: Core, *problems: tuple[int, str]) -> None:
     listed = [{"incident": n, "check": c, "opened_at": "2026-01-01"} for n, c in problems]
-    core.events.publish("monitoring.incidents.checked", "operator:cli", {"open": listed})
+    core.events.publish(
+        "monitoring.incidents.checked",
+        "operator:cli",
+        {"open": listed, "checks": [c for _, c in problems]},
+    )
 
 
 def test_a_problem_that_began_or_ended_unheard_is_put_right(
@@ -383,3 +387,23 @@ def test_a_certificate_for_a_name_in_other_letters_gets_a_case(
     assert open_cases(core) == {"system.certificate": subject}
     core.events.publish("system.certificate.renewed", "operator:cli", data)
     assert open_cases(core) == {}
+
+
+def test_what_does_not_fit_any_more_is_told_once(world: tuple[Core, TestClient]) -> None:
+    core, _ = world
+    for number in range(MAX_OPEN):
+        incident(core, f"web-{number}")
+    missed = [(1000 + n, f"late-{n}") for n in range(3)]
+    for _ in range(3):
+        checked(core, *missed)
+    full = next(c for c in Cases(core.store).all(open_only=True) if c.kind == "concierge.overflow")
+    assert full.entries == 3
+
+
+def test_two_names_that_look_the_same_in_dns_stay_two(world: tuple[Core, TestClient]) -> None:
+    core, _ = world
+    sharp = {"host": "stra\u00dfe.example", "machine": "server-a", "days": 3}
+    core.events.publish("system.certificate.expiring", "operator:cli", sharp)
+    plain = {"host": "strasse.example", "machine": "server-a"}
+    core.events.publish("system.certificate.renewed", "operator:cli", plain)
+    assert open_cases(core) == {"system.certificate": "host:xn--strae-oqa.example@server-a"}

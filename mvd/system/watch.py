@@ -97,18 +97,17 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
     # What is left, for whoever still waits for a machine or a host name that is gone.
     with core.store.reading() as conn:
         known = [str(r[0]) for r in conn.execute("SELECT name FROM system_machine").fetchall()]
-        routes = [
-            {
-                "machine": name,
-                "paused": reason is not None and error is not None,
-                "revision": _failed_revision(reason) if reason and error else applied,
-                "code": error,
-            }
-            for name, reason, error, applied in conn.execute(
-                "SELECT name, paused_reason, apply_error, applied_revision FROM system_machine"
-                " ORDER BY name"
-            ).fetchall()
-        ]
+        rows = conn.execute(
+            "SELECT name, paused_reason, apply_error, applied_revision FROM system_machine"
+            " ORDER BY name"
+        ).fetchall()
+    routes = []
+    for name, reason, error, applied in rows:
+        failed = _failed_revision(reason) if reason else None
+        # Not any more once the machine has that revision, or a newer one, after all.
+        paused = failed is not None and failed > (applied or 0)
+        revision = failed if paused else applied
+        routes.append({"machine": name, "paused": paused, "revision": revision, "code": error})
     seen_before = Inventory(core)
     left = {name: seen_before.left(name) for name in known}
     nothing_new = {

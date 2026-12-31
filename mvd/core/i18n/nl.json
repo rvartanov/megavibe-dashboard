@@ -478,6 +478,7 @@
   "case.signal.host_gone": "De machine bedient deze naam niet meer.",
   "case.signal.incident_closed": "De controle is weer in orde ({how}).",
   "case.signal.incident_opened": "Een controle meldt een probleem.",
+  "case.signal.incident_over": "Het probleem is voorbij.",
   "case.signal.inventory_new": "Nieuw hier: {name}. Nieuw in totaal: {count}. Markeer het bij de machine als verwacht, of zoek uit waar het vandaan komt.",
   "case.signal.inventory_settled": "Er staat niets onverwachts meer op deze machine.",
   "case.signal.machine_removed": "De machine is uit MVD verwijderd.",

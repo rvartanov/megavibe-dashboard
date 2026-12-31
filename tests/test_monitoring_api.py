@@ -814,10 +814,18 @@ def test_the_open_problems_are_told_for_whoever_missed_one(
     run_twice(w, client, operator)
     svc.tell_open("operator:cli")
     assert (told[0], "web-app.http" in told[1]) == ([], True)
+    # A check that is not known gets no case, and does not count as over either.
+    said: list[Any] = []
+    core.events.subscribe("monitoring.incidents.checked", lambda e: said.append(e.data))
+    svc.ledger.open_incident("gone.check", "web-app", 1, Status.FAILED, w.now)
+    svc.tell_open("operator:cli")
+    assert "gone.check" in said[0]["checks"]
+    assert "gone.check" not in {o["check"] for o in said[0]["open"]}
+    assert all(set(o["summary"]) == {"en", "nl"} for o in said[0]["open"])
     # A list that is cut off says nothing about what is gone.
     monkeypatch.setattr("mvd.monitoring.service.MOST_OPEN", 1)
     svc.tell_open("operator:cli")
-    assert len(told) == 2
+    assert len(told) == 3
 
 
 def test_a_mail_failure_cannot_undo_a_close_that_happened_meanwhile(

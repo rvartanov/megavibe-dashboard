@@ -332,9 +332,13 @@ def test_a_round_tells_which_machines_are_paused_and_which_have_nothing_new(
     monkeypatch.setattr("mvd.concierge.cases.UNDER_WAY", timedelta(seconds=-5))
     watch(core, NOW)
     assert open_cases(core) == {}
-    # A repair of the machine itself.
     state("revision 8 failed", "caddy_rejected")
     watch(core, NOW)
+    # A late success of an older revision: the machine is still paused.
+    state("revision 8 failed", None, 7)
+    watch(core, NOW)
+    assert open_cases(core) == {paused: 1}
+    # A repair of the machine itself.
     state("revision 8 failed", None, 9)
     watch(core, NOW)
     assert open_cases(core) == {}

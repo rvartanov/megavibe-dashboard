@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -246,6 +247,10 @@ class Cases:
                         for lang in LANGUAGES
                     }
                     names = {"kind": kind, "subject": subject}
+                    # A round tells the same every time: that it does not fit is told once.
+                    full = {"key": key, "data": names, "text": told}
+                    if not reopen and self._heard(conn, OVERFLOW, full):
+                        return None
                     return self.signal(*OVERFLOW, key=key, text=told, data=names)
                 case_id = f"cs_{secrets.token_hex(8)}"
                 now = utc_now()
@@ -269,6 +274,17 @@ class Cases:
         if row is None and self._on_open is not None:
             self._on_open(kind, subject)
         return case_id
+
+    @staticmethod
+    def _heard(conn: Any, case: tuple[str, str], body: dict[str, Any]) -> bool:
+        """Whether the latest case about this, open or closed, has this very signal."""
+        found = conn.execute(
+            "SELECT 1 FROM concierge_case_entry WHERE source = 'signal' AND body = ? AND case_id ="
+            " (SELECT id FROM concierge_case WHERE kind = ? AND subject = ?"
+            " ORDER BY rowid DESC LIMIT 1)",
+            (json.dumps(body, sort_keys=True), *case),
+        ).fetchone()
+        return found is not None
 
     @staticmethod
     def _settled(conn: Any, kind: str, subject: str, body: dict[str, Any]) -> bool:
@@ -417,6 +433,17 @@ class Cases:
                 (INCIDENT, incident),
             ).fetchall()
         return [str(r[0]) for r in rows]
+
+    def incidents(self) -> set[int]:
+        """The numbers of every monitoring problem that has a case, open or closed."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT e.body ->> '$.data.incident' FROM concierge_case_entry e"
+                " JOIN concierge_case c ON c.id = e.case_id"
+                " WHERE c.kind = ? AND e.source = 'signal'",
+                (INCIDENT,),
+            ).fetchall()
+        return {r[0] for r in rows if isinstance(r[0], int)}
 
     def care(self, case_id: str, *, words: bool = True) -> Care:
         """Who is on a case, by its notes (:mod:`mvd.core.care`). Only a note that says so counts
@@ -644,17 +671,17 @@ def _date_subject(data: object) -> str | None:
 
 
 def _host_subject(host: str, machine: str) -> str:
-    """The case of one host name on one machine. A name in other letters as its DNS name."""
-    try:
-        return f"host:{host if host.isascii() else host.encode('idna').decode()}@{machine}"
-    except UnicodeError:
-        return f"host:{host}@{machine}"
+    """The case of one host name on one machine. A name in other letters as its DNS name, each
+    letter as it is: the codec ``idna`` would take two names (ß and ss) for one."""
+    labels = unicodedata.normalize("NFC", host.lower() if not host.isascii() else host).split(".")
+    plain = (x if x.isascii() else f"xn--{x.encode('punycode').decode()}" for x in labels)
+    return f"host:{'.'.join(plain)}@{machine}"
 
 
 def listen(cases: Cases, subscribe: Any) -> None:
     """Subscribe the case handlers; ``subscribe`` is ``core.events.subscribe``."""
 
-    def incident_opened(event: Event) -> None:
+    def incident_opened(event: Event, *, reopen: bool = True) -> None:
         check = event.data.get("check")
         if isinstance(check, str):
             cases.signal(
@@ -663,6 +690,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
                 key="case.signal.incident_opened",
                 text=_text(event.data.get("summary")),
                 data={k: event.data.get(k) for k in ("incident", "severity", "status", "system")},
+                reopen=reopen,
             )
 
     def incident_closed(event: Event) -> None:
@@ -676,23 +704,20 @@ def listen(cases: Cases, subscribe: Any) -> None:
             )
 
     def incidents_checked(event: Event) -> None:
-        """Every problem that is open now, for one that began or ended unheard."""
-        listed = event.data.get("open")
-        if not isinstance(listed, list):
+        """Every problem that is open now, for one that began or ended unheard. ``checks`` are
+        all checks with an open problem, also of one that gets no case."""
+        listed, checks = event.data.get("open"), event.data.get("checks")
+        if not isinstance(listed, list) or not isinstance(checks, list):
             return
         before = (datetime.now(UTC) - UNDER_WAY).isoformat(timespec="microseconds")
-        for one in listed:
-            if one["opened_at"] < before and not cases.of_incident(one["incident"]):
-                incident_opened(Event(event.name, event.actor, one))
-        still = {f"check:{one['check']}" for one in listed}
+        late = [one for one in listed if one["opened_at"] < before]
+        known = cases.incidents() if late else set()
+        for one in late:
+            if one["incident"] not in known:
+                incident_opened(Event(event.name, event.actor, one), reopen=False)
         for subject in cases.quiet_subjects(INCIDENT):
-            if subject not in still:
-                cases.clear(
-                    INCIDENT,
-                    subject,
-                    key="case.signal.incident_closed",
-                    data={"how": "recovered"},
-                )
+            if subject.removeprefix("check:") not in checks:
+                cases.clear(INCIDENT, subject, key="case.signal.incident_over")
 
     def apply_failed(event: Event) -> None:
         machine = event.data.get("machine")
@@ -770,6 +795,8 @@ def listen(cases: Cases, subscribe: Any) -> None:
         quiet = cases.quiet_subjects(APPLY)
         for one in machines:
             subject = f"machine:{one['machine']}"
+            if one["paused"] and one["code"] is None:
+                continue  # an older revision came through after the failure: still paused
             if one["paused"]:
                 data = {k: one[k] for k in ("revision", "code")}
                 # Not again what someone closed by hand.

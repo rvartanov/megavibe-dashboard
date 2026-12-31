@@ -1097,21 +1097,28 @@ class Service:
 
     def tell_open(self, actor: str) -> None:
         """Every problem that is open now, for whoever missed that one began or ended. Not of a
-        device at home, as in :meth:`publish`."""
+        device at home, as in :meth:`publish`, nor of a check that is not known (any more)."""
+        try:
+            registry = self.registry()  # first: a check that is new after this is not known
+        except RegistryError:
+            return
         incidents = self.ledger.open_incidents()
         if len(incidents) >= MOST_OPEN:
             return  # not the whole list, so it says nothing about what is gone
-        try:
-            registry = self.registry()
-        except RegistryError:
-            return
-        checks = registry.checks if registry else {}
-        told = [
-            _event_data(i)
-            for i in incidents
-            if i.check_id not in checks or checks[i.check_id].type != DEVICE
-        ]
-        self.core.events.publish("monitoring.incidents.checked", actor, {"open": told})
+        known = registry.checks if registry else {}
+        told = []
+        for incident in incidents:
+            check = known.get(incident.check_id)
+            if check is None or check.type == DEVICE:
+                continue
+            text = self.ledger.bad_text(incident.id)
+            summary = {"summary": {"en": text[0], "nl": text[1]}} if text else {}
+            told.append({**_event_data(incident), **summary})
+        self.core.events.publish(
+            "monitoring.incidents.checked",
+            actor,
+            {"open": told, "checks": [i.check_id for i in incidents]},
+        )
 
     def incident_closed(self, incident: Incident, actor: str, how: str) -> None:
         try:

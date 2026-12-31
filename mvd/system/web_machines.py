@@ -450,7 +450,7 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
         if done["changed"]:
             # For whoever watches the estate (the Concierge's cases, ADR 0009).
             event = "system.routes.applied" if body.ok else "system.routes.apply_failed"
-            data = {"machine": name, "revision": body.revision, "code": body.code}
+            data = {"machine": name, "revision": body.revision, "code": done["code"]}
             core.events.publish(event, who.actor, data)
         return done
 
