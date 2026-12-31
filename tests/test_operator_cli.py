@@ -106,8 +106,7 @@ def test_connect_refuses_an_existing_agent_and_an_existing_file(
     taken = tmp_path / "taken"
     taken.write_text("keep")
     assert (
-        op(data, "connect", "--role", "reader", "--agent", "one", "--token-file", str(taken))
-        == 1
+        op(data, "connect", "--role", "reader", "--agent", "one", "--token-file", str(taken)) == 1
     )
     assert taken.read_text() == "keep"
     token_file = tmp_path / "tok"
@@ -115,8 +114,7 @@ def test_connect_refuses_an_existing_agent_and_an_existing_file(
               str(token_file)) == 0  # fmt: skip
     again = tmp_path / "again"
     assert (
-        op(data, "connect", "--role", "reader", "--agent", "one", "--token-file", str(again))
-        == 1
+        op(data, "connect", "--role", "reader", "--agent", "one", "--token-file", str(again)) == 1
     )
     assert not again.exists()
     assert op(data, "connect", "--role", "nope", "--agent", "two", "--token-file", str(again)) == 1
