@@ -687,14 +687,14 @@ def test_flooding_does_not_drop_a_request_waiting_for_consent(
     assert 429 in answers
 
 
-def test_revoking_ends_the_assignment_too(core: Core, client: TestClient) -> None:
+def test_revoking_ends_no_role(core: Core, client: TestClient) -> None:
     got = _connected(core, client)
     client.post("/oauth/revoke", data={"token": got["refresh_token"]}, headers=FORM)
     _signed_in(client, got["admin"])
     roles = client.get("/api/core/estate/roles").json()
     given = [a for r in roles for a in r["assignments"]]
     assert given
-    assert all(a["ended_at"] for a in given)
+    assert not any(a["ended_at"] for a in given)
 
 
 def test_a_failed_metadata_fetch_is_not_retried_at_once(core: Core) -> None:
@@ -1076,7 +1076,7 @@ def test_more_roles_must_be_known_active_role_ids(core: Core, client: TestClient
     assert all("\n" not in e.target for e in core.audit.entries())
 
 
-def test_revoking_ends_the_more_roles_of_the_connection_too(core: Core, client: TestClient) -> None:
+def test_revoking_ends_none_of_the_roles_of_a_connection(core: Core, client: TestClient) -> None:
     admin = _admin(core)
     _signed_in(client, admin)
     watcher = _role(client)
@@ -1097,7 +1097,7 @@ def test_revoking_ends_the_more_roles_of_the_connection_too(core: Core, client: 
     assert entity is not None
     assert len(core.roles.live_roles_direct(entity)) == 2
     client.post("/oauth/revoke", data={"token": got["refresh_token"]}, headers=FORM)
-    assert core.roles.live_roles_direct(entity) == []
+    assert len(core.roles.live_roles_direct(entity)) == 2
 
 
 @pytest.mark.parametrize(
@@ -1122,3 +1122,106 @@ def test_a_connected_app_is_in_the_list_of_rights(core: Core, client: TestClient
     assert who.kind.value == "agent"
     assert "monitoring.status.read" in app["rights"]
     assert "core.audit.read" not in app["rights"]
+
+
+def _reconnect(client: TestClient, request_id: str, agent: str, **more: Any) -> Any:
+    return client.post(
+        f"/api/core/oauth/requests/{request_id}/decision",
+        json={"approve": True, "replaces": agent, "days": 30, **more},
+        headers=ORIGIN,
+    )
+
+
+def test_an_app_that_connects_again_goes_on_as_the_agent_it_was(
+    core: Core, client: TestClient
+) -> None:
+    """ADR 0028 decision 8: the who stays, the old sign-in stops."""
+    got = _connected(core, client)
+    [connection] = core.oauth.connections()
+    agent = core.identities.get(connection.principal)
+    assert agent is not None
+    before = core.roles.live_roles_direct(agent)
+    came_in = core.oauth.authenticate(got["access_token"], issuer=MVD)
+    assert came_in is not None
+    assert came_in.token == connection.id
+    assert not core.way_in_revoked(connection.id)
+    core.identities.issue_token(agent.id, "key")
+    client.cookies.clear()
+    request_id, verifier = _pending(client, got["admin"])
+    shown = client.get(f"/api/core/oauth/requests/{request_id}").json()["existing"]
+    assert [(e["id"], e["roles"], e["same_app"]) for e in shown] == [(agent.id, ["watcher"], True)]
+    # Nothing beside it: what the agent is and may do does not change here.
+    assert _reconnect(client, request_id, agent.id, name="other").status_code == 400
+    decided = _reconnect(client, request_id, agent.id)
+    assert decided.status_code == 200, decided.text
+    client.cookies.clear()
+    assert _tools(client, got["access_token"]).status_code == 401
+    new = _exchange(client, _query(decided.json()["redirect"])["code"], verifier).json()
+    assert _tools(client, new["access_token"]).status_code == 200
+    assert core.roles.live_roles_direct(agent) == before
+    [now] = core.oauth.connections()
+    assert now.principal == agent.id
+    assert core.way_in_revoked(connection.id)
+    # The page said that its key goes on; the log says which sign-in took the place of which.
+    assert [e["keys"] for e in shown] == [True]
+    assert agent.id in {p.id for *_, p in core.identities.working_tokens()}
+    said = [e.target for e in core.audit.entries() if "reconnect" in e.target]
+    assert f"connection={now.id} ended={connection.id}" in said[-1]
+
+
+def test_an_agent_without_a_sign_in_is_connected_again_with_its_role(
+    core: Core, client: TestClient
+) -> None:
+    got = _connected(core, client)
+    [connection] = core.oauth.connections()
+    assert core.oauth.end_connection(connection.id)
+    client.cookies.clear()
+    request_id, verifier = _pending(client, got["admin"])
+    decided = _reconnect(client, request_id, connection.principal)
+    assert decided.status_code == 200, decided.text
+    client.cookies.clear()
+    new = _exchange(client, _query(decided.json()["redirect"])["code"], verifier).json()
+    assert _tools(client, new["access_token"]).status_code == 200
+
+
+def test_an_app_never_takes_the_place_of_who_it_may_not_be(core: Core, client: TestClient) -> None:
+    got = _connected(core, client)
+    admin = core.identities.by_name("admin")
+    role = core.roles.role(got["role"])
+    assert admin is not None
+    assert role is not None
+    other = core.identities.add("person-b", Kind.PERSON)
+    # MVD's own (never had a key), somebody else's, a paused one, a person and nobody at all.
+    own = core.identities.add("mvds-own", Kind.AGENT)
+    core.roles.assign(role.id, by=admin, principal=own)
+    theirs = core.identities.add("theirs", Kind.AGENT, created_by=other.id)
+    core.roles.assign(role.id, by=admin, principal=theirs)
+    core.identities.issue_token(theirs.id, "key")
+    paused = core.identities.add("paused", Kind.AGENT)
+    core.roles.assign(role.id, by=admin, principal=paused)
+    core.identities.issue_token(paused.id, "key")
+    core.identities.set_active(paused.id, False)
+    machine = core.identities.add("machine.server-a", Kind.AGENT)
+    core.roles.assign(role.id, by=admin, principal=machine)
+    core.identities.issue_token(machine.id, "key")
+    client.cookies.clear()
+    request_id, _ = _pending(client, got["admin"])
+    shown = client.get(f"/api/core/oauth/requests/{request_id}").json()["existing"]
+    [connection] = core.oauth.connections()
+    assert [e["id"] for e in shown] == [connection.principal]
+    for who, code in (
+        (own.id, 404),
+        (theirs.id, 400),
+        (paused.id, 404),
+        (machine.id, 404),
+        (other.id, 404),
+        ("p_0000000000000000", 404),
+    ):
+        assert _reconnect(client, request_id, who).status_code == code, who
+    # A right that this person does not hold comes with the agent: refused as well.
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.audit.read")
+    with core.store.transaction() as conn:
+        conn.execute("DELETE FROM grant_entry WHERE principal = ?", (admin.id,))
+    refused = _reconnect(client, request_id, connection.principal)
+    assert refused.status_code == 403
+    assert [c.id for c in core.oauth.connections()] == [connection.id]

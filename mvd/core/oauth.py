@@ -42,6 +42,7 @@ from mvd.core.storage import Migration, Schema, Store, utc_now
 
 ACCESS_PREFIX = "mvda_"
 REFRESH_PREFIX = "mvdr_"
+GRANT_PREFIX = "og_"
 CODE_PREFIX = "mvdc_"
 log = logging.getLogger(__name__)
 
@@ -654,16 +655,24 @@ class OAuth:
         assignment: str,
         days: int,
         by: Principal,
+        replace: bool = False,
     ) -> str:
-        """Record the grant for a connected entity and give the client a one-time code.
+        """Record the grant for a connected entity and give the client a one-time code. With
+        ``replace`` every sign-in of an app this entity had stops now (ADR 0028 decision 8).
 
         Runs in the caller's store unit, together with making the entity and its
         assignment. Returns the address to send the browser back to.
         """
         code = CODE_PREFIX + secrets.token_urlsafe(32)
-        grant_id = "og_" + secrets.token_hex(12)
+        grant_id = GRANT_PREFIX + secrets.token_hex(12)
         with self._store.unit() as conn:
             found = self._take(conn, request_id)
+            if replace:
+                for (old,) in conn.execute(
+                    "SELECT id FROM oauth_grant WHERE principal = ? AND revoked_at IS NULL",
+                    (entity.id,),
+                ).fetchall():
+                    self._revoke_grant(conn, str(old))
             conn.execute(
                 "INSERT INTO oauth_grant (id, client, principal, assignment, resource,"
                 " expires_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -806,26 +815,8 @@ class OAuth:
         )
         conn.execute("DELETE FROM oauth_access WHERE grant_id = ?", (grant_id,))
         conn.execute("DELETE FROM oauth_old_refresh WHERE grant_id = ?", (grant_id,))
-        # No credential is left on the connection: end it, so the estate does not show a
-        # connected service that is not (ADR 0003 decision 4).
-        conn.execute(
-            "UPDATE assignment SET ended_at = ? WHERE ended_at IS NULL AND id ="
-            " (SELECT assignment FROM oauth_grant WHERE id = ?)",
-            (utc_now(), grant_id),
-        )
-        # More roles given to the same connection (plan step 0c) carry no credential of
-        # their own: once the entity holds no live credential at all, they end too, so no
-        # role stays behind for a later credential to pick up.
-        now = utc_now()
-        conn.execute(
-            "UPDATE assignment SET ended_at = ? WHERE ended_at IS NULL AND principal ="
-            " (SELECT principal FROM oauth_grant WHERE id = ?)"
-            " AND NOT EXISTS (SELECT 1 FROM token t WHERE t.principal = assignment.principal"
-            "  AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?))"
-            " AND NOT EXISTS (SELECT 1 FROM oauth_grant g WHERE g.principal = assignment.principal"
-            "  AND g.revoked_at IS NULL AND g.expires_at > ?)",
-            (now, grant_id, now, now),
-        )
+        # The role and the rights belong to who used it, not to the way in (ADR 0028 decision 8):
+        # they stay, and do nothing without a way in.
 
     def connections(self, principal_id: str | None = None) -> list[Connection]:
         """The connections that were not ended and are not past their end, newest first;
@@ -871,8 +862,8 @@ class OAuth:
         return str(row[0]) if row else None
 
     def end_connection(self, connection_id: str) -> bool:
-        """End a connection now: its access and refresh tokens, a code not used yet, and the
-        assignment it acts through (as when the client ends it itself)."""
+        """End a connection now: its access and refresh tokens and a code not used yet (as when
+        the client ends it itself). Its role stays with who used it."""
         with self._store.unit() as conn:
             row = conn.execute(
                 "SELECT 1 FROM oauth_grant WHERE id = ? AND revoked_at IS NULL", (connection_id,)
@@ -881,6 +872,14 @@ class OAuth:
                 return False
             self._revoke_grant(conn, connection_id)
         return True
+
+    def principals_of(self, client_id: str) -> set[str]:
+        """Everyone this app ever signed in as."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT principal FROM oauth_grant WHERE client = ?", (client_id,)
+            ).fetchall()
+        return {str(r[0]) for r in rows}
 
     def working_grants(self) -> list[tuple[str, Principal]]:
         """``(id, principal)`` of every connection of an app that stands now."""
@@ -924,7 +923,16 @@ class OAuth:
             assignment=str(row[1]),
             role=role[1],
             roles=acting_roles(conn, principal, role[1]),
+            token=grant_id,
         )
+
+    def grant_revoked(self, grant_id: str) -> bool:
+        """Whether a connection was ended (or is gone). One that only ran out was not."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT revoked_at FROM oauth_grant WHERE id = ?", (grant_id,)
+            ).fetchone()
+        return row is None or row[0] is not None
 
     def revoke(self, token: str) -> None:
         """RFC 7009: a refresh token ends its grant, an access token only itself. An

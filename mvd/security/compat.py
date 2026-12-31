@@ -557,7 +557,7 @@ def compat_app(
                     (ss_id,),
                 ).fetchone()
             if found is not None:
-                core.identities.revoke_token(str(found[0]))
+                core.identities.revoke_with_successors(str(found[0]))
 
         manage(who, run, "token revoke")
         vault.revoke_token(ss_id)

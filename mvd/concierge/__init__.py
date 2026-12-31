@@ -53,7 +53,7 @@ from mvd.concierge.threads import (
 )
 from mvd.core import letter
 from mvd.core.actions import Action, Risk
-from mvd.core.builtin import had_a_key
+from mvd.core.builtin import can_come_in, had_a_key
 from mvd.core.care import agents_first
 from mvd.core.context import Core
 from mvd.core.domain import Domain, NavItem
@@ -296,6 +296,13 @@ def router(core: Core) -> APIRouter:
                         and not (ai.on() or had_a_key(core, p))
                     ):
                         continue  # MVD's own, while no AI is chosen
+                    if (
+                        p is not None
+                        and p.kind is Kind.AGENT
+                        and had_a_key(core, p)
+                        and not can_come_in(core, p)
+                    ):
+                        continue  # its key or sign-in ended: nobody is there
                     if p is not None and p.active:
                         found.append({"name": p.name, "kind": p.kind.value})
                 elif a.group is not None:

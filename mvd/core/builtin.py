@@ -88,9 +88,22 @@ def used_by_others(core: Core, of: Role) -> bool:
         if a.ended_at is not None:
             continue
         who = core.identities.get(a.principal) if a.principal is not None else None
-        if who is None or who.kind is Kind.PERSON or had_a_key(core, who):
+        if who is None or who.kind is Kind.PERSON or _keeps_a_way_in(core, who):
             return True
     return False
+
+
+def _keeps_a_way_in(core: Core, who: Principal) -> bool:
+    """Whether an agent had a key, or an app's sign-in that nobody ended. An app that was
+    disconnected keeps its role (ADR 0028 decision 8) but is no longer there: it comes back only
+    when a person connects it again."""
+    with core.store.reading() as conn:
+        found = conn.execute(
+            "SELECT 1 FROM token WHERE principal = ? UNION ALL"
+            " SELECT 1 FROM oauth_grant WHERE principal = ? AND revoked_at IS NULL LIMIT 1",
+            (who.id, who.id),
+        ).fetchone()
+    return found is not None
 
 
 def agent(core: Core, fills: Role, name: str) -> Principal:
@@ -149,6 +162,14 @@ def _bare(core: Core, who: Principal, fills: Role) -> bool:
             {"who": who.id, "role": fills.id},
         ).fetchone()
     return more is None and not had_a_key(core, who)
+
+
+def can_come_in(core: Core, who: Principal) -> bool:
+    """Whether an agent has a key or a sign-in that works now. A role stays with an agent whose
+    way in ended (ADR 0028 decision 8), so filling a role does not say that somebody is there."""
+    return any(p.id == who.id for *_, p in core.identities.working_tokens()) or any(
+        p.id == who.id for _, p in core.oauth.working_grants()
+    )
 
 
 def had_a_key(core: Core, who: Principal) -> bool:

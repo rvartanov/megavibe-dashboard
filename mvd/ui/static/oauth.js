@@ -90,6 +90,7 @@ export async function showOAuth(ctx) {
     return;
   }
   const client = request.client;
+  const existing = request.existing || [];
   const from = client.host ? t("oauth.from_host", { host: client.host }) : t("oauth.from_this_computer");
   main.innerHTML = `<h1>${esc(t("oauth.title"))}</h1>
     <section class="ds-card">
@@ -100,7 +101,14 @@ export async function showOAuth(ctx) {
       <p class="ds-muted">${esc(t("oauth.goes_back_to", { host: request.redirect_host || t("oauth.this_computer") }))}</p>
     </section>
     <form class="mvd-route-form">
-      <fieldset class="ds-field"><legend class="ds-label">${esc(t("oauth.gets"))}</legend>
+      ${existing.length ? `<fieldset class="ds-field"><legend class="ds-label">${esc(t("oauth.who"))}</legend>
+      <label class="ds-check"><input type="radio" name="who" value="new" checked> ${esc(t("oauth.who_new"))}</label>
+      <label class="ds-check"><input type="radio" name="who" value="existing"> ${esc(t("oauth.who_existing"))}</label></fieldset>
+      <div data-who="existing" hidden><label class="ds-field"><span class="ds-label">${esc(t("oauth.existing"))}</span>
+      <select class="ds-select" name="replaces">${existing.map((a) => `<option value="${esc(a.id)}"${a.keys ? " data-keys" : ""}>${esc(`${a.name} (${a.roles.join(", ")})`)}${a.same_app ? ` ${esc(t("oauth.same_app"))}` : ""}</option>`).join("")}</select>
+      <span class="ds-hint">${esc(t("oauth.existing_hint"))}</span></label>
+      <p class="ds-callout ds-callout--warning" data-keys hidden>${esc(t("oauth.existing_keys"))}</p></div>` : ""}
+      <div data-who="new"><fieldset class="ds-field"><legend class="ds-label">${esc(t("oauth.gets"))}</legend>
       <label class="ds-check"><input type="radio" name="kind" value="role" ${roles.length ? "checked" : "disabled"}> ${esc(t("oauth.gets_role"))}</label>
       <label class="ds-check"><input type="radio" name="kind" value="rights" ${roles.length ? "" : "checked"}> ${esc(t("oauth.gets_rights"))}</label></fieldset>
       <div data-kind="role" ${roles.length ? "" : "hidden"}>
@@ -118,7 +126,7 @@ export async function showOAuth(ctx) {
       </select><span class="ds-hint">${esc(t("oauth.mode_hint"))}</span></label></div>
       <label class="ds-field"><span class="ds-label">${esc(t("oauth.name"))}</span>
       <input class="ds-input" name="name" required maxlength="48" pattern="${NAME_PATTERN}" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(request.suggested_name)}">
-      <span class="ds-hint">${esc(t("oauth.name_hint"))}</span></label>
+      <span class="ds-hint">${esc(t("oauth.name_hint"))}</span></label></div>
       <label class="ds-field"><span class="ds-label">${esc(t("oauth.days"))}</span>
       <input class="ds-input" name="days" type="number" min="1" max="365" value="90" required>
       <span class="ds-hint">${esc(t("oauth.days_hint", { minutes: request.access_minutes }))}</span></label>
@@ -149,9 +157,22 @@ export async function showOAuth(ctx) {
       for (const part of form.querySelectorAll("[data-kind]")) part.hidden = part.dataset.kind !== radio.value;
     });
   }
+  for (const radio of form.querySelectorAll('input[name="who"]')) {
+    radio.addEventListener("change", () => {
+      for (const part of form.querySelectorAll("[data-who]")) part.hidden = part.dataset.who !== radio.value;
+      form.querySelector('input[name="name"]').disabled = radio.value === "existing"; // else the browser asks for it
+    });
+  }
+  const which = form.querySelector("select[name=replaces]");
+  const keys = () => { form.querySelector("p[data-keys]").hidden = !which.selectedOptions[0]?.hasAttribute("data-keys"); };
+  if (which) {
+    which.addEventListener("change", keys);
+    keys();
+  }
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const data = new FormData(form);
+    if (data.get("who") === "existing") return decide({ approve: true, replaces: data.get("replaces"), days: Number(data.get("days")) });
     const base = { approve: true, name: data.get("name").trim(), days: Number(data.get("days")) };
     if (data.get("kind") === "role") {
       const [role, ...also] = data.getAll("role");

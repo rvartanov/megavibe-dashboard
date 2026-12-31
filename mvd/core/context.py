@@ -34,7 +34,7 @@ from mvd.core.home_devices import HomeDevices
 from mvd.core.identity import Identities, Kind, Principal, Restriction
 from mvd.core.links import Links
 from mvd.core.machine_checks import MachineChecks
-from mvd.core.oauth import OAuth
+from mvd.core.oauth import GRANT_PREFIX, OAuth
 from mvd.core.oidc import OIDC
 from mvd.core.outbox import Outbox
 from mvd.core.passkeys import Origins, Passkeys
@@ -138,6 +138,13 @@ class Core:
             return None
         risky = tuple(a.name for a in self.actions if a.risk is Risk.RISKY)
         return replace(person, restriction=Restriction(("*", *risky)), via=via)
+
+    def way_in_revoked(self, came_in: str) -> bool:
+        """Whether the token or the OAuth connection that somebody came in with
+        (``Principal.token``) was taken back since."""
+        if came_in.startswith(GRANT_PREFIX):
+            return self.oauth.grant_revoked(came_in)
+        return self.identities.token_revoked(came_in)
 
     def all_of(self, refs: Iterable[tuple[str, str | None]]) -> Principal | None:
         """Principals by id, with the role each acts as, each within the next: what they may all

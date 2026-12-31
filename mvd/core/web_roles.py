@@ -120,7 +120,7 @@ class Renewal(BaseModel):
     grace_hours: int = Field(default=24, ge=0, le=24 * 7)
 
 
-def _credential(token: str, via: str) -> dict[str, str]:
+def credential(token: str, via: str) -> dict[str, str]:
     """A credential to show once: a token for the header, or a secret MCP address."""
     if via == "url":
         return {"via": via, "path": URL_PATH.replace("{secret}", token)}
@@ -488,7 +488,7 @@ def routes(api: APIRouter, core: Core) -> None:
             detail=f"renew assignment={assignment_id} days={body.days} grace={body.grace_hours}h",
             outcome_detail=lambda r: f"token={r[0]}",
         )
-        return _credential(token, core.identities.token_via(new_id))
+        return credential(token, core.identities.token_via(new_id))
 
     @api.post("/estate/roles/{role_id}/connections", status_code=201)
     def connect(
@@ -520,5 +520,5 @@ def routes(api: APIRouter, core: Core) -> None:
         return {
             "principal": entity.id,
             "assignment": assignment.id,
-            **_credential(str(token), body.via),
+            **credential(str(token), body.via),
         }
