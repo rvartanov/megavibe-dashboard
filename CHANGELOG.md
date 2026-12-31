@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- MVD keeps answering everybody while Caddy or Tailscale is slow with the preview of a route. When a start of MVD fails late, no Caddy stays behind with the routes open.
+- MVD blijft iedereen antwoorden terwijl Caddy of Tailscale traag is met het voorbeeld van een route. Mislukt het starten van MVD op het laatst, dan blijft er geen Caddy achter met de routes open.
 - Why MVD refused something about rights, people, agents, connecting or services is now said in the language of the page. On a Dutch page that reason was in English.
 - Waarom MVD iets weigert bij rechten, mensen, agents, verbinden of diensten, staat nu in de taal van de pagina. Op een Nederlandse pagina stond die reden in het Engels.
 - Cases about a machine that was removed, or about the certificate of a name it no longer serves, close by themselves. They stayed open for good.

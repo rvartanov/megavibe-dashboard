@@ -1084,30 +1084,41 @@ class Service:
         recovered = True
         begun: list[bool] = []
         loaded: list[State] = []
-        if intents:
-            # Phase b of the recovery is the start (or the adoption) of Caddy with the stored
-            # routes; it runs after the candidate entries are gone and before any are restored.
-            # Caddy is started with the routes whose Tailscale entry is not contradicted by what
-            # is live at that moment (after phase a): never a backend behind a foreign entry.
-            def start_safely(safe: State) -> None:
-                loaded.append(safe)
-                begun.append(runtime.start(safe))
+        try:
+            if intents:
+                # Phase b of the recovery is the start (or the adoption) of Caddy with the stored
+                # routes; it runs after the candidate entries are gone and before any are
+                # restored. Caddy is started with the routes whose Tailscale entry is not
+                # contradicted by what is live at that moment (after phase a): never a backend
+                # behind a foreign entry.
+                def start_safely(safe: State) -> None:
+                    loaded.append(safe)
+                    begun.append(runtime.start(safe))
 
-            recovered = self._recover(intents, state, start_safely) is None
-        found = self._compare(state)
-        final = self._final_state(state, found)
-        if begun:
-            if final != loaded[0]:  # only a state proven to match (or smaller) is ever loaded
-                runtime.load(runtime.config(final))
-            started = begun[0]
-        else:
-            started = runtime.start(final)
-        # Only now that Caddy runs with the stored routes is the unfinished change closed and
-        # a pause lifted: a start that failed leaves both as they were.
-        if intents and recovered:
-            self._close_intents(intents)
-        self._settle(found, recovered, bool(intents))
-        return runtime if started else None
+                recovered = self._recover(intents, state, start_safely) is None
+            found = self._compare(state)
+            final = self._final_state(state, found)
+            if not begun:
+                begun.append(runtime.start(final))
+            elif final != loaded[0]:  # only a state proven to match (or smaller) is ever loaded
+                try:
+                    runtime.load(runtime.config(final))
+                except SystemProblem as exc:
+                    # The safe routes keep serving (sign-in may be one) and the change stays
+                    # unfinished: a recheck completes it.
+                    log.error("the stored routes could not all be loaded (%s)", exc.code)
+                    self._freeze_for(UNFINISHED)
+                    return runtime if begun[0] else None
+            # Only now that Caddy runs with the stored routes is the unfinished change closed and
+            # a pause lifted: a start that failed leaves both as they were.
+            if intents and recovered:
+                self._close_intents(intents)
+            self._settle(found, recovered, bool(intents))
+        except BaseException:
+            if any(begun):  # nobody gets the runtime, so nobody else would ever stop it
+                runtime.stop()
+            raise
+        return runtime if begun[0] else None
 
     @staticmethod
     def _safe_state(edge: EdgePort, state: State) -> State:

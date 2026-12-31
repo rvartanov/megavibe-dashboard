@@ -363,7 +363,12 @@ def routes(api: APIRouter, core: Core, errors: Any, orders: Orders | None = None
             raise _invalid()
         # In the time of this server, which the log is kept in.
         now = held.now()
-        since, until = (now - timedelta(seconds=body.now - at) for at in (body.since, body.until))
+        try:
+            since, until = (
+                now - timedelta(seconds=body.now - at) for at in (body.since, body.until)
+            )
+        except OverflowError:  # a clock that is centuries off
+            raise _invalid() from None
         found = perform(
             core,
             who,

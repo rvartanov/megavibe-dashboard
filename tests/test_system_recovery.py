@@ -4,6 +4,7 @@ recovery pauses changes. Caddy and Tailscale are fakes; synthetic data only."""
 
 from __future__ import annotations
 
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -1220,3 +1221,55 @@ def test_a_change_between_the_two_snapshots_of_a_discard_is_a_conflict(core: Cor
     with pytest.raises(RuntimeFailure) as problem:
         stub.discard(mapping)
     assert problem.value.code == "edge_conflict"
+
+
+def test_a_start_that_fails_late_leaves_no_caddy_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core = build_core(tmp_path / "d", system_settings=Settings())
+    stub = TailscaleStub()
+    crash_during_apply(core, stub, FakeRuntime())
+    made: list[Any] = []
+    start = CaddyRuntime.start
+
+    def starts(self: CaddyRuntime, state: Any) -> bool:
+        done = start(self, state)
+        made.append(self.process)
+        return done
+
+    def busy(self: Service, intents: Any) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(CaddyRuntime, "start", starts)
+    monkeypatch.setattr(Service, "_close_intents", busy)
+    with pytest.raises(sqlite3.OperationalError):
+        Service(core, stand_in(tmp_path, stub)).start_runtime()
+    (process,) = made
+    assert process.poll() is not None
+    core.store.close()
+
+
+def test_routes_that_do_not_load_at_the_start_leave_the_safe_ones_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core = build_core(tmp_path / "d", system_settings=Settings())
+    stub = TailscaleStub()
+    crash_during_apply(core, stub, FakeRuntime())
+    service = Service(core, stand_in(tmp_path, stub))
+    monkeypatch.setattr(service, "_safe_state", lambda edge, state: State(state.revision, ()))
+    monkeypatch.setattr(service, "_final_state", lambda state, found: State(99, ()))
+
+    def down(self: CaddyRuntime, document: Any) -> None:
+        raise RuntimeFailure("runtime_down")
+
+    monkeypatch.setattr(CaddyRuntime, "load", down)
+    runtime = service.start_runtime()
+    assert runtime is not None
+    try:
+        assert runtime.process is not None
+        assert runtime.process.poll() is None
+        assert service.ledger.pending_intents()
+        assert service.ledger.status().frozen_reason == "unfinished_change"
+    finally:
+        runtime.stop()
+        core.store.close()
