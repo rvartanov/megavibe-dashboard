@@ -301,6 +301,9 @@ you choose, or no end. A single right can have a note that says why it is there.
 - **An end never leaves something freer.** When a right asks first or reports, and a freer right covers the same, the strict one cannot end before the freer one. MVD refuses that end, and also
   every later change that would lead to it.
 - The rights inside a role have no end of their own: the role ends for whoever has it.
+- **Extending a role that ended brings back what hung on it:** its keys and sign-ins of an app, and a standing order for it until the end of the order itself. End an order that should not come back.
+- The end of a role that a group has does not change: end it and give it to the group again.
+- Whoever holds something until a day gives nothing for longer. So a person whose own administrator role has an end gives no roles, rights or keys without an end.
 
 On the API: `hours`, `days` or `ends_at` with `POST /api/core/principals/{id}/grants` (also `note`) and `POST /api/core/estate/roles/{id}/assignments`, none for no end; and the same body with
 `PUT /api/core/grants/{id}/end` and `PUT /api/core/estate/assignments/{id}/end` for what is there already.

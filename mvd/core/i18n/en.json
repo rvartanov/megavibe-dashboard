@@ -1473,6 +1473,7 @@
   "dropbox.unknown": "This drop box does not exist, or you have no access to it.",
   "ends.change": "Change how long",
   "ends.change_named": "Change how long {name} lasts",
+  "ends.choose": "Choose…",
   "ends.date": "Until a day you choose",
   "ends.day": "1 day",
   "ends.expired": "expired on {date}",
