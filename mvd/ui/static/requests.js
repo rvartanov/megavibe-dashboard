@@ -63,10 +63,11 @@ function stateLine(ctx, r) {
   return `<p class="ds-muted mvd-request__line"><span class="mvd-state" aria-hidden="true">${ctx.icons.get(icon) || ""}</span> <span>${esc(text)}</span></p>`;
 }
 
-// "Do not ask again": goes with Approve, for exactly this text, asker, worker and kind.
+// "Do not ask again": goes with Approve, for exactly this text, asker, worker and kind. A request
+// with a reason or a source is always asked, so there is nothing to choose.
 function standingChoice(ctx, r) {
   const { t } = ctx;
-  if (!COVERED.includes(r.kind)) return "";
+  if (!COVERED.includes(r.kind) || r.reason || r.source) return "";
   const id = esc(r.id);
   return `<details><summary>${esc(t("communication.rule.add"))}</summary>
       <label class="ds-check"><input type="checkbox" name="standing" data-standing aria-describedby="${id}-rule"> <span>${esc(t("communication.rule.tick"))}</span></label>

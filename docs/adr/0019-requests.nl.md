@@ -76,7 +76,9 @@ Twee dingen lijken erop maar passen niet:
 13. **MVD kan de tekst en de soort niet beoordelen**, en de vrager schrijft beide, vaak voor werk
     dat die zelf doet. Met een regel voor een hele soort kan die iets over geld als `work`
     indienen. Daarom hoort een regel bij één tekst die de persoon heeft gelezen, zonder iets dat
-    de vrager later invult. Wat overblijft is een tekst die ergens anders naar verwijst ("doe wat
+    de vrager later invult. Een verzoek met een `reason` of een `source` (ADR 0025) komt daarom
+    altijd bij de persoon, ook als de samenvatting en de actie die van een regel zijn, en er is
+    geen regel van te maken. Wat overblijft is een tekst die ergens anders naar verwijst ("doe wat
     we afspraken"): de pagina zegt dat je alleen een regel geeft als de tekst zelf alles zegt.
     Acties die MVD zelf uitvoert gaan nooit via een verzoek: die houden hun eigen rechten en
     goedkeuringen (ADR 0003), en die noemen de echte actie.

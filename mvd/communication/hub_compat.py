@@ -60,6 +60,7 @@ log = logging.getLogger(__name__)
 
 PREFIX = "/v0"
 MAX_BODY = 64 * 1024  # the hub's limit
+MAX_DEPTH = 100  # lists and objects inside each other; what walks through them has a limit too
 AUTH_LIMIT = 200
 FAILED_LIMIT = 30  # failed attempts per client address ...
 FAILED_WINDOW = 600.0  # ... in this many seconds, as in the hub
@@ -347,18 +348,47 @@ def _query(q: Mapping[str, str], key: str, *, required: bool = True) -> str:
     return raw
 
 
+def _usable(parsed: object) -> None:
+    """Refuses what no part of MVD can work with: half a character, a number of more than 64 bits,
+    and values too deep inside each other. Level by level, so the depth cannot stop this check
+    itself."""
+    level = [parsed]
+    for _ in range(MAX_DEPTH):
+        inside: list[object] = []
+        for value in level:
+            if isinstance(value, dict):
+                inside += value.keys()
+                inside += value.values()
+            elif isinstance(value, list):
+                inside += value
+            elif isinstance(value, str) and any("\ud800" <= c <= "\udfff" for c in value):
+                raise Failure(400, "invalid", "the text holds half a character")
+            elif isinstance(value, int) and not -(2**63) <= value < 2**63:
+                raise Failure(400, "invalid", "a number is too large")
+        if not inside:
+            return
+        level = inside
+    raise Failure(400, "invalid", "the body is nested too deeply")
+
+
 async def _body(request: Request) -> dict[str, Any]:
-    raw = await request.body()
-    if len(raw) > MAX_BODY:
-        raise Failure(413, "too_large", "the body is too large")
+    """The JSON object of the request; one over the limit is refused without the rest of it."""
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > MAX_BODY:
+            raise Failure(413, "too_large", "the body is too large")
     if not raw:
         return {}
     try:
         parsed = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         raise Failure(400, "invalid", "the body is not JSON") from None
+    except RecursionError:
+        raise Failure(400, "invalid", "the body is nested too deeply") from None
     if not isinstance(parsed, dict):
         raise Failure(400, "invalid", "the body must be a JSON object")
+    _usable(parsed)
     return parsed
 
 
@@ -695,6 +725,10 @@ def compat_app(
             raise Failure(403, "forbidden", str(exc)) from None
         except ConversationError as exc:
             raise Failure(400, "invalid", str(exc)) from None
+        except OverflowError as exc:  # as in the main app
+            if "SQLite INTEGER" not in str(exc):
+                raise
+            raise Failure(400, "invalid", "a number is too large") from None
 
     @app.api_route(
         "/v0/{rest:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"], response_model=None

@@ -7,6 +7,14 @@
 - `mvd hub import` zegt wat er mis is met een hub-database die niet past, ook bij de droge proef, in plaats van te eindigen met een technische fout. Er wordt dan niets geschreven, net als eerst.
 - A new name is used once over all roles, people, AIs and programs together (ADR 0028 decision 2), so nobody mistakes a role for an agent. A name that is double today keeps working.
 - Een nieuwe naam komt één keer voor bij alle rollen, mensen, AI's en programma's samen (ADR 0028 besluit 2), zodat niemand een rol voor een agent aanziet. Een naam die nu dubbel is, blijft werken.
+- "Do not ask again" holds for a request without a reason or a link only. With one of those you are always asked, and the choice is not on the card. Permissions you gave keep working.
+- "Voortaan niet meer vragen" geldt alleen voor een verzoek zonder reden of link. Staat er een bij, dan krijg je altijd de vraag, en staat de keuze niet op de kaart. Toestemmingen die je gaf blijven werken.
+- "Do not ask again" holds for a request without a reason or a link only. With one of those you are always asked, and the choice is not on the card. Permissions you gave stay, and no longer answer a request that carries a reason or a link.
+- "Voortaan niet meer vragen" geldt alleen voor een verzoek zonder reden of link. Staat er een bij, dan krijg je altijd de vraag, en staat de keuze niet op de kaart. Toestemmingen die je gaf blijven, en geven geen antwoord meer op een verzoek met een reden of een link.
+- Comparing two very different long wiki texts takes seconds at most. When there is too much to compare line by line, the change is shown as one block, and it says so.
+- Twee heel verschillende lange wikiteksten vergelijken duurt hooguit seconden. Is er te veel om regel voor regel te vergelijken, dan staat de wijziging er als één blok, en dat staat erbij.
+- A request on the old address of the hub, or a moment for "Seen", that MVD cannot use gets a clear refusal instead of a server error.
+- Een verzoek op het oude adres van de hub, of een moment voor "Gezien", waar MVD niets mee kan, krijgt een duidelijke weigering in plaats van een serverfout.
 - MVD keeps answering everybody while Caddy or Tailscale is slow with the preview of a route. When a start of MVD fails late, no Caddy stays behind with the routes open.
 - MVD blijft iedereen antwoorden terwijl Caddy of Tailscale traag is met het voorbeeld van een route. Mislukt het starten van MVD op het laatst, dan blijft er geen Caddy achter met de routes open.
 - Every agent stands by itself: "Connection of" is gone (ADR 0028 decision 10). Each has its own tasks and is paused or removed alone; an open task stays with the one it was given to. No right changes. The API call `connection-of`, the field `agent` when connecting and the command `mvd operator connection` are gone too.

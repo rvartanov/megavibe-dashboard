@@ -71,7 +71,9 @@ person agreed. Two things look alike but do not fit:
     off or not in the conversation, or while the person has no right to decide there.
 13. **MVD cannot judge the text or the kind**, and the asker writes both, often for work it does
     itself. A rule for a whole kind would let it file something about money as `work`. That is why
-    a rule holds one text that the person has read, and nothing the asker can fill in later. What
+    a rule holds one text that the person has read, and nothing the asker can fill in later. A
+    request with a `reason` or a `source` (ADR 0025) is therefore always asked, also when its
+    summary and action are those of a rule, and no rule can be made from it. What
     remains is a text that points elsewhere ("do what we agreed"): the page says to give a rule
     only when the text itself says all that happens. Actions that MVD does itself never go by a
     request: they keep their own grants and approvals (ADR 0003), which name the real action.

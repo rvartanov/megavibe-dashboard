@@ -23,6 +23,7 @@ import unicodedata
 from dataclasses import dataclass
 
 from mvd.core.identity import Principal
+from mvd.core.push import both
 from mvd.core.storage import Store, utc_now
 from mvd.docs.privacy import findings
 
@@ -37,6 +38,10 @@ MAX_TITLE = 200
 MAX_PATH = 200
 SEARCH_LIMIT = 50
 SNIPPET = 60  # characters on each side of the first hit
+DIFF_CONTEXT = 3  # unchanged lines around a change
+# What comparing two texts may take: measured, one to two seconds. A page of 5,000 lines with
+# every seventh line changed takes 2.8 million.
+DIFF_STEPS = 5_000_000
 
 PATH = re.compile(r"[a-z0-9][a-z0-9-]*(?:/[a-z0-9][a-z0-9-]*){0,5}")
 _HEADING = re.compile(r"^#[^\S\n]+(\S.*)$", re.MULTILINE)  # what stands behind it: title_of
@@ -153,13 +158,84 @@ def title_of(path: str, body: str) -> str:
     return (found.rstrip("#").rstrip() or found)[:MAX_TITLE]
 
 
+class _TooMuch(Exception):
+    """Comparing these texts line by line takes too long."""
+
+
+class _Compared(difflib.SequenceMatcher[str]):
+    """The comparison of ``difflib``, which stops when it has taken ``DIFF_STEPS``. The time does
+    not follow from the number of lines: it is how often each line returns in the other text,
+    for every part that is searched."""
+
+    a: list[str]
+    b2j: dict[str, list[int]]  # where each line stands in the new text; both set by difflib
+
+    def __init__(self, old: list[str], new: list[str]) -> None:
+        super().__init__(None, old, new)
+        self._steps = [0]
+        for line in old:
+            self._steps.append(self._steps[-1] + 1 + len(self.b2j.get(line, ())))
+        self._left = DIFF_STEPS
+
+    def find_longest_match(
+        self, alo: int = 0, ahi: int | None = None, blo: int = 0, bhi: int | None = None
+    ) -> difflib.Match:
+        end = len(self.a) if ahi is None else ahi
+        self._left -= self._steps[end] - self._steps[alo]
+        if self._left < 0:
+            raise _TooMuch
+        return super().find_longest_match(alo, ahi, blo, bhi)
+
+
+def _one_block(old: list[str], new: list[str]) -> list[tuple[str, int, int, int, int]]:
+    """Everything between the first and the last changed line as one change, with the lines
+    around it, in the form of ``SequenceMatcher.get_grouped_opcodes``."""
+    most = min(len(old), len(new))
+    start = 0
+    while start < most and old[start] == new[start]:
+        start += 1
+    same = 0
+    while same < most - start and old[-1 - same] == new[-1 - same]:
+        same += 1
+    a, b = len(old) - same, len(new) - same
+    before, after = min(start, DIFF_CONTEXT), min(same, DIFF_CONTEXT)
+    return [
+        ("equal", start - before, start, start - before, start),
+        ("replace", start, a, start, b),
+        ("equal", a, a + after, b, b + after),
+    ]
+
+
+def _span(start: int, stop: int) -> str:
+    """Lines ``start`` to ``stop`` as a unified diff counts them."""
+    if stop - start == 1:
+        return str(start + 1)
+    return f"{start + 1 if stop > start else start},{stop - start}"
+
+
 def diff_text(old: str, new: str, old_name: str, new_name: str) -> str:
-    """The changed lines between two texts, as a unified diff."""
-    return "\n".join(
-        difflib.unified_diff(
-            old.splitlines(), new.splitlines(), fromfile=old_name, tofile=new_name, lineterm=""
-        )
-    )
+    """The changed lines between two texts, as a unified diff. When comparing them line by line
+    takes too long, the change is one block, and a line that starts with a backslash (no line
+    of a text does in a unified diff) says so."""
+    a, b = old.splitlines(), new.splitlines()
+    if a == b:
+        return ""
+    lines = [f"--- {old_name}", f"+++ {new_name}"]
+    try:
+        hunks = list(_Compared(a, b).get_grouped_opcodes(DIFF_CONTEXT))
+    except _TooMuch:
+        hunks = [_one_block(a, b)]
+        lines.append("\\ " + both("docs.diff.one_block"))
+    for hunk in hunks:
+        first, last = hunk[0], hunk[-1]
+        lines.append(f"@@ -{_span(first[1], last[2])} +{_span(first[3], last[4])} @@")
+        for tag, a_from, a_to, b_from, b_to in hunk:
+            if tag == "equal":
+                lines += [" " + line for line in a[a_from:a_to]]
+                continue
+            lines += ["-" + line for line in a[a_from:a_to]]
+            lines += ["+" + line for line in b[b_from:b_to]]
+    return "\n".join(lines)
 
 
 def check_text(body: object, reason: object = "", source: object = "") -> tuple[str, str, str]:

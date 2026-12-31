@@ -141,7 +141,9 @@ MVD; zijn OAuth-toestemming in de hub gaat niet mee.
   listener `403` met fout `approval_required`: de oude API kan er geen dragen. Gebruik `/mcp`
   van MVD.
 - **Fouten** houden de vorm en codes van de hub (`unauthorized`, `forbidden`, `not_found`,
-  `invalid`, `conflict`, `rate_limited`) met de melding van MVD.
+  `invalid`, `conflict`, `rate_limited`, `too_large`) met de melding van MVD. Een verzoek van meer
+  dan 64 KB wordt geweigerd zonder de rest te lezen; een waar MVD niets mee kan (geen JSON, te
+  diep genest, een half teken, een te groot getal) geeft `400 invalid`.
 - **Intrekken.** Een token dat na de import in de oude hub wordt ingetrokken, is in MVD niet
   ingetrokken: trek het in beide in (`mvd hub token revoke` en de hub), omdat
   `/v0/aria/check` nog de eigen tabel van de hub leest.

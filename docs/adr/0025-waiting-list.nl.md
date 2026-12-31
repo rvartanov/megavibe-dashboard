@@ -24,7 +24,8 @@ Receptie liet zien wat er wachtte toen de pagina openging, en veranderde daarna 
    `approved`, want een keuze kan ook een nee zijn: een programma dat een ja zoekt vindt er geen.
    Wie mag antwoorden, en met welke aanmelding, staat in ADR 0019 besluit 3. Het bericht in het
    gesprek noemt het nummer van de keuze, nooit tekst van de vrager onder de naam van de persoon.
-3. **Een vaste toestemming dekt nooit een vraag**, en is er niet bij te geven.
+3. **Een vaste toestemming dekt nooit een vraag**, en is er niet bij te geven. Dat geldt ook voor
+   een ja of nee met een reden of een bron (ADR 0019 besluit 13).
 4. **Beantwoord waar het gevraagd is** (`answer_at_source`): sommige chats nemen een ja alleen
    daar van de persoon aan. De kaart toont dan de vraag en een link, en de opslag weigert een
    antwoord.

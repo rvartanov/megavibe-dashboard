@@ -4,6 +4,8 @@ the tests are rewritten from the hub's handbook tests."""
 
 from __future__ import annotations
 
+import difflib
+import random
 import sqlite3
 import time
 from collections.abc import Iterator
@@ -17,7 +19,15 @@ from mvd.app import build_core, create_app
 from mvd.core.context import Core
 from mvd.core.identity import Kind
 from mvd.core.permissions import Mode
-from mvd.docs.pages import MAX_BODY, Conflict, PageError, PageNotFound, Pages, title_of
+from mvd.docs.pages import (
+    MAX_BODY,
+    Conflict,
+    PageError,
+    PageNotFound,
+    Pages,
+    diff_text,
+    title_of,
+)
 from mvd.docs.privacy import findings
 
 ORIGIN = "https://mvd.example.test"
@@ -437,3 +447,64 @@ def test_an_agent_keeps_its_handbook_calls(core: Core, client: TestClient) -> No
     assert owner["structuredContent"]["page"]["owner_name"] == "boss"
     bad = _call(client, token, "hb_write", path="../x", body=PAGE, base_version=0)
     assert bad["isError"] is True
+
+
+def test_a_diff_of_normal_pages_is_the_plain_unified_diff() -> None:
+    rng = random.Random(7)  # noqa: S311
+    texts = ["", "one", "one\n", "one\ntwo"]
+    for size in (3, 12, 60, 400):
+        lines = [rng.choice(["", "- item", f"line {n}"]) for n in range(size)]
+        texts.append("\n".join(lines))
+        for _ in range(5):
+            lines = list(lines)
+            for _ in range(rng.randint(1, 6)):
+                at = rng.randrange(len(lines) + 1)
+                lines[at : at + rng.randrange(3)] = [f"new {rng.random()}"] * rng.randrange(3)
+            texts.append("\n".join(lines))
+    for old in texts:
+        for new in texts:
+            plain = difflib.unified_diff(
+                old.splitlines(), new.splitlines(), "page v1", "page v2", lineterm=""
+            )
+            assert diff_text(old, new, "page v1", "page v2") == "\n".join(plain)
+
+
+def test_a_long_page_with_many_changes_is_compared_line_by_line() -> None:
+    old = [f"line {n} of a long page" for n in range(5_000)]
+    new = [f"{line}, changed" if n % 7 == 0 else line for n, line in enumerate(old)]
+    found = diff_text("\n".join(old), "\n".join(new), "a", "b").splitlines()
+    assert not [line for line in found if line.startswith("\\")]
+    assert len([line for line in found if line.startswith("+line")]) == 715
+
+
+def _many_short_lines(seed: int) -> list[str]:
+    rng = random.Random(seed)  # noqa: S311
+    return [chr(0x4E00 + rng.randrange(150)) for _ in range(MAX_BODY // 2 - 10)]
+
+
+def test_a_diff_with_too_much_to_compare_is_one_block() -> None:
+    same = [f"same {n}" for n in range(10)]
+    old, new = _many_short_lines(1), _many_short_lines(2)
+    old[0], new[0], old[-1], new[-1] = "a", "b", "c", "d"
+    start = time.process_time()
+    found = diff_text(
+        "\n".join(same + old + same), "\n".join(same + new + same), "page v1", "page v2"
+    ).splitlines()
+    assert time.process_time() - start < 10  # it took half a minute and more
+    assert found[:2] == ["--- page v1", "+++ page v2"]
+    assert found[2].startswith("\\ ")
+    assert "one block" in found[2]
+    assert found[3] == f"@@ -8,{len(old) + 6} +8,{len(new) + 6} @@"
+    assert found[4:7] == [" same 7", " same 8", " same 9"]
+    assert found[7:-3] == [f"-{line}" for line in old] + [f"+{line}" for line in new]
+    assert found[-3:] == [" same 0", " same 1", " same 2"]
+
+
+def test_one_block_says_so_also_when_lines_were_only_added() -> None:
+    old = _many_short_lines(1)
+    middle = len(old) // 2
+    new = [*old[:middle], "a new line", *old[middle:]]
+    found = diff_text("\n".join(old), "\n".join(new), "a", "b").splitlines()
+    assert found[2].startswith("\\ ")
+    assert [line for line in found[4:] if line[0] != " "] == ["+a new line"]
+    assert diff_text("\n".join(old), "\n".join(old), "a", "b") == ""

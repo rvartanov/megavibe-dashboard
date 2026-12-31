@@ -7,6 +7,7 @@ old hub tokens. The tokens below are made up for these tests and exist nowhere e
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import sqlite3
@@ -915,3 +916,102 @@ def test_a_task_for_me_is_not_counted_as_unread_too(
     found = call(client, "GET", "/attention", BOT_TOKEN).json()
     assert [i["kind"] for i in found["items"]] == ["task"]
     assert (found["unread"], found["unread_total"]) == ([], 0)
+
+
+# -- bodies that cannot be used ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"text": ' + "[" * 30_000 + "]" * 30_000 + "}",
+        '{"text": ' + "[" * 900 + "]" * 900 + "}",
+        '{"text": ' + '{"a": ' * 900 + "1" + "}" * 900 + "}",
+        '{"text": "hello", "extra": ' + "[" * 900 + "]" * 900 + "}",
+        '{"text": "hello", "extra": ' + "9" * 1_000 + "}",
+        '{"text": "half \\ud800"}',
+        '{"text": "hello", "\\udfff": 1}',
+        '{"text": "hello", "mentions": ["\\ud800"]}',
+        "{" * 2,
+        "[]",
+    ],
+    ids=[
+        "deep",
+        "less-deep",
+        "objects",
+        "deep-beside",
+        "number-beside",
+        "half",
+        "half-key",
+        "half-in-list",
+        "broken",
+        "list",
+    ],
+)
+def test_a_body_that_cannot_be_used_is_refused(
+    core: Core, client: TestClient, admin: Principal, body: str
+) -> None:
+    grant(core, admin, "ops-bot", MEMBER)
+    answer = call(client, "POST", f"/conversations/{CIRCLE}/messages", BOT_TOKEN, content=body)
+    assert (answer.status_code, answer.json()["error"]) == (400, "invalid")
+
+
+def test_a_number_that_does_not_fit_is_refused(
+    core: Core, client: TestClient, admin: Principal
+) -> None:
+    grant(core, admin, "ops-bot", (*MEMBER, *WIKI))
+    huge = 10**22
+    page = {"path": "house", "body": "# House\n", "base_version": 0, "reason": "new"}
+    assert call(client, "PUT", "/handbook/page", BOT_TOKEN, json=page).status_code == 200
+    back = {"path": "house", "version": huge, "base_version": 1, "reason": "back"}
+    answer = call(client, "POST", "/handbook/restore", BOT_TOKEN, json=back)
+    assert (answer.status_code, answer.json()["error"]) == (400, "invalid")
+
+
+def test_text_outside_the_first_plane_still_goes_through(
+    core: Core, client: TestClient, admin: Principal
+) -> None:
+    grant(core, admin, "ops-bot", MEMBER)
+    path = f"/conversations/{CIRCLE}/messages"
+    answer = call(client, "POST", path, BOT_TOKEN, content='{"text": "sun \\ud83c\\udf1e"}')
+    assert answer.status_code == 200, answer.text
+
+
+def test_a_body_over_the_limit_is_not_read_to_the_end(
+    core: Core, client: TestClient, admin: Principal
+) -> None:
+    grant(core, admin, "ops-bot", MEMBER)
+    sent = 0
+
+    async def receive() -> dict[str, Any]:
+        nonlocal sent
+        sent += 1
+        return {"type": "http.request", "body": b" " * 16_384, "more_body": sent < 100}
+
+    answers: list[Any] = []
+
+    async def send(message: Any) -> None:
+        answers.append(message)
+
+    path = f"/v0/conversations/{CIRCLE}/messages"
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "headers": [(b"authorization", f"Bearer {BOT_TOKEN}".encode())],
+        "client": ("127.0.0.1", 50000),
+        "server": ("127.0.0.1", 80),
+    }
+    asyncio.run(hub_compat_app(core)(scope, receive, send))
+    assert answers[0]["status"] == 413
+    assert sent == hub_compat.MAX_BODY // 16_384 + 1
+
+    full = b'{"text": "hello"}'.ljust(hub_compat.MAX_BODY)
+    url = f"/conversations/{CIRCLE}/messages"
+    assert call(client, "POST", url, BOT_TOKEN, content=full).status_code == 200
+    assert call(client, "POST", url, BOT_TOKEN, content=full + b" ").status_code == 413
