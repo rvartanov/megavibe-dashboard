@@ -82,13 +82,11 @@ This is the normal way. Add MVD's address (`https://<mvd address>/mcp`) as a con
 AI service. The service sends you to MVD, where you sign in with your passkey (or your password
 and second step) and choose what the connection gets:
 
-- **One to five existing roles**: the service fills those roles and may do what they may
-  do together.
-- **Separate rights** (at most 30): you tick the actions the service may do and how (freely, reported
-  afterwards, or only after your approval each time). MVD makes a role for this connection
-  alone (`NAME-rights`) with exactly those rights, and the service fills it. You can change
-  that role later under Roles. You can only give rights you hold yourself.
-
+- **Roles**, at most five: the service may do what they may do together.
+- **Single rights**, at most 30, beside the roles or instead of them: you tick the actions and how
+  the service may use them (freely, reported afterwards, or only after your approval each time).
+  They belong to the agent itself, and you change them later on its page. You can only give rights
+  you hold yourself. Pick at least one role or one single right.
 - **An agent that exists already**: pick it when the app connects again. It keeps its name, roles,
   tasks and conversations; the sign-in it had stops at once. You see the agents whose key you may
   renew, never MVD's own Concierge.
@@ -135,7 +133,8 @@ one you are on. The agent's own page renews it (the old one
 keeps working for 24 hours, or stops at once), revokes it, ends or adds roles, and pauses the
 agent. Renewing is `POST /api/core/estate/assignments/{id}/token` with `days` and
 `grace_hours` in a fresh strong sign-in, for the person who connected the agent and may still hand out every role it has:
-its key acts as all of them. A key without a role is renewed with
+its key acts as all of them. When that person is switched off, or an agent or an import
+made it, everybody who may hand all of that out does it. A key without a role is renewed with
 `POST /api/core/tokens/{id}/replace`, by who may issue keys and has every right of that agent.
 A key that was replaced cannot be renewed again. Anyone else revokes the key and connects the service again.
 

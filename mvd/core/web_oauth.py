@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field, StringConstraints
 
 from mvd.core.builtin import had_a_key
+from mvd.core.connecting import MAX_SINGLE, Singles, connect_new
 from mvd.core.context import Core
 from mvd.core.identity import DEFAULT_TOKEN_DAYS, MACHINE, MAX_TOKEN_DAYS, Kind, Principal
 from mvd.core.oauth import (
@@ -35,7 +36,7 @@ from mvd.core.oauth import (
     canonical_resource,
     with_query,
 )
-from mvd.core.permissions import GrantError, Mode, strictest
+from mvd.core.permissions import Mode, strictest
 from mvd.core.roles import RoleError
 from mvd.core.web import (
     BrowserDep,
@@ -47,7 +48,6 @@ from mvd.core.web import (
     refuse_if_throttled,
     require_strong,
 )
-from mvd.core.web_roles import further_roles
 
 MAX_FORM_BYTES = 16 * 1024
 RESOURCE_METADATA = "/.well-known/oauth-protected-resource"
@@ -298,15 +298,6 @@ def suggested_name(client: str) -> str:
     return re.sub(r"^[^a-z0-9]+", "", slug)[:40].rstrip("._-") or "mcp-client"
 
 
-class SeparateGrant(BaseModel):
-    """One right for a connection's own role: a permission template or one action."""
-
-    role: str | None = None
-    pattern: str | None = None
-    scope: str | None = None
-    mode: Mode = Mode.FREE
-
-
 class OAuthDecision(BaseModel):
     approve: bool
     role: str | None = None
@@ -315,9 +306,8 @@ class OAuthDecision(BaseModel):
     also: list[Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]{1,64}$")]] = Field(
         default_factory=list, max_length=4
     )
-    # Instead of a role: separate rights, which become a role of this connection alone
-    # (ADR 0003: an assignment always carries a whole role).
-    grants: list[SeparateGrant] | None = Field(default=None, min_length=1, max_length=30)
+    # Single rights beside the roles, or instead of them (ADR 0028 decisions 3 and 7).
+    grants: Singles = Field(default_factory=list, max_length=MAX_SINGLE)
     name: str | None = Field(default=None, min_length=1, max_length=48)
     # Instead of all that: the id of an agent that exists. It keeps its name, roles, tasks and
     # conversations, and this sign-in takes the place of the one it had (ADR 0028 decision 8).
@@ -370,47 +360,28 @@ def api_routes(api: APIRouter, core: Core) -> None:
                     status.HTTP_400_BAD_REQUEST, "an agent that exists keeps its name and roles"
                 )
             return {"redirect": _reconnect(core, who, request_id, body.replaces, body.days)}
-        if body.name is None or (body.role is None) == (body.grants is None):
-            raise HTTPException(
-                status.HTTP_400_BAD_REQUEST, "choose a name and either a role or separate rights"
-            )
-        if body.grants is not None:
-            if body.also:
-                raise HTTPException(
-                    status.HTTP_400_BAD_REQUEST, "more roles go with a role, not separate rights"
-                )
-            return {"redirect": _connect_with_rights(core, who, request_id, body)}
-        role_id, name = body.role, body.name
-        assert role_id is not None  # noqa: S101 (checked above)
-        also, strict = further_roles(core, who, name, role_id, body.also)
+        if body.name is None:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "choose a name")
 
-        def run() -> tuple[Principal, str, str]:
-            entity, assignment, _ = core.roles.connect(
-                role_id, name, by=who, days=body.days, via=None
+        def approve(entity: Principal, assignment: str) -> str:
+            return core.oauth.approve(
+                request_id, entity=entity, assignment=assignment, days=body.days, by=who
             )
-            extras = [core.roles.assign(r, by=who, principal=entity).id for r in also]
-            redirect = core.oauth.approve(
-                request_id, entity=entity, assignment=assignment.id, days=body.days, by=who
-            )
-            return entity, " ".join([assignment.id, *extras]), redirect
 
         try:
-            _, _, redirect = perform(
+            made = connect_new(
                 core,
                 who,
-                manage,
-                run,
-                scope=f"role:{role_id}",
-                detail=f"connect name={name} via=oauth days={body.days}"
-                + (f" also={' '.join(also)}" if also else ""),
-                outcome_detail=lambda r: f"principal={r[0].id} assignment={r[1]}",
-                at_least=strict,
+                body.name,
+                [r for r in (body.role, *body.also) if r],
+                body.grants,
+                days=body.days,
+                via=None,
+                finish=approve,
             )
-        except (RoleError, GrantError) as exc:
-            raise bad_request(exc) from None
         except OAuthError as exc:
             raise HTTPException(exc.status, exc.description) from None
-        return {"redirect": redirect}
+        return {"redirect": str(made.answer)}
 
 
 def _reconnectable(core: Core, who: Principal, client: str) -> list[dict[str, Any]]:
@@ -420,16 +391,15 @@ def _reconnectable(core: Core, who: Principal, client: str) -> list[dict[str, An
     with_key = {p.id for *_, p in core.identities.working_tokens()}
     found = []
     for agent in core.identities.all():
-        roles = core.roles.live_roles_direct(agent) if agent.kind is Kind.AGENT else []
-        if not agent.active or not roles or not had_a_key(core, agent):
+        if agent.kind is not Kind.AGENT or not agent.active or not had_a_key(core, agent):
             continue
         if agent.name.startswith(MACHINE):  # a machine never changes into an app
             continue
         try:
-            core.roles.check_credential(roles[0][1], by=who, assignment_id=roles[0][0])
+            core.roles.check_way_in(agent, by=who)
         except RoleError:
             continue
-        names = [name for _, _, name in roles]
+        names = [name for _, _, name in core.roles.live_roles_direct(agent)]
         found.append(
             {
                 "id": agent.id,
@@ -454,7 +424,6 @@ def _reconnect(core: Core, who: Principal, request_id: str, agent_id: str, days:
         or agent.kind is not Kind.AGENT
         or not agent.active
         or agent.name.startswith(MACHINE)
-        or not roles
         or not had_a_key(core, agent)  # MVD's own agent never signs in from outside
     ):
 
@@ -463,7 +432,8 @@ def _reconnect(core: Core, who: Principal, request_id: str, agent_id: str, days:
 
         return perform(core, who, manage, unknown, detail=f"reconnect principal={agent_id}")
     # The app acts as all these roles at once, so each is held like the first.
-    modes = [core.permissions.mode(who, manage, f"role:{role}") for _, role, _ in roles]
+    scopes: list[str | None] = [f"role:{role}" for _, role, _ in roles] or [None]
+    modes = [core.permissions.mode(who, manage, scope) for scope in scopes]
     if None in modes or Mode.APPROVE in modes:
         core.audit.append(who.actor, manage, f"reconnect principal={agent_id}", "denied")
         raise HTTPException(
@@ -475,10 +445,13 @@ def _reconnect(core: Core, who: Principal, request_id: str, agent_id: str, days:
                 "message": "one of these roles needs an approval here; connect with fewer",
             },
         )
-    assignment, role_id, _ = roles[0]
+    assignment = roles[0][0] if roles else ""
 
     def run() -> tuple[str, str]:
-        core.roles.check_credential(role_id, by=who, assignment_id=assignment)
+        core.roles.check_way_in(agent, by=who)
+        if not roles and core.roles.paused_roles(agent):
+            # The new sign-in would rest on no role at all, also after the role is resumed.
+            raise RoleError("the role is disabled")
         ended = {c.id for c in core.oauth.connections(agent.id)}
         location = core.oauth.approve(
             request_id, entity=agent, assignment=assignment, days=days, by=who, replace=True
@@ -492,7 +465,7 @@ def _reconnect(core: Core, who: Principal, request_id: str, agent_id: str, days:
             who,
             manage,
             run,
-            scope=f"role:{role_id}",
+            scope=scopes[0],
             detail=f"reconnect principal={agent_id} via=oauth days={days}",
             outcome_detail=lambda r: r[1],
             at_least=strictest([m for m in modes if m is not None] + [Mode.FREE]),
@@ -502,67 +475,3 @@ def _reconnect(core: Core, who: Principal, request_id: str, agent_id: str, days:
         raise bad_request(exc) from None
     except OAuthError as exc:
         raise HTTPException(exc.status, exc.description) from None
-
-
-def _connect_with_rights(core: Core, who: Principal, request_id: str, body: OAuthDecision) -> str:
-    """Approve with separate rights: one transaction makes a role for the connection alone,
-    gives it the rights (each checked as a grant by ``who``: nobody gives what they do not
-    hold), connects the client to it and approves the request."""
-    name, grants = body.name, body.grants or []
-    assert name is not None  # noqa: S101 (checked by the caller)
-    # Making a role and giving it rights is two actions in one change. An approval records
-    # one action and who may decide it, so a combined change cannot be approved safely: when
-    # either action needs an approval, separate rights are refused and a role is the way.
-    grant_mode = core.permissions.mode(who, "core.grant.manage", None)
-    if grant_mode is None:
-        perform(core, who, "core.grant.manage", lambda: None)  # records the refusal, 403
-    role_mode = core.permissions.mode(who, "core.role.manage", None)
-    if Mode.APPROVE in (grant_mode, role_mode):
-        core.audit.append(
-            who.actor, "core.grant.manage", f"connect name={name} via=oauth", "denied"
-        )
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            {
-                "code": "rights_need_approval",
-                "message": "giving separate rights needs an approval here; connect with a role",
-            },
-        )
-
-    def run() -> tuple[Principal, str, str, str]:
-        role = core.roles.create_role(
-            core.roles.free_name(f"{name[:38]}-rights"),
-            by=who,
-            description=f"Rights of the connection {name} (OAuth)",
-        )
-        for wanted in grants:
-            core.permissions.grant_holder(
-                role.holder,
-                by=who,
-                role=wanted.role,
-                pattern=wanted.pattern,
-                scope=wanted.scope,
-                mode=wanted.mode,
-            )
-        entity, assignment, _ = core.roles.connect(role.id, name, by=who, days=body.days, via=None)
-        redirect = core.oauth.approve(
-            request_id, entity=entity, assignment=assignment.id, days=body.days, by=who
-        )
-        return entity, assignment.id, role.id, redirect
-
-    rights = " ".join(f"{g.role or g.pattern}@{g.scope or '*'}:{g.mode.value}" for g in grants)
-    try:
-        _, _, _, redirect = perform(
-            core,
-            who,
-            "core.role.manage",
-            run,
-            detail=(f"connect name={name} via=oauth days={body.days}" + f" rights={rights}")[:600],
-            outcome_detail=lambda r: f"role={r[2]} principal={r[0].id} assignment={r[1]}",
-            at_least=grant_mode or Mode.FREE,
-        )
-    except (RoleError, GrantError) as exc:
-        raise bad_request(exc) from None
-    except OAuthError as exc:
-        raise HTTPException(exc.status, exc.description) from None
-    return redirect

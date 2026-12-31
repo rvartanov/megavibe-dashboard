@@ -39,7 +39,7 @@ try {
   for (const role of await roles.all()) await role.check();
   await refused("at most 5 roles");
   for (const role of await roles.all()) await role.uncheck();
-  await refused("at least one role");
+  await refused("at least one role or one single right");
   assert.equal(sent.length, 0, "nothing goes out for a choice that cannot be");
 
   // What the server refuses shows in the same place.
@@ -53,8 +53,16 @@ try {
   await refused("made.up.right");
   assert.equal((await status.textContent()).includes("security.secret.read"), false, "a right has its own words");
 
-  await page.locator("input[name=kind][value=rights]").check();
-  await refused("at least one right");
+  // Single rights without a role, and what the person does not hold cannot be ticked.
+  await roles.first().uncheck();
+  detail = "made up";
+  await page.locator("[data-rights] > summary").click();
+  await page.locator("[data-rights] .mvd-rights > summary").first().click();
+  const right = page.locator("[data-rights] input[name=action]:not([disabled])").first();
+  await right.check();
+  await refused("made up");
+  assert.deepEqual(sent.at(-1).grants, [{ pattern: await right.inputValue(), mode: "free" }]);
+  assert.equal("role" in sent.at(-1), false);
 
   // As one that exists: nothing else to choose, and nothing else goes out.
   await page.locator("input[name=who][value=existing]").check();

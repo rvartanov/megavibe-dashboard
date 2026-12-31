@@ -215,7 +215,7 @@ export function credentialEntry(ctx, answer, name, role, me) {
       ],
     },
   ];
-  return { by: me.id, title: ctx.t("agents.credential.for", { name, role }), text: ctx.t(url ? "agents.credential.once_url" : "agents.credential.once"), fields, more };
+  return { by: me.id, title: ctx.t(role ? "agents.credential.for" : "agents.credential.alone", { name, role }), text: ctx.t(url ? "agents.credential.once_url" : "agents.credential.once"), fields, more };
 }
 
 // One handler for every change on a page: do it, draw the page again, say what happened.

@@ -7,7 +7,7 @@ import { esc } from "/static/ds/js/nav.js";
 import { figurePage } from "/static/brand.js";
 import { refusalText } from "/static/access.js";
 import { endSession } from "/static/page_person.js";
-import { chosenRoles, nameField, rolesField } from "/static/connect.js";
+import { chosen, nameField, rightsField, rolesField } from "/static/connect.js";
 
 const API = "/api/core";
 
@@ -16,9 +16,6 @@ function requestId() {
   const id = new URLSearchParams(query).get("request") || "";
   return /^oar_[0-9a-f]{24}$/.test(id) ? id : "";
 }
-
-// The most separate rights one connection gets (``OAuthDecision.grants`` on the server).
-const MAX_RIGHTS = 30;
 
 function errorText(ctx, error) {
   if (error?.detail?.code === "approval_required") return ctx.t("oauth.error.approval_required");
@@ -49,21 +46,6 @@ function signInAgain(ctx) {
     await endSession();
     location.reload();
   });
-}
-
-// Separate rights: every action, grouped per domain; one the person does not hold is shown
-// greyed with the reason, because nobody gives what they do not have.
-function rightsPicker(ctx, actions) {
-  const { t } = ctx;
-  const groups = new Map();
-  for (const a of actions) {
-    if (!groups.has(a.domain)) groups.set(a.domain, []);
-    groups.get(a.domain).push(a);
-  }
-  return [...groups].map(([domain, list]) => `<details class="mvd-rights"><summary>${esc(t(domain === "ui" ? "domain.reception" : `domain.${domain}`))}</summary>
-    ${list.map((a) => `<label class="ds-check"><input type="checkbox" name="action" value="${esc(a.name)}" ${a.held ? "" : "disabled"}>
-      <span>${esc(t(a.label))}${a.risk === "risky" ? ` <span class="ds-muted">(${esc(t("oauth.risky"))})</span>` : ""}${a.held ? "" : ` <span class="ds-muted">${esc(t("oauth.not_held"))}</span>`}</span></label>`).join("")}
-  </details>`).join("");
 }
 
 export async function showOAuth(ctx) {
@@ -102,24 +84,12 @@ export async function showOAuth(ctx) {
       <label class="ds-check"><input type="radio" name="who" value="new" checked> ${esc(t("oauth.who_new"))}</label>
       <label class="ds-check"><input type="radio" name="who" value="existing"> ${esc(t("oauth.who_existing"))}</label></fieldset>
       <div data-who="existing" hidden><label class="ds-field"><span class="ds-label">${esc(t("oauth.existing"))}</span>
-      <select class="ds-select" name="replaces">${existing.map((a) => `<option value="${esc(a.id)}"${a.keys ? " data-keys" : ""}>${esc(`${a.name} (${a.roles.join(", ")})`)}${a.same_app ? ` ${esc(t("oauth.same_app"))}` : ""}</option>`).join("")}</select>
+      <select class="ds-select" name="replaces">${existing.map((a) => `<option value="${esc(a.id)}"${a.keys ? " data-keys" : ""}>${esc(a.roles.length ? `${a.name} (${a.roles.join(", ")})` : a.name)}${a.same_app ? ` ${esc(t("oauth.same_app"))}` : ""}</option>`).join("")}</select>
       <span class="ds-hint">${esc(t("oauth.existing_hint"))}</span></label>
       <p class="ds-callout ds-callout--warning" data-keys hidden>${esc(t("oauth.existing_keys"))}</p></div>` : ""}
-      <div data-who="new"><fieldset class="ds-field"><legend class="ds-label">${esc(t("oauth.gets"))}</legend>
-      <label class="ds-check"><input type="radio" name="kind" value="role" ${roles.length ? "checked" : "disabled"}> ${esc(t("oauth.gets_role"))}</label>
-      <label class="ds-check"><input type="radio" name="kind" value="rights" ${roles.length ? "" : "checked"}> ${esc(t("oauth.gets_rights"))}</label></fieldset>
-      <div data-kind="role" ${roles.length ? "" : "hidden"}>
-      ${rolesField(t, roles)}</div>
-      <div data-kind="rights" ${roles.length ? "hidden" : ""}>
-      <p class="ds-hint">${esc(t("oauth.rights_hint", { max: String(MAX_RIGHTS) }))}</p>
-      ${rightsPicker(ctx, actions)}
-      <label class="ds-field"><span class="ds-label">${esc(t("oauth.mode"))}</span>
-      <select class="ds-select" name="mode">
-        <option value="free">${esc(t("oauth.mode.free"))}</option>
-        <option value="report">${esc(t("oauth.mode.report"))}</option>
-        <option value="approve">${esc(t("oauth.mode.approve"))}</option>
-      </select><span class="ds-hint">${esc(t("oauth.mode_hint"))}</span></label></div>
-      ${nameField(t, request.suggested_name)}</div>
+      <div data-who="new">${nameField(t, request.suggested_name)}
+      ${rolesField(t, roles)}
+      ${rightsField(t, actions)}</div>
       <label class="ds-field"><span class="ds-label">${esc(t("oauth.days"))}</span>
       <input class="ds-input" name="days" type="number" min="1" max="365" value="90" required>
       <span class="ds-hint">${esc(t("oauth.days_hint", { minutes: request.access_minutes }))}</span></label>
@@ -145,11 +115,6 @@ export async function showOAuth(ctx) {
     }
   };
   const form = main.querySelector("form");
-  for (const radio of form.querySelectorAll('input[name="kind"]')) {
-    radio.addEventListener("change", () => {
-      for (const part of form.querySelectorAll("[data-kind]")) part.hidden = part.dataset.kind !== radio.value;
-    });
-  }
   for (const radio of form.querySelectorAll('input[name="who"]')) {
     radio.addEventListener("change", () => {
       for (const part of form.querySelectorAll("[data-who]")) part.hidden = part.dataset.who !== radio.value;
@@ -166,17 +131,9 @@ export async function showOAuth(ctx) {
     event.preventDefault();
     const data = new FormData(form);
     if (data.get("who") === "existing") return decide({ approve: true, replaces: data.get("replaces"), days: Number(data.get("days")) });
-    const base = { approve: true, name: data.get("name").trim(), days: Number(data.get("days")) };
-    if (data.get("kind") === "role") {
-      const { role, also, wrong } = chosenRoles(t, data);
-      if (wrong) return say(wrong);
-      return decide({ ...base, role, also });
-    }
-    const picked = data.getAll("action");
-    if (!picked.length) return say(t("oauth.rights_none"));
-    if (picked.length > MAX_RIGHTS) return say(t("oauth.rights_too_many", { max: String(MAX_RIGHTS) }));
-    const mode = data.get("mode");
-    decide({ ...base, grants: picked.map((pattern) => ({ pattern, mode })) });
+    const { gets, wrong } = chosen(t, data);
+    if (wrong) return say(wrong);
+    decide({ approve: true, name: data.get("name").trim(), days: Number(data.get("days")), ...gets });
   });
   main.querySelector("button[data-deny]").addEventListener("click", () => decide({ approve: false }));
 }

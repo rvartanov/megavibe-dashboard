@@ -609,27 +609,14 @@ class Roles:
             raise RoleError("unknown role")
         if not role.active:
             raise RoleError("the role is disabled")
-        self._check_authority(by)
-        if by.kind is not Kind.PERSON or by.standing is not None:
-            # A standing order never makes new agents or credentials.
-            raise RoleError("only a person connects a service to a role")
+        self._check_connector(by)
         if self._permissions.part_of(by, role.holder):
             raise RoleError("nobody hands out a role they fill")
         if self._permissions.touches_stand_in(by, role.holder):
             raise RoleError("a standing order never hands out a role its agent fills")
         self._check_holder(by, role.holder)
         with self._store.unit() as conn:
-            try:
-                entity = self._identities.add(
-                    name,
-                    Kind.AGENT,
-                    created_by=by.id,
-                    sort=Sort.AI if via is None else sort,
-                )
-            except NameTakenError as exc:
-                raise RoleError(str(exc), exc.code, exc.about) from None
-            except IdentityError as exc:
-                raise RoleError(str(exc)) from None
+            entity = self._new_agent(name, by, Sort.AI if via is None else sort)
             assignment = Assignment(
                 "a_" + secrets.token_hex(8), role.id, entity.id, None, None, None
             )
@@ -650,6 +637,43 @@ class Roles:
             except IdentityError as exc:
                 raise RoleError(str(exc)) from None
         return entity, assignment, token
+
+    def connect_alone(
+        self,
+        name: str,
+        *,
+        by: Principal,
+        days: int,
+        via: str | None = "bearer",
+        sort: Sort | None = None,
+    ) -> tuple[Principal, str | None]:
+        """As :meth:`connect`, without a role (ADR 0028 decision 3): a new agent that has
+        nothing yet and a key with which it acts as itself. The caller gives it single rights in
+        the same transaction, each checked as any other."""
+        self._check_connector(by)
+        with self._store.unit():
+            entity = self._new_agent(name, by, Sort.AI if via is None else sort)
+            if via is None:
+                return entity, None
+            try:
+                _, token = self._identities.issue_token(entity.id, "connection", days, via=via)
+            except IdentityError as exc:
+                raise RoleError(str(exc)) from None
+        return entity, token
+
+    def _check_connector(self, by: Principal) -> None:
+        self._check_authority(by)
+        if by.kind is not Kind.PERSON or by.standing is not None:
+            # A standing order never makes new agents or credentials.
+            raise RoleError("only a person connects a service to a role")
+
+    def _new_agent(self, name: str, by: Principal, sort: Sort | None) -> Principal:
+        try:
+            return self._identities.add(name, Kind.AGENT, created_by=by.id, sort=sort)
+        except NameTakenError as exc:
+            raise RoleError(str(exc), exc.code, exc.about) from None
+        except IdentityError as exc:
+            raise RoleError(str(exc)) from None
 
     def end_assignment(self, assignment_id: str, *, by: Principal) -> bool:
         """End an assignment: every token bound to it stops at its next request. A role can
@@ -719,7 +743,7 @@ class Roles:
         grant of the role and does not fill it). Renewing a connection's token gives out
         the role's reach again, so it needs no less. With ``assignment_id`` that goes for
         every role given to the agent, since its token acts as all of them at once, and
-        only the person who connected the agent does it."""
+        only the person who connected the agent does it (:meth:`_check_maker`)."""
         role = self.role(role_id)
         if role is None:
             raise RoleError("unknown role")
@@ -741,6 +765,32 @@ class Roles:
             self._check_holder(by, holder)
         if assignment_id is not None:
             self._check_singles(by, assignment_id)
+
+    def check_way_in(self, agent: Principal, *, by: Principal) -> None:
+        """Raise unless ``by`` may give this agent another way in: :meth:`check_credential` for
+        one with a role; the same rule over everything it has for one without."""
+        roles = self.live_roles_direct(agent)
+        if roles:
+            self.check_credential(roles[0][1], by=by, assignment_id=roles[0][0])
+            return
+        self._check_connector(by)
+        self._check_maker(by, agent.id)
+        self._check_rights(by, agent)
+        for role_id in self.paused_roles(agent):  # counts again once it is resumed
+            self._check_holder(by, Holder("role", role_id))
+        if not self._permissions.covers_all(by, agent):  # what a group gives
+            raise RoleError("you cannot hand out what you do not hold")
+
+    def paused_roles(self, principal: Principal) -> list[str]:
+        """The ids of the roles somebody was given directly that are switched off now."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT r.id FROM assignment a JOIN role r ON r.id = a.role"
+                " WHERE a.principal = ? AND a.ended_at IS NULL AND r.active = 0"
+                " AND (a.ends_at IS NULL OR a.ends_at > ?)",
+                (principal.id, utc_now()),
+            ).fetchall()
+        return [str(r[0]) for r in rows]
 
     # -- checks -----------------------------------------------------------
 
@@ -805,7 +855,8 @@ class Roles:
     def _adds_to_connection(self, by: Principal, receiver: Principal) -> bool:
         """Whether ``by`` adds a role to an AI connection it made itself (plan step 0c):
         the same exception as connecting it (a person acting as themselves, giving an
-        agent that already fills a role), so one connection can carry several roles.
+        agent that already fills a role or was given single rights), so one connection can
+        carry several roles.
         Under a standing order the person's connections count too (the order is for this);
         the acting agent and what it made are refused before this. Groups stay out."""
         return (
@@ -814,7 +865,10 @@ class Roles:
             and by.restriction is None
             and by.via is None
             and receiver.kind is Kind.AGENT
-            and bool(self.live_roles_direct(receiver))
+            and bool(
+                self.live_roles_direct(receiver)
+                or self._permissions.grants_of(receiver.id, adding=True)
+            )
         )
 
     def live_roles_direct(self, principal: Principal) -> list[tuple[str, str, str]]:
@@ -841,8 +895,18 @@ class Roles:
             row = conn.execute(
                 "SELECT principal FROM assignment WHERE id = ?", (assignment_id,)
             ).fetchone()
-        maker = self._identities.created_by(str(row[0])) if row and row[0] else None
-        if maker is not None and maker != by.id:
+        if row and row[0]:
+            self._check_maker(by, str(row[0]))
+
+    def _check_maker(self, by: Principal, agent_id: str) -> None:
+        """Only its maker gives this agent a key, while that is a person who can. For one that
+        an agent or an import made, or whose maker was switched off, anybody who
+        passes the other checks: else it could never get a key again."""
+        maker = self._identities.created_by(agent_id)
+        if maker is None or maker == by.id:
+            return
+        found = self._identities.get(maker)
+        if found is not None and found.active and found.kind is Kind.PERSON:
             raise RoleError("only the person who connected this agent renews its key")
 
     def _check_singles(self, by: Principal, assignment_id: str) -> None:

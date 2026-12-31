@@ -797,13 +797,22 @@ def test_separate_rights_become_a_role_of_this_connection_alone(
     names = {t["name"] for t in _tools(client, got["access_token"]).json()["result"]["tools"]}
     assert "monitoring_status" in names
     assert "core_audit_read" not in names
-    role = core.roles.role_by_name("helper-rights")
-    assert role is not None
+    # No role is made for it: the agent has the right itself, and acts as itself.
+    assert core.roles.role_by_name("helper-rights") is None
     entity = core.identities.by_name("helper")
     assert entity is not None
-    assert [a.principal for a in core.roles.assignments(role.id)] == [entity.id]
+    [grant] = core.permissions.grants(entity)
+    assert (grant.pattern, grant.mode) == ("monitoring.status.read", Mode.FREE)
+    [connection] = core.oauth.connections(entity.id)
+    assert connection.live
+    [(_, who)] = core.oauth.working_grants()
+    assert (who.id, who.assignment, who.role) == (entity.id, None, None)
+    # Taking the right back leaves the sign-in, with nothing.
+    core.permissions.revoke(grant.id)
+    names = {t["name"] for t in _tools(client, got["access_token"]).json()["result"]["tools"]}
+    assert "monitoring_status" not in names
     entry = [e for e in core.audit.entries() if e.action == "core.role.manage"][-1]
-    assert "rights=monitoring.status.read@*:free" in entry.target
+    assert "rights=1: monitoring.status.read@*:free" in entry.target
 
 
 def test_separate_rights_are_only_what_the_person_may_give(core: Core, client: TestClient) -> None:
@@ -827,19 +836,25 @@ def test_separate_rights_are_only_what_the_person_may_give(core: Core, client: T
     assert core.identities.by_name("greedy") is None
 
 
-def test_a_role_or_separate_rights_not_both(core: Core, client: TestClient) -> None:
+def test_roles_and_single_rights_together_or_one_of_them(core: Core, client: TestClient) -> None:
     admin = _admin(core)
     _signed_in(client, admin)
     role_id = _role(client)
-    request_id, _ = _pending(client, admin)
-    for body in (
-        {"approve": True, "name": "x", "role": role_id, "grants": [{"pattern": "a.b.c"}]},
-        {"approve": True, "name": "x"},
-    ):
-        answer = client.post(
-            f"/api/core/oauth/requests/{request_id}/decision", json=body, headers=ORIGIN
-        )
-        assert answer.status_code == 400, answer.text
+    request_id, verifier = _pending(client, admin)
+    url = f"/api/core/oauth/requests/{request_id}/decision"
+    nothing = client.post(url, json={"approve": True, "name": "x"}, headers=ORIGIN)
+    assert nothing.status_code == 400, nothing.text
+    both = {"role": role_id, "grants": [{"pattern": "core.audit.read"}]}
+    made = client.post(url, json={"approve": True, "name": "x", **both}, headers=ORIGIN)
+    assert made.status_code == 200, made.text
+    code = _query(made.json()["redirect"])["code"]
+    client.cookies.clear()
+    got = _exchange(client, code, verifier).json()
+    names = {t["name"] for t in _tools(client, got["access_token"]).json()["result"]["tools"]}
+    assert "monitoring_status" in names
+    [(_, who)] = core.oauth.working_grants()
+    assert who.role == "watcher"
+    assert core.permissions.allowed(who, "core.audit.read")
 
 
 def test_separate_rights_need_the_right_to_give_rights(core: Core, client: TestClient) -> None:
@@ -1042,13 +1057,14 @@ def test_more_roles_are_refused_where_one_of_them_needs_an_approval(
     )
     client.cookies.clear()
     request_id, _ = _pending(client, admin)
-    refused = client.post(
-        f"/api/core/oauth/requests/{request_id}/decision",
-        json={"approve": True, "role": watcher, "also": [other.id], "name": "z", "days": 30},
-        headers=ORIGIN,
-    )
-    assert refused.status_code == 403, refused.text
-    assert refused.json()["detail"]["code"] == "roles_need_approval"
+    for first, second in ((watcher, other.id), (other.id, watcher)):
+        refused = client.post(
+            f"/api/core/oauth/requests/{request_id}/decision",
+            json={"approve": True, "role": first, "also": [second], "name": "z", "days": 30},
+            headers=ORIGIN,
+        )
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["detail"]["code"] == "roles_need_approval"
     assert core.identities.by_name("z") is None
 
 
@@ -1130,6 +1146,25 @@ def _reconnect(client: TestClient, request_id: str, agent: str, **more: Any) -> 
         json={"approve": True, "replaces": agent, "days": 30, **more},
         headers=ORIGIN,
     )
+
+
+def test_an_app_does_not_connect_again_while_the_only_role_is_paused(
+    core: Core, client: TestClient
+) -> None:
+    got = _connected(core, client)
+    [connection] = core.oauth.connections()
+    agent = core.identities.get(connection.principal)
+    assert agent is not None
+    [(_, role, _)] = core.roles.live_roles_direct(agent)
+    admin = core.identities.by_name("admin")
+    assert admin is not None
+    core.roles.set_role_active(role, False, by=admin)
+    client.cookies.clear()
+    request_id, _ = _pending(client, got["admin"])
+    refused = _reconnect(client, request_id, agent.id)
+    assert (refused.status_code, "disabled" in refused.text) == (400, True)
+    core.roles.set_role_active(role, True, by=admin)
+    assert _reconnect(client, request_id, agent.id).status_code == 200
 
 
 def test_an_app_that_connects_again_goes_on_as_the_agent_it_was(

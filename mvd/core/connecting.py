@@ -1,0 +1,175 @@
+"""Connecting an AI or a program (ADR 0028 decision 7): a new who with one way in, its roles and
+its single rights, in one step. The same for an app that signs in (:mod:`mvd.core.web_oauth`), a key
+and a secret address (:mod:`mvd.core.web_roles`)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Annotated
+
+from fastapi import HTTPException, status
+from pydantic import BaseModel, BeforeValidator
+
+from mvd.core.context import Core
+from mvd.core.identity import Principal, Sort
+from mvd.core.permissions import Grant, GrantError, Mode, strictest
+from mvd.core.roles import RoleError
+from mvd.core.web import bad_request, perform
+
+MANAGE, GRANT = "core.role.manage", "core.grant.manage"
+MAX_SINGLE = 30
+
+
+class SingleRight(BaseModel):
+    """One right to give: a permission template or one action."""
+
+    role: str | None = None
+    pattern: str | None = None
+    scope: str | None = None
+    mode: Mode = Mode.FREE
+
+    def __str__(self) -> str:
+        return f"{self.role or self.pattern}@{self.scope or '*'}:{self.mode.value}"
+
+    def risky(self, core: Core) -> bool:
+        return core.permissions.risky(
+            Grant("", "", self.role, self.pattern, self.scope, self.mode, ())
+        )
+
+
+# None as well: that is what a program from before single rights may send.
+Singles = Annotated[list[SingleRight], BeforeValidator(lambda v: v or [])]
+
+
+@dataclass(frozen=True)
+class Made:
+    principal: Principal
+    assignment: str  # of the first role; empty without one
+    answer: str | None  # the key, or what ``finish`` returned
+    more: tuple[str, ...] = ()
+
+
+def connect_new(
+    core: Core,
+    who: Principal,
+    name: str,
+    roles: list[str],
+    grants: list[SingleRight],
+    *,
+    days: int,
+    via: str | None,
+    sort: Sort | None = None,
+    finish: Callable[[Principal, str], str] | None = None,
+) -> Made:
+    """Make the who, give it everything and make its way in; all of it or nothing. ``via=None``:
+    ``finish(principal, assignment)`` makes the way in, in the same transaction."""
+    wanted = list(dict.fromkeys(roles))
+    if not wanted and not grants:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "choose at least one role or one single right"
+        )
+    first = wanted[0] if wanted else None
+    also, strict = further_roles(core, who, name, wanted)
+    if grants:
+        strict = strictest([strict, _may_give_rights(core, who, name, first)])
+
+    def run() -> Made:
+        try:
+            if first is None:
+                entity, key = core.roles.connect_alone(name, by=who, days=days, via=via, sort=sort)
+                assignment = ""
+            else:
+                entity, given, key = core.roles.connect(
+                    first, name, by=who, days=days, via=via, sort=sort
+                )
+                assignment = given.id
+            more = [core.roles.assign(r, by=who, principal=entity).id for r in also]
+            for one in grants:
+                right = core.permissions.grant(
+                    entity,
+                    by=who,
+                    role=one.role,
+                    pattern=one.pattern,
+                    scope=one.scope,
+                    mode=one.mode,
+                )
+                # One entry each: together they do not fit in the line of the connection.
+                core.audit.append(
+                    who.actor, GRANT, f"principal:{entity.id} grant={right.id} {one}"[:900], "ok"
+                )
+        except (RoleError, GrantError) as exc:
+            raise bad_request(exc) from None
+        answer = finish(entity, assignment) if finish is not None else key
+        return Made(entity, assignment, answer, tuple(more))
+
+    said = f"connect name={name} via={via or 'oauth'} days={days}"
+    if also:
+        said += f" also={' '.join(also)}"
+    if grants:
+        # Risky ones first: a long list is cut off here, and complete in the log.
+        said += f" rights={len(grants)}: "
+        said += " ".join(str(one) for one in sorted(grants, key=lambda g: not g.risky(core)))
+    return perform(
+        core,
+        who,
+        MANAGE,
+        run,
+        scope=f"role:{first}" if first else None,
+        detail=said[:600],
+        outcome_detail=lambda made: (
+            f"principal={made.principal.id} assignment="
+            + (" ".join([made.assignment, *made.more]).strip() or "none")
+        ),
+        at_least=strict,
+    )
+
+
+def further_roles(
+    core: Core, who: Principal, name: str, roles: list[str]
+) -> tuple[list[str], Mode]:
+    """The roles beside the first one that somebody gets while connecting, and the strictest mode
+    in which ``who`` may give them. Each is a change of its own: it is held like the first, and
+    when any of them, the first included, needs an approval the combined change is refused (one
+    approval records one action), so the person connects with fewer roles."""
+    if len(roles) < 2:
+        return [], Mode.FREE
+    more = roles[1:]
+    for extra in more:
+        found = core.roles.role(extra)
+        if found is None or not found.active:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "one of these roles is unknown")
+    modes = [core.permissions.mode(who, MANAGE, f"role:{r}") for r in roles]
+    for wrong, code, said in (
+        (None, "role_not_allowed", "you may not give one of these roles"),
+        (
+            Mode.APPROVE,
+            "roles_need_approval",
+            "one of these roles needs an approval here; connect with fewer",
+        ),
+    ):
+        if wrong in modes:
+            detail = f"connect name={name} role={roles[modes.index(wrong)]}"
+            core.audit.append(who.actor, MANAGE, detail, "denied")
+            raise HTTPException(status.HTTP_403_FORBIDDEN, {"code": code, "message": said})
+    return more, strictest([*(m for m in modes if m is not None), Mode.FREE])
+
+
+def _may_give_rights(core: Core, who: Principal, name: str, first: str | None) -> Mode:
+    """The mode in which ``who`` gives single rights while connecting. Connecting and giving
+    rights are two actions in one change. An approval records one action and who may decide it,
+    so when either needs one, separate rights are refused and a role is the way."""
+    grant_mode = core.permissions.mode(who, GRANT, None)
+    if grant_mode is None:
+        perform(core, who, GRANT, lambda: None)  # records the refusal, 403
+    role_mode = core.permissions.mode(who, MANAGE, f"role:{first}" if first else None)
+    if Mode.APPROVE in (grant_mode, role_mode):
+        core.audit.append(who.actor, GRANT, f"connect name={name}", "denied")
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            {
+                "code": "rights_need_approval",
+                "message": "giving separate rights needs an approval here; connect with a role",
+            },
+        )
+    return grant_mode or Mode.FREE

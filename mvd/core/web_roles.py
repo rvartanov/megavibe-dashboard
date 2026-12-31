@@ -21,6 +21,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from mvd.core.connecting import MAX_SINGLE, Singles, connect_new
 from mvd.core.context import Core
 from mvd.core.identity import (
     MAX_TOKEN_DAYS,
@@ -32,7 +33,7 @@ from mvd.core.identity import (
 )
 from mvd.core.may import of_role
 from mvd.core.mcp import URL_PATH
-from mvd.core.permissions import GrantError, Mode, strictest
+from mvd.core.permissions import GrantError, Mode
 from mvd.core.roles import BRIEFING_LENGTH, Role, RoleError
 from mvd.core.web import (
     BrowserDep,
@@ -108,49 +109,29 @@ class NewAssignment(BaseModel):
 
 
 class NewConnection(BaseModel):
+    """A new AI or program with a key or a secret address."""
+
     name: str = Field(min_length=1, max_length=64)
     via: Literal["bearer", "url"] = "bearer"
     # More roles beside the one in the address: their rights add up (plan step 0c).
     also: list[Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]{1,64}$")]] = Field(
         default_factory=list, max_length=4
     )
+    # Single rights beside the roles, or instead of them (ADR 0028 decisions 3 and 7).
+    grants: Singles = Field(default_factory=list, max_length=MAX_SINGLE)
     sort: Sort | None = None
     # Not said: 90 for a key, 30 for a secret address (ADR 0028 decision 9).
     days: int | None = Field(default=None, ge=1, le=MAX_TOKEN_DAYS)
+
+
+class NewWho(NewConnection):
+    role: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,64}$")
 
 
 class Renewal(BaseModel):
     days: int | None = Field(default=None, ge=1, le=MAX_TOKEN_DAYS)
     # How long the old key keeps working, so the service can switch without a gap.
     grace_hours: int = Field(default=24, ge=0, le=24 * 7)
-
-
-def further_roles(
-    core: Core, who: Principal, name: str, first: str, also: list[str]
-) -> tuple[list[str], Mode]:
-    """The roles beside the first one that somebody gets while connecting, and the strictest mode
-    in which ``who`` may give them. Each is a change of its own: it is held like the first, and
-    when any of them needs an approval the combined change is refused (one approval records one
-    action), so the person connects with fewer roles."""
-    more = list(dict.fromkeys(r for r in also if r != first))
-    for extra in more:
-        found = core.roles.role(extra)
-        if found is None or not found.active:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "one of these roles is unknown")
-    modes = [core.permissions.mode(who, MANAGE, f"role:{r}") for r in more]
-    for wrong, code, said in (
-        (None, "role_not_allowed", "you may not give one of these roles"),
-        (
-            Mode.APPROVE,
-            "roles_need_approval",
-            "one of these roles needs an approval here; connect with fewer",
-        ),
-    ):
-        if wrong in modes:
-            detail = f"connect name={name} role={more[modes.index(wrong)]}"
-            core.audit.append(who.actor, MANAGE, detail, "denied")
-            raise HTTPException(status.HTTP_403_FORBIDDEN, {"code": code, "message": said})
-    return more, strictest([*(m for m in modes if m is not None), Mode.FREE])
 
 
 def credential(token: str, via: str) -> dict[str, str]:
@@ -530,43 +511,33 @@ def routes(api: APIRouter, core: Core) -> None:
         )
         return credential(token, core.identities.token_via(new_id))
 
-    @api.post("/estate/roles/{role_id}/connections", status_code=201)
-    def connect(
-        role_id: str, body: NewConnection, who: BrowserDep, request: Request
-    ) -> dict[str, Any]:
-        """Connect an AI service as this role, after a strong sign-in; the credential is
-        shown once."""
-        require_strong(request, who, MANAGE, f"role:{role_id} connect")
-        days = lifetime(body.days, body.via)
-
-        also, strict = further_roles(core, who, body.name, role_id, body.also)
-
-        def run() -> tuple[Principal, str, str | None]:
-            entity, assignment, token = core.roles.connect(
-                role_of(role_id).id,
-                body.name,
-                by=who,
-                days=days,
-                via=body.via,
-                sort=body.sort,
-            )
-            for extra in also:
-                core.roles.assign(extra, by=who, principal=entity)
-            return entity, assignment.id, token
-
-        entity, assignment, token = perform(
+    @api.post("/estate/connections", status_code=201)
+    def connect(body: NewWho, who: BrowserDep, request: Request) -> dict[str, Any]:
+        """Connect an AI or program, after a strong sign-in: the roles and single rights it gets
+        and one key, shown once."""
+        require_strong(
+            request, who, MANAGE, f"role:{body.role} connect" if body.role else "connect"
+        )
+        made = connect_new(
             core,
             who,
-            MANAGE,
-            checked(run),
-            scope=f"role:{role_id}",
-            detail=f"connect name={body.name} via={body.via} days={days}"
-            + (f" also={' '.join(also)}" if also else ""),
-            outcome_detail=lambda r: f"principal={r[0].id} assignment={r[1]}",
-            at_least=strict,
+            body.name,
+            [r for r in (body.role, *body.also) if r],
+            body.grants,
+            days=lifetime(body.days, body.via),
+            via=body.via,
+            sort=body.sort,
         )
         return {
-            "principal": entity.id,
-            "assignment": assignment,
-            **credential(str(token), body.via),
+            "principal": made.principal.id,
+            "assignment": made.assignment,
+            **credential(str(made.answer), body.via),
         }
+
+    @api.post("/estate/roles/{role_id}/connections", status_code=201)
+    def connect_role(
+        role_id: str, body: NewConnection, who: BrowserDep, request: Request
+    ) -> dict[str, Any]:
+        """As ``/estate/connections``, for this role."""
+        wanted = body.model_dump() | {"role": role_of(role_id).id}
+        return connect(NewWho.model_validate(wanted), who, request)
