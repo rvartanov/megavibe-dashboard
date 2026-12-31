@@ -19,6 +19,8 @@ _GOES = {
 }
 _CLEAR = (
     "DELETE FROM comm_member WHERE principal = :id",
+    "DELETE FROM comm_mute WHERE who = :id OR sender = :id",
+    "DELETE FROM comm_stopped WHERE sender = :id",
     "UPDATE comm_hub_token SET revoked_at = :now WHERE principal = :id AND revoked_at IS NULL",
     # Nobody can answer these any more: off the person's list, and never a yes.
     "UPDATE comm_request SET closed_at = :now, closed_how = 'withdrawn',"

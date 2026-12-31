@@ -42,6 +42,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from mvd.communication import muting
 from mvd.core.identity import Kind, Principal
 from mvd.core.storage import Migration, Schema, Store, utc_now
 from mvd.core.taskport import TaskBridge, TaskPort, TaskPortError
@@ -182,6 +183,7 @@ SCHEMA = Schema(
             "when a hub token was last used",
             ("ALTER TABLE comm_hub_token ADD COLUMN last_used_at TEXT",),
         ),
+        Migration(5, "muting and stopping a sender", muting.TABLES),
     ),
 )
 
@@ -215,6 +217,13 @@ class OldPage(ConversationError):
 
 class NotAssignee(ConversationError):
     """Only the member a task is given to moves it; the hub's ``/v0`` answers this 403."""
+
+
+class Stopped(ConversationError):
+    """Whoever keeps MVD stopped this sender for everyone."""
+
+    def __init__(self) -> None:
+        super().__init__("you were stopped from writing in conversations; you can still read")
 
 
 class NotFound(LookupError):
@@ -629,6 +638,7 @@ class Conversations:
         if scope not in WAIT_SCOPES:
             raise ConversationError("scope is direct or all")
         readable = {c.id: c for c in conversations}
+        muted = self.muted(who)
         limit = max(1, min(limit, WAIT_LIMIT))
         with self._store.reading() as conn:
             rows = conn.execute(
@@ -643,7 +653,7 @@ class Conversations:
             conversation = readable.get(message.conversation)
             if conversation is None or message.author == who.id:
                 continue
-            if scope == "direct" and not self.is_direct(who, message, conversation):
+            if scope == "direct" and not self.is_direct(who, message, conversation, muted):
                 continue
             found.append(message)
             if len(found) >= limit:
@@ -673,12 +683,25 @@ class Conversations:
         ]
 
     @staticmethod
-    def is_direct(who: Principal, message: Message, conversation: Conversation) -> bool:
+    def is_direct(
+        who: Principal,
+        message: Message,
+        conversation: Conversation,
+        muted: Collection[str] = (),
+    ) -> bool:
         """For me: a mention of me, a task for me, or anything in a private conversation of
-        mine; never my own message."""
+        mine; never my own message, and of a sender I ``muted`` only a task."""
         if message.author == who.id:
             return False
-        return who.id in message.mentions or message.assignee == who.id or conversation.private
+        if message.assignee == who.id:
+            return True
+        if message.author in muted:
+            return False
+        return who.id in message.mentions or conversation.private
+
+    def muted(self, who: Principal) -> frozenset[str]:
+        with self._store.reading() as conn:
+            return muting.muted_by(conn, who.id)
 
     def unread(
         self, who: Principal, conversations: Iterable[Conversation]
@@ -721,11 +744,12 @@ class Conversations:
         # ``hub_mark_seen`` with this number may not mark it as read.
         newest = self.last_seq()
         listed: list[dict[str, Any]] = []
+        muted = self.muted(who)
         direct = 0
         for conversation, messages, upto in self.unread(who, conversations):
             if not messages:
                 continue
-            mine = sum(1 for m in messages if self.is_direct(who, m, conversation))
+            mine = sum(1 for m in messages if self.is_direct(who, m, conversation, muted))
             direct += mine
             listed.append(
                 {
@@ -761,6 +785,7 @@ class Conversations:
         messages of all requests to ``who``, never a mention too, however they ended. The kind
         ``waiting`` and its ``later`` list are always empty here."""
         items: list[dict[str, Any]] = list(decide)
+        muted = self.muted(who)
         elsewhere = {i["message"] for i in decide} | set(asked)
         unread: list[dict[str, Any]] = []
         for conversation, found, _ in self.unread(who, conversations):
@@ -769,7 +794,7 @@ class Conversations:
             if not messages:
                 continue
             upto = messages[-1].seq
-            direct = [m for m in messages if self.is_direct(who, m, conversation)]
+            direct = [m for m in messages if self.is_direct(who, m, conversation, muted)]
             if direct:
                 last = direct[-1]
                 items.append(
@@ -841,6 +866,17 @@ class Conversations:
 
     # -- writing ----------------------------------------------------------
 
+    def sender(self, ref: object) -> str:
+        """The id of somebody named by id or name, also when it is paused."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT id FROM principal WHERE (id = ? OR name = ?) AND removed_at IS NULL",
+                (str(ref), str(ref).casefold()),
+            ).fetchone()
+        if row is None:
+            raise ConversationError("nobody has this name")
+        return str(row[0])
+
     @staticmethod
     def _principal(conn: sqlite3.Connection, ref: object) -> tuple[str, str, str]:
         """An active principal by id or name: (id, name, kind)."""
@@ -872,6 +908,8 @@ class Conversations:
         conversation_id = "cv_" + secrets.token_hex(8)
         now = utc_now()
         with self._store.unit() as conn:
+            if muting.is_stopped(conn, who.id):
+                raise Stopped
             others = list(
                 dict.fromkeys(
                     pid
@@ -912,6 +950,8 @@ class Conversations:
         if conversation.private:
             raise ConversationError("a private conversation keeps its two members")
         with self._store.unit() as conn:
+            if muting.is_stopped(conn, who.id):
+                raise Stopped
             pid, name, kind = self._principal(conn, ref)
             count = conn.execute(
                 "SELECT COUNT(*) FROM comm_member WHERE conversation = ? AND oversees = 0",
@@ -1064,6 +1104,8 @@ class Conversations:
                 if row is None or str(row[0]) != conversation.id:
                     raise ConversationError("reply_to is not a message in this conversation")
             if not generated:
+                if muting.is_stopped(conn, who.id):
+                    raise Stopped
                 again = repeats or (with_files and who.kind is Kind.PERSON)
                 self._rate(conn, who, conversation.id, None if again else body)
             now = utc_now()
@@ -1107,6 +1149,7 @@ class Conversations:
                 created_at=now,
             )
             port = self._port
+            quiet = muting.who_muted(conn, who.id) - {task_for}
             if port is not None and task_for is not None:
                 try:
                     # Joins this transaction. The tasks domain tells the assignee.
@@ -1121,7 +1164,7 @@ class Conversations:
                 woken.discard(who.id)
                 asked, waiting = answers or ("", ())
                 self._wakes.wake(woken & set(waiting), "answer", asked)
-                self._wakes.wake(woken - set(waiting), "message", message_id)
+                self._wakes.wake(woken - set(waiting) - quiet, "message", message_id)
             if self._tell is not None:
                 told = {*mentioned, *([task_for] if task_for else [])}
                 if conversation.private:
@@ -1129,7 +1172,7 @@ class Conversations:
                 told -= set(told_elsewhere)
                 if port is not None and task_for is not None:
                     told.discard(task_for)  # by the tasks domain, once
-                for principal_id in sorted(told - {who.id}):
+                for principal_id in sorted(told - quiet - {who.id}):
                     self._tell(principal_id, message, conversation.private)
             # Waiters look again; one that comes before the commit waits for the store.
             SIGNAL.notify()

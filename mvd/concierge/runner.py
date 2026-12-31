@@ -340,6 +340,7 @@ WITHHELD: Mapping[str, str] = {
     "hub_inbox": CONVERSATIONS,
     "hub_mark_seen": CONVERSATIONS,
     "hub_me": CONVERSATIONS,
+    "hub_mute": CONVERSATIONS,
     "hub_participants": CONVERSATIONS,
     "hub_read": CONVERSATIONS,
     "hub_wait": CONVERSATIONS,

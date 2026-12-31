@@ -47,6 +47,7 @@ from mvd.communication.conversations import (
     Ended,
     NotAssignee,
     NotFound,
+    Stopped,
     TooMany,
 )
 from mvd.core.approvals import ApprovalRequired
@@ -722,6 +723,8 @@ def compat_app(
         except Conflict as exc:
             raise Failure(409, "conflict", str(exc)) from None
         except NotAssignee as exc:
+            raise Failure(403, "forbidden", str(exc)) from None
+        except Stopped as exc:
             raise Failure(403, "forbidden", str(exc)) from None
         except ConversationError as exc:
             raise Failure(400, "invalid", str(exc)) from None
