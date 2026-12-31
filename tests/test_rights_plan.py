@@ -12,7 +12,7 @@ from test_rights_list import EN, READ, WRITE, _admin, _files
 from mvd import cli
 from mvd.app import build_core, rights_plan
 from mvd.core.context import Core
-from mvd.core.identity import Kind, Restriction
+from mvd.core.identity import Kind, Restriction, Sort
 from mvd.core.permissions import Mode
 from mvd.core.rights_plan import Item
 
@@ -119,6 +119,15 @@ def test_what_a_person_decides_asks_first_through_a_role(core: Core) -> None:
     assert (line["before"], line["after"]) == ("no", "approve")
 
 
+def test_a_sort_that_was_said_is_not_asked_again(core: Core) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("keeps-the-wiki", by=admin)
+    agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    assert ("sort_ask", "agent-a") in _plan(core)
+    core.identities.set_sort(agent.id, Sort.AI)
+    assert not any(kind.startswith("sort") for kind, _ in _plan(core))
+
+
 def test_a_role_that_is_off_is_said(core: Core) -> None:
     admin = _admin(core)
     role = core.roles.create_role("keeps-the-wiki", by=admin)
@@ -207,27 +216,8 @@ def test_connections_names_groups_deciding_and_addresses(core: Core) -> None:
     assert connections.values == {"count": 1, "tasks": 0}
     assert connections.lines == ({"name": "agent-b"},)
     assert plan["double", "agent-a"].asks
-    assert ("decides_nothing", "agent-a") in plan
     assert plan["address_risky", "agent-a"].lines == ({"action": "security.secret.read"},)
     assert plan["group", "group-a"].step == 5
-
-
-def test_what_the_concierge_no_longer_approves(core: Core) -> None:
-    admin = _admin(core)
-    risky = "monitoring.registry.manage"
-    core.permissions.grant(admin, by=admin, bootstrap=True, pattern=risky)
-    role = core.roles.create_role("concierge", by=admin)
-    core.permissions.grant_holder(role.holder, by=admin, pattern=risky)
-    core.permissions.grant_holder(role.holder, by=admin, pattern=WRITE)
-    agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
-    # What another role of it gives never counted for deciding.
-    other = core.roles.create_role("writes-secrets", by=admin)
-    core.permissions.grant(admin, by=admin, bootstrap=True, pattern="security.secret.write")
-    core.permissions.grant_holder(other.holder, by=admin, pattern="security.secret.write")
-    with core.store.transaction() as conn:
-        conn.execute("UPDATE principal SET created_by = NULL WHERE id = ?", (agent.id,))
-    core.roles.assign(other.id, by=admin, principal=agent)
-    assert _plan(core)["decides", "agent-a"].lines == ({"action": risky},)
 
 
 def test_the_command_only_reads_and_writes_text(

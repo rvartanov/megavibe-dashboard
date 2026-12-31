@@ -36,7 +36,7 @@ from starlette.concurrency import run_in_threadpool
 
 from mvd.core.approvals import ApprovalRequired
 from mvd.core.context import Core, Forbidden
-from mvd.core.identity import Kind, Principal
+from mvd.core.identity import Kind, Principal, Sort
 from mvd.core.paths import InsecurePathError
 from mvd.core.permissions import MAX_EXCLUDED
 from mvd.core.proposals import ProposalFiled
@@ -515,7 +515,7 @@ def compat_app(
         plan = plan_for(row, tops)
         if any(len(g.excluded) > MAX_EXCLUDED for g in plan.grants):
             raise ValueError("a policy that denies this many folders must be split")
-        made = core.identities.add(plan.name, Kind.AGENT, created_by=by.id)
+        made = core.identities.add(plan.name, Kind.AGENT, created_by=by.id, sort=Sort.PROGRAM)
         token = core.identities.import_token_hash(
             made.id,
             hashlib.sha256(bearer.encode("ascii")).hexdigest(),

@@ -29,7 +29,9 @@ export function sorted(everyone) {
   const folded = new Set(agents.flatMap((a) => under(a).map((c) => c.id)));
   return {
     people: everyone.filter((p) => p.kind === "person" && p.active),
-    agents: agents.filter((a) => works(a) && !folded.has(a.id)),
+    // Of whom nobody said it yet stands with the AIs, and its row says so.
+    ais: agents.filter((a) => works(a) && !folded.has(a.id) && a.sort !== "program"),
+    programs: agents.filter((a) => works(a) && !folded.has(a.id) && a.sort === "program"),
     under,
     machines: everyone.filter((p) => p.kind === "agent" && p.active && isMachine(p)),
     off: [
@@ -53,7 +55,7 @@ function agentRow(ctx, agent, wakes, connections = []) {
         ? ["circle-check", "agents.state.connected", "healthy"]
         : ["circle-help", "agents.state.no_connection", "unknown"];
   const own = (agent.connects || []).includes("builtin") ? `<span>${esc(t("agents.via.builtin"))}</span>` : "";
-  const state = tone === "healthy" ? own : `<span>${esc(t(word))}</span>`;
+  const state = (tone === "healthy" ? own : `<span>${esc(t(word))}</span>`) + (agent.sort ? "" : `<span>${esc(t("who.sort.ask"))}</span>`);
   return `<li><a class="mvd-mon-row" href="${PAGE}/${esc(agent.id)}">${quietIcon(ctx, icon, t(word), tone)}
     <span class="mvd-mon-row__body"><strong>${esc(agentShown(agent.name))}</strong>${technicalName(ctx, agent)}
     ${agent.roles ? `<span>${esc(rolesText(ctx, agent))}</span>` : ""}${state}
@@ -80,7 +82,7 @@ async function showList(ctx) {
   const { t, main } = ctx;
   const { me, may } = await rights(ctx);
   const [everyone, wakes, old] = await Promise.all([ctx.json(`${API}/principals`), loadWakes(ctx, may), optional(ctx.json("/api/communication/hub-keys"), null)]);
-  const { people, agents, under, machines, off } = sorted(everyone);
+  const { people, ais, programs, under, machines, off } = sorted(everyone);
   const row = (p) => (p.kind === "person" ? personRow(ctx, p, me, may, warning(ctx, p)) : agentRow(ctx, p, wakes, under(p)));
   const rows = (list) => `<ul class="mvd-mon-list">${list.map(row).join("")}</ul>`;
   const nobody = everyone.every((p) => p.roles) && !everyone.some((p) => p.active && p.roles.some((r) => r.name === CONCIERGE));
@@ -88,10 +90,11 @@ async function showList(ctx) {
   main.innerHTML = `<h1>${esc(t("who.title"))}</h1><p>${esc(t("who.intro"))}</p>
     <p id="people-status" role="status"></p>${onceBoxes(ctx, me)}
     <section class="mvd-mon-section"><h2>${esc(t("who.people"))}</h2>${addPersonPart(ctx, may)}${rows(people)}</section>
-    <section class="mvd-mon-section"><h2>${esc(t("who.agents"))}</h2>
+    <section class="mvd-mon-section"><h2>${esc(t("who.ais"))}</h2>
       ${may("core.role.manage") ? `<p><a class="ds-btn" href="${PAGE}/connect">${esc(t("agents.connect"))}</a></p>` : ""}
       ${nobody ? `<p class="ds-muted">${esc(t("agents.no_concierge"))}</p>` : ""}
-      ${agents.length ? rows(agents) : `<p>${esc(t("agents.empty"))}</p>`}</section>
+      ${ais.length ? rows(ais) : `<p>${esc(t("agents.empty"))}</p>`}</section>
+    ${programs.length ? `<section class="mvd-mon-section"><h2>${esc(t("who.programs"))}</h2>${rows(programs)}</section>` : ""}
     ${machines.length ? `<section class="mvd-mon-section"><h2>${esc(t("who.machines"))}</h2>
       <p>${esc(t("agents.machines_about"))} <a href="#/machines">${esc(t("who.to_machines"))}</a></p>
       <details class="mvd-mon-more"><summary>${esc(t("agents.machines", { count: machines.length }))}</summary>${rows(machines)}</details></section>` : ""}

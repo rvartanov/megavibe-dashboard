@@ -223,6 +223,14 @@ The list is about rights. Not in it, so a change there does not show:
 - acting for somebody else: under a standing order, on a person's instruction, or with a short
   signed token of an agent.
 
+## AI or program
+
+Everybody under Who is a person, an AI, a program or a machine (ADR 0028 decision 1). An app that signs in
+is an AI; with a key you choose while connecting, and later on its page under "AI or program". It says
+where somebody stands in the list and gives no right. On the server: `mvd operator sort --data DIR
+--admin NAME --agent agent-a --agent agent-b --as ai` (or `program`). In the API: `sort` when connecting,
+and `PUT /api/core/principals/{id}/sort` `{"sort": "ai" or "program"}`, for a person in a strong sign-in.
+
 ## Display names
 
 An agent and a role each have a technical name in lower case, which keys, scopes, machine policies

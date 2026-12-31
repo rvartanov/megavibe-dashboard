@@ -180,6 +180,10 @@ def test_the_command_line_renames_and_links(
     assert main(["operator", "role", *base, "--name", "nobody", "--rename", "role-z"]) == 1
     assert [(r.name, r.alias) for r in core.roles.roles()] == [("devops", None)]
     assert main([*call, "--alias", "agent-x"]) == 0
+    say = ["operator", "sort", *base, "--agent", "agent-x-one", "--as", "program"]
+    assert main(say) == 0
+    assert list(core.identities.sorts().values()) == ["program"]
+    assert main([*say, "--agent", "nobody"]) == 1
     link = ["operator", "connection", *base, "--agent", "agent-x-one"]
     assert main([*link, "--of", "agent-x"]) == 0
     assert len(core.identities.connected()) == 1

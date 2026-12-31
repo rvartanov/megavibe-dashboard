@@ -157,9 +157,10 @@ Superseded in wording and layout by [monitoring.md](monitoring.md); the routes b
 - Purpose: everybody who can do something in MVD in one list, and for each of them what they may do
   and through what (ADR 0028 decisions 15, 16 and 19). Replaces the pages Agents and People;
   `#/agents` and `#/people`, also of one of them, lead here.
-- List, under three headings: people, AIs and programs, machines. A person: how they sign in,
+- List, under four headings: people, AIs, programs, machines. A person: how they sign in,
   roles, last seen, and what is still to do. An AI or program: role(s), last seen, waking that
-  fails; its other connections folded under it (ADR 0003 decision 19). Machines lead to their own
+  fails; its other connections folded under it (ADR 0003 decision 19); of whom nobody said yet whether it is an
+  AI or a program stands with the AIs and says so. Machines lead to their own
   page. Who was not seen for 90 days gets a warning. Who is off, or is an AI or program without a
   working connection, is folded away with a number; MVD's own agent needs none.
 - "Add person" → name → one-time sign-in link shown once. "Connect an AI or program"

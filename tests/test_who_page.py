@@ -47,7 +47,8 @@ def test_everybody_is_in_the_list_once(tmp_path: Path) -> None:
         one("agent-a-old", connection_of="agent-a", connects=[]),
         one("agent-off", active=False),
         one("agent-b", connection_of="agent-off"),
-        one("own", connects=["builtin"]),
+        one("own", connects=["builtin"], sort="ai"),
+        one("script", sort="program"),
         one("machine.server-a"),
         one("machine.server-b", active=False),
     ]
@@ -55,12 +56,15 @@ def test_everybody_is_in_the_list_once(tmp_path: Path) -> None:
     told = run(
         tmp_path,
         f"""(() => {{ const s = sorted({json.dumps(everyone)}); const names = {names};
-        return {{ people: names(s.people), agents: names(s.agents), machines: names(s.machines),
-          off: names(s.off), under: names(s.agents.flatMap(s.under)) }}; }})()""",
+        return {{ people: names(s.people), ais: names(s.ais), programs: names(s.programs),
+          machines: names(s.machines),
+          off: names(s.off), under: names(s.ais.flatMap(s.under)) }}; }})()""",
     )
     assert told["people"] == ["person-a"]
     # Without its agent a connection stands by itself.
-    assert told["agents"] == ["agent-a", "agent-b", "own"]
+    # Who nobody said it of stands with the AIs.
+    assert told["ais"] == ["agent-a", "agent-b", "own"]
+    assert told["programs"] == ["script"]
     assert told["under"] == ["agent-a-2"]
     assert told["machines"] == ["machine.server-a"]
     assert told["off"] == ["person-off", "agent-a-old", "agent-off", "machine.server-b"]
