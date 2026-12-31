@@ -170,6 +170,9 @@ transaction, one audit entry, counts only) and how participants become principal
 
 - A hub domain becomes the **space** of the same name. A hub id `c_<hex>` becomes `cv_<hex>`;
   message ids stay.
+- A message in a conversation that the hub database does not hold, or one that answers a message that
+  is not there or comes later, stops the import, also in the dry run, and the output says which of the
+  two it is. Nothing is written then.
 - `private` stays private when the conversation has exactly two members; otherwise it becomes a
   circle (counted). A `circle` stays a circle.
 - A `public` conversation has no members in the hub: everyone with at least "view" in its

@@ -706,23 +706,27 @@ def hub_import(core: Core, source: Path, *, apply: bool) -> HubImportReport:
     report = HubImportReport(apply, people, conversations, handbook)
     if not apply:
         return report
-    with core.store.atomic() as db:
-        ids = people.create(core.identities)
-        docs_hub.write(db, handbook_rows, ids, people.actors(), stand_in)
-        communication_hub.write(db, conversation_rows, ids, stand_in)
-        core.audit.append(
-            "operator:cli",
-            "hub.import",
-            f"hub principals={len(ids)} new={len(ids) - people.reused}"
-            f" pages={handbook.pages} versions={handbook.versions}"
-            f" registers={handbook.registers} entry_versions={handbook.entry_versions}"
-            f" values={handbook.values} log={handbook.log} flagged={handbook.flagged}"
-            f" unnamed={handbook.unnamed} operator={handbook.operator}"
-            f" conversations={conversations.conversations} members={conversations.members}"
-            f" messages={conversations.messages} tasks={conversations.tasks}"
-            f" hub_tokens={conversations.tokens}",
-            "ok",
-        )
+    try:
+        with core.store.atomic() as db:
+            ids = people.create(core.identities)
+            docs_hub.write(db, handbook_rows, ids, people.actors(), stand_in)
+            communication_hub.write(db, conversation_rows, ids, stand_in)
+            core.audit.append(
+                "operator:cli",
+                "hub.import",
+                f"hub principals={len(ids)} new={len(ids) - people.reused}"
+                f" pages={handbook.pages} versions={handbook.versions}"
+                f" registers={handbook.registers} entry_versions={handbook.entry_versions}"
+                f" values={handbook.values} log={handbook.log} flagged={handbook.flagged}"
+                f" unnamed={handbook.unnamed} operator={handbook.operator}"
+                f" conversations={conversations.conversations} members={conversations.members}"
+                f" messages={conversations.messages} tasks={conversations.tasks}"
+                f" hub_tokens={conversations.tokens}",
+                "ok",
+            )
+    except sqlite3.Error as exc:
+        # Nothing was written: it is one transaction.
+        raise communication_hub.HubImportError(f"MVD cannot take this database: {exc}") from None
     return report
 
 

@@ -337,6 +337,8 @@ def read(conn: sqlite3.Connection, people: People) -> tuple[Rows, Report]:
     report.read_markers = sum(1 for m in rows.members if m[4])
     report.markers_of_non_members = sum(1 for key in marks if key not in members)
 
+    earlier: set[str] = set()
+
     for (
         seq,
         mid,
@@ -355,6 +357,11 @@ def read(conn: sqlite3.Connection, people: People) -> tuple[Rows, Report]:
     ):
         if not MESSAGE_ID.fullmatch(str(mid)) or kind not in KINDS:
             raise HubImportError("the hub database holds a message of another form")
+        if str(cid) not in by_hub:
+            raise HubImportError("a message is in an unknown conversation")
+        if reply_to is not None and str(reply_to) not in earlier:
+            raise HubImportError("a message answers one that is not before it")
+        earlier.add(str(mid))
         is_task = kind == "task"
         if is_task != (assignee is not None) or is_task != (status is not None):
             raise HubImportError("the hub database holds a task without assignee or status")
