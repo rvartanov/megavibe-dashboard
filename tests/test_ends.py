@@ -237,10 +237,45 @@ def test_whoever_connected_an_agent_extends_its_only_role_after_its_end(
     _past(core, "assignment", given.id)
     assert core.roles.set_end(given.id, None, by=admin)
     assert core.permissions.allowed(made, WIKI)
+    # What somebody took away stays away, also with an older role that ended by itself.
+    other = _role(core, admin, "does-tasks", WRITE)
+    assert core.roles.assign(other.id, by=admin, principal=made)
+    _past(core, "assignment", given.id)
+    [task] = [a for a, r in core.roles.live_roles(made) if r.id == other.id]
+    assert core.roles.end_assignment(task.id, by=admin)
+    with pytest.raises(RoleError, match="they created"):
+        core.roles.assign(other.id, by=admin, principal=made)
+    core.roles.set_role_active(role.id, False, by=admin)
+    with pytest.raises(RoleError, match="they created"):
+        core.roles.set_end(given.id, None, by=admin)
     # An agent that never had anything stays out of reach for who made it.
     bare = core.identities.add("agent-c", Kind.AGENT, created_by=admin.id)
     with pytest.raises(RoleError, match="they created"):
-        core.roles.assign(role.id, by=admin, principal=bare)
+        core.roles.assign(other.id, by=admin, principal=bare)
+
+
+@pytest.mark.parametrize("mode", [Mode.FREE, Mode.APPROVE])
+def test_a_move_tells_who_would_have_it_after_an_end(
+    core: Core, admin: Principal, agent: Principal, mode: Mode
+) -> None:
+    may, last = core.permissions, _in(days=2)
+    old, new = "vault:demo/%2F00000000000000aa", "vault:shared/%2F00000000000000bb"
+    write = "security.secret.write"
+    may.grant(admin, by=admin, bootstrap=True, pattern=write)
+    may.grant(agent, by=admin, pattern=write, scope="vault:demo", mode=mode, ends_at=last)
+    may.grant(agent, by=admin, pattern=write, scope="vault:shared")
+    who = f"principal:{agent.id}"
+    with pytest.raises(moves.Widens) as stopped:
+        moves.carry(may, old, new, [write], by="person:person-a")
+    assert stopped.value.changes == (moves.Change(who, write, None, Mode.FREE),)
+    # Kept out, it has there what it had, until the same moment.
+    done = moves.carry(may, old, new, [write], by="person:person-a", keep_out=True)
+    assert (done.changes, len(done.kept_out)) == ((), 1)
+    assert may.mode(agent, write, new) is mode
+    [there] = [g for g in may.grants(agent) if g.scope == new]
+    assert (there.mode, there.ends_at is None) == (mode, False)
+    _past(core, "grant_entry", there.id)
+    assert may.mode(agent, write, new) is None
 
 
 def test_the_page_sets_an_end(core: Core, admin: Principal, agent: Principal) -> None:

@@ -626,7 +626,7 @@ class Roles:
                 raise RoleError("nobody changes how long they have a role themselves")
             longer = ends.outlasts(until, found.ends_at)
             if longer:
-                self._check_giver(by, who, role=True)
+                self._check_giver(by, who, role=True, again=role.active)
                 self._check_hands_out(by, role, until)
             guard = self._permissions.guard(conn)
             conn.execute("UPDATE assignment SET ends_at = ? WHERE id = ?", (until, found.id))
@@ -910,7 +910,11 @@ class Roles:
             # Rights held through a role or a narrowed token are never handed on.
             raise RoleError("only a principal acting as itself hands out roles and groups")
 
-    def _check_giver(self, by: Principal, receiver: Principal, *, role: bool = False) -> None:
+    def _check_giver(
+        self, by: Principal, receiver: Principal, *, role: bool = False, again: bool = False
+    ) -> None:
+        """``again``: it is about a role that the receiver still has or that ended by itself, so
+        whoever connected it extends that one, also when nothing else is left."""
         self._check_authority(by)
         if self._identities.present(receiver.id) is None:
             raise RoleError("unknown principal")
@@ -919,7 +923,7 @@ class Roles:
         if by.standing is not None and by.standing.agent == receiver.id:
             raise RoleError("a standing order never gives its own agent a role or a group")
         if self._identities.created_by(receiver.id) == by.id and not (
-            role and self._adds_to_connection(by, receiver)
+            role and self._adds_to_connection(by, receiver, again)
         ):
             raise RoleError("nobody gives a role or a group to a principal they created")
         if by.standing is not None and self._identities.created_by(receiver.id) == (
@@ -927,11 +931,11 @@ class Roles:
         ):
             raise RoleError("a standing order never gives a role to a principal its agent made")
 
-    def _adds_to_connection(self, by: Principal, receiver: Principal) -> bool:
+    def _adds_to_connection(self, by: Principal, receiver: Principal, again: bool = False) -> bool:
         """Whether ``by`` adds a role to an AI connection it made itself (plan step 0c):
         the same exception as connecting it (a person acting as themselves, giving an
-        agent that already fills a role or was given single rights, also when those ended by
-        themselves), so one connection can carry several roles and is extended after its end.
+        agent that already fills a role or was given single rights), so one connection can
+        carry several roles.
         Under a standing order the person's connections count too (the order is for this);
         the acting agent and what it made are refused before this. Groups stay out."""
         return (
@@ -941,9 +945,9 @@ class Roles:
             and by.via is None
             and receiver.kind is Kind.AGENT
             and bool(
-                self.live_roles_direct(receiver)
-                or self.expired(receiver)
-                or self._permissions.grants_of(receiver.id, adding=True, ended=True)
+                again
+                or self.live_roles_direct(receiver)
+                or self._permissions.grants_of(receiver.id, adding=True)
             )
         )
 

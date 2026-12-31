@@ -231,8 +231,9 @@ def carry(
     with store.unit() as conn:
         before = reach(perms, old, actions)
         adding = _reach(perms, _adding(perms), old, actions)
-        until = _ends(perms, _all_grants(perms), old, actions)
-        until_adding = _ends(perms, _adding(perms), old, actions)
+        was, was_adding = _all_grants(perms), _adding(perms)
+        until = _ends(perms, was, old, actions)
+        until_adding = _ends(perms, was_adding, old, actions)
         tokens = _tokens(conn)
         # A right on the object itself goes along with it.
         kept = 0
@@ -243,7 +244,7 @@ def carry(
             ).rowcount
         kept_out: tuple[str, ...] = ()
         if keep_out:
-            kept_out = _keep_out(perms, conn, new, actions, before, adding)
+            kept_out = _keep_out(perms, conn, new, actions, (before, until), (adding, until_adding))
         now = _reach(perms, _adding(perms), new, actions)
         there = _ends(perms, _adding(perms), new, actions, now)
         kept += _give_missing(conn, adding, now, new, by, until_adding, there, adds=True)
@@ -262,6 +263,12 @@ def carry(
             # Stricter with a role alone takes nothing from anybody that was not said already.
             elif said is None and (change.before is None or stricter(change.before, change.after)):
                 changes.append(change)
+        gained = {(c.holder, c.action) for c in changes if c.before is None}
+        for one, other in ((was, _all_grants(perms)), (was_adding, _adding(perms))):
+            for change in _later(perms, one, other, old, new, actions):
+                if (change.holder, change.action) not in gained:
+                    gained.add((change.holder, change.action))
+                    changes.append(change)
         changes += _token_gains(perms, tokens, old, new, before, after)
         if any(c.holder not in accept for c in changes):
             raise Widens(changes)
@@ -294,6 +301,36 @@ def _ends(
             ]
             if last and None not in last:
                 found[holder, action] = max(end for end in last if end is not None)
+    return found
+
+
+def _later(
+    perms: Permissions,
+    was: Mapping[str, Sequence[Grant | HolderGrant]],
+    now: Mapping[str, Sequence[Grant | HolderGrant]],
+    old: str,
+    new: str,
+    actions: Sequence[str],
+) -> list[Change]:
+    """What a holder gets at ``new`` when something ends: it has it there and had it no more at
+    ``old`` by then, or only stricter. Told as a gain, though it has the same today."""
+    found = []
+    for holder, grants in now.items():
+        had = was.get(holder, ())
+        moments = sorted({end for g in (*had, *grants) if (end := getattr(g, "ends_at", None))})
+        for action in actions:
+            for moment in moments:
+                before, after = (
+                    perms.grants_mode(
+                        [g for g in some if ends.outlasts(getattr(g, "ends_at", None), moment)],
+                        action,
+                        scope,
+                    )
+                    for some, scope in ((had, old), (grants, new))
+                )
+                if after is not None and (before is None or stricter(before, after)):
+                    found.append(Change(holder, action, None, after))
+                    break
     return found
 
 
@@ -340,18 +377,19 @@ def _keep_out(
     conn: sqlite3.Connection,
     new: str,
     actions: Sequence[str],
-    before: Reach,
-    adding: Reach,
+    before: tuple[Reach, Until],
+    adding: tuple[Reach, Until],
 ) -> tuple[str, ...]:
-    """An exception for the object in every grant that would hand out more than before. What
-    the same grant gave rightly comes back as a grant on the object alone."""
+    """An exception for the object in every grant that would hand out more than before, or for
+    longer. What the same grant gave rightly comes back as a grant on the object alone."""
     done = []
     adds = {grant.id for grants in _adding(perms).values() for grant in grants}
     for holder, grants in _all_grants(perms).items():
         for grant in grants:
-            had = (adding if grant.id in adds else before).get(holder, {})
+            held, until = adding if grant.id in adds else before
+            had, last = held.get(holder, {}), getattr(grant, "ends_at", None)
             gives = [a for a in actions if perms.grants_mode([grant], a, new)]
-            if all(a in had for a in gives):
+            if all(a in had and not ends.outlasts(last, until.get((holder, a))) for a in gives):
                 continue
             table = "holder_grant" if isinstance(grant, HolderGrant) else "grant_entry"
             if grant.scope == new:
