@@ -690,6 +690,33 @@ def test_a_lost_order_is_told_after_all_when_the_watch_stopped_halfway(
     assert case["subject"] == "machine:server-a"
 
 
+@pytest.mark.parametrize("event", ["lost", "differ"])
+def test_a_notice_that_goes_out_twice_opens_no_closed_case(world: World, event: str) -> None:
+    """The watch can stop after it told something and before it wrote that down."""
+    name = {"lost": "system.order.lost", "differ": "system.orders.differ"}[event]
+    kind = {"lost": "system.order_lost", "differ": "system.orders_differ"}[event]
+    first = {"machine": "server-a", "id": "o_1", "numbers": "1", "unknown": 1}
+    second = {**first, "id": "o_2", "numbers": "2"}
+
+    def open_now() -> list[dict[str, Any]]:
+        found = world.client.get("/api/concierge/cases", headers=world.admin)
+        return [c for c in found.json()["cases"] if c["kind"] == kind]
+
+    for data in (first, second):
+        world.core.events.publish(name, "x", data)
+    (case,) = open_now()
+    closed = world.client.post(
+        f"/api/concierge/cases/{case['id']}/close", json={"note": "seen"}, headers=world.admin
+    )
+    assert closed.status_code == 200, closed.text
+    for data in (first, second):
+        world.core.events.publish(name, "x", data)
+    assert open_now() == []
+    # Another order is news.
+    world.core.events.publish(name, "x", {**first, "id": "o_3", "numbers": "3"})
+    assert len(open_now()) == 1
+
+
 def test_a_late_result_ends_the_notice_that_was_not_given_yet(world: World) -> None:
     world.ask()
     number = world.claimed()["number"]

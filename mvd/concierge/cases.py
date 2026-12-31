@@ -216,17 +216,22 @@ class Cases:
         text: dict[str, str] | None = None,
         data: Mapping[str, Any] | None = None,
         reopen: bool = True,
+        once: bool = False,
     ) -> str | None:
         """Open the case for ``kind`` and ``subject``, or add the signal to the open one.
         ``key`` names the catalogue text of the signal; ``text`` is an own text in NL and EN.
         With ``reopen`` false, a case someone closed by hand stays closed (None) until the
-        signal says something else than it did then."""
+        signal says something else than it did then. With ``once``, what the latest case, open
+        or closed, has already is not told again: for something that happened one time and may
+        be published twice (a restart just before it was marked as told)."""
         if not _SUBJECT.fullmatch(subject):
             raise CaseError("subject")
         body: dict[str, Any] = {"key": key, "data": _plain(data or {})}
         if text:
             body["text"] = text
         with self._store.unit() as conn:
+            if once and self._heard(conn, (kind, subject), body):
+                return None
             row = conn.execute(
                 _OPEN_CASE,
                 (kind, subject),
@@ -989,6 +994,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
                 f"machine:{machine}",
                 key="case.signal.order_lost",
                 data={k: event.data.get(k) for k in ("id", "action", "role")},
+                once=True,
             )
 
     # No clear either: a next comparison that is good says nothing about this one.
@@ -1000,6 +1006,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
                 f"machine:{machine}",
                 key="case.signal.orders_differ",
                 data={k: event.data.get(k) for k in ("unknown", "missing", "unchecked", "numbers")},
+                once=True,
             )
 
     def orders_not_compared(event: Event) -> None:
