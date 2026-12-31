@@ -259,7 +259,11 @@ class Roles:
                 raise RoleError(f"the name {FIXED} belongs to one role and stays")
             for wanted in filter(None, (name, alias)):
                 self._check_free(conn, wanted, role.id)
-                if wanted not in (role.name, role.alias):
+                # What this role is or was called stays its own, also when it is double.
+                once = conn.execute(
+                    "SELECT 1 FROM role_past_name WHERE role = ? AND name = ?", (role.id, wanted)
+                ).fetchone()
+                if wanted not in (role.name, role.alias) and once is None:
                     self._check_nobody(wanted)
             if name != role.name:
                 conn.execute(

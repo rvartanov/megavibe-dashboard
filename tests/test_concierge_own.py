@@ -67,7 +67,7 @@ def test_the_role_is_made_later_when_the_start_did_not(
 
 
 def test_an_agent_with_rights_of_its_own_is_left_alone(core: Core, maintainer: Principal) -> None:
-    other = core.identities.add("concierge", Kind.AGENT)
+    other = core.identities.add("concierge", Kind.AGENT, beside_role=True)
     core.permissions.grant(other, by=maintainer, bootstrap=True, pattern="tasks.*")
     _choose(core)
     runner.run_once(core)
@@ -84,7 +84,7 @@ def test_an_agent_that_was_stopped_by_hand_stays_stopped(
     core: Core, maintainer: Principal, how: str
 ) -> None:
     role = core.roles.create_role("concierge", by=maintainer)
-    left = core.identities.add("concierge", Kind.AGENT)
+    left = core.identities.add("concierge", Kind.AGENT, beside_role=True)
     assignment = core.roles.assign(role.id, by=maintainer, principal=left)
     if how == "paused":
         core.identities.set_active(left.id, False)
@@ -101,7 +101,7 @@ def test_an_agent_that_was_stopped_by_hand_stays_stopped(
 def test_an_agent_with_more_than_its_name_is_left_alone(
     core: Core, maintainer: Principal, more: str
 ) -> None:
-    other = core.identities.add("concierge", Kind.AGENT)
+    other = core.identities.add("concierge", Kind.AGENT, beside_role=True)
     if more == "group":
         group = core.roles.create_group("team", by=maintainer)
         core.roles.add_member(group.id, other, by=maintainer)
@@ -162,7 +162,7 @@ def test_a_role_made_by_hand_gets_the_same(core: Core, maintainer: Principal) ->
     role = core.roles.create_role("concierge", by=maintainer)
     for template, mode in BEFORE:
         core.permissions.grant_holder(role.holder, by=maintainer, role=template, mode=mode)
-    left = core.identities.add("concierge", Kind.AGENT, created_by=maintainer.id)
+    left = core.identities.add("concierge", Kind.AGENT, created_by=maintainer.id, beside_role=True)
     runner.begin(core)
     held = _grants(core)
     assert [g for g in ALL if g not in held] == []
@@ -189,7 +189,7 @@ def test_nobody_else_gets_more_by_an_update(core: Core, maintainer: Principal, w
     role = core.roles.create_role("concierge", by=maintainer)
     core.permissions.grant_holder(role.holder, by=maintainer, role="concierge-keeper")
     kind = Kind.PERSON if who in ("person", "paused") else Kind.AGENT
-    other = core.identities.add("concierge", kind)
+    other = core.identities.add("concierge", kind, beside_role=True)
     core.roles.assign(role.id, by=maintainer, principal=other)
     if kind is Kind.AGENT:
         core.identities.issue_token(other.id, "outside")

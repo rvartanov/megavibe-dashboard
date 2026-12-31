@@ -11,6 +11,7 @@ import pytest
 
 from mvd.app import build_core
 from mvd.cli import main
+from mvd.core import removal
 from mvd.core.context import Core
 from mvd.core.identity import (
     Kind,
@@ -21,7 +22,6 @@ from mvd.core.identity import (
     live_assignment,
 )
 from mvd.core.roles import Role, RoleError
-from mvd.core.storage import utc_now
 
 
 @pytest.fixture
@@ -129,7 +129,7 @@ def test_the_command_line_renames_and_sorts(
     tmp_path: Path, core: Core, admin: Principal, capsys: pytest.CaptureFixture[str]
 ) -> None:
     role = core.roles.create_role("agent-x", by=admin)
-    core.identities.add("agent-x", Kind.AGENT)
+    core.identities.add("agent-x", Kind.AGENT, beside_role=True)
     core.roles.connect(role.id, "agent-x-one", by=admin, days=5)
     base = ["--data", str(tmp_path), "--admin", "person-a"]
     call = ["operator", "role", *base, "--name", "agent-x", "--rename", "devops"]
@@ -222,8 +222,8 @@ def test_a_new_name_is_used_once_over_roles_and_everybody(core: Core, admin: Pri
         core.roles.set_display_name(role.id, "Agent A", by=admin)
     assert core.roles.free_name("wiki") == "wiki-2"
     # The log still names who was removed.
-    with core.store.transaction() as conn:
-        conn.execute("UPDATE principal SET removed_at = ? WHERE id = ?", (utc_now(), agent.id))
+    core.identities.set_active(agent.id, False)
+    removal.remove(core, agent.id, admin)
     with pytest.raises(RoleError):
         core.roles.create_role("agent-a", by=admin)
 
@@ -236,7 +236,6 @@ def test_a_name_that_was_double_keeps_working(core: Core, admin: Principal) -> N
     assert core.identities.set_display_name(agent.id, None) is None
     assignment = core.roles.assign(role.id, by=admin, principal=agent)
     assert assignment.principal == agent.id
-    # One of the two gets another name, and the name does not come back.
+    # One of the two gets another name. The old one stays the role's own, also as its alias.
     _rename(core, role, admin, "keeper")
-    with pytest.raises(RoleError):
-        _rename(core, role, admin, "wiki")
+    assert _rename(core, role, admin, "keeper", "wiki").alias == "wiki"
