@@ -85,6 +85,7 @@ try {
   await page.locator("details:has(form[data-connect]) > summary").first().click();
   await page.locator("form[data-connect] input[name=name]").fill("agent-a");
   await page.locator("form[data-connect] input[name=sort][value=ai]").check();
+  await page.locator("form[data-connect] select[name=role]").selectOption({ index: 1 });
   await page.locator("form[data-connect] button[type=submit]").click();
   const once = page.locator("[data-once]");
   await once.waitFor();

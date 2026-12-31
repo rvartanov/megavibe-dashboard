@@ -424,11 +424,13 @@ class Roles:
                 if {group.id, *umbrellas} & set(self._groups_of(by)):
                     raise RoleError("nobody widens a group they are in")
                 self._check_covers(by, [group.id, *umbrellas])
+                guard = self._permissions.address_guard(conn)
                 conn.execute(
                     "INSERT INTO group_member (grp, principal, added_by, added_at)"
                     " VALUES (?, ?, ?, ?)",
                     (group.id, member.id, by.actor, utc_now()),
                 )
+                guard()
         except sqlite3.IntegrityError:
             raise RoleError("already a member, or unknown principal") from None
 
@@ -464,11 +466,13 @@ class Roles:
                     if found is not None:
                         self._check_giver(by, found)
                 self._check_covers(by, [umbrella.id])
+                guard = self._permissions.address_guard(conn)
                 conn.execute(
                     "INSERT INTO umbrella_member (umbrella, grp, added_by, added_at)"
                     " VALUES (?, ?, ?, ?)",
                     (umbrella.id, group.id, by.actor, utc_now()),
                 )
+                guard()
         except sqlite3.IntegrityError:
             raise RoleError("the group is already under this umbrella") from None
 
@@ -541,6 +545,7 @@ class Roles:
             ends_at.astimezone(UTC).isoformat(timespec="seconds") if ends_at else None,
             None,
         )
+        guard = self._permissions.address_guard(conn)
         conn.execute(
             "INSERT INTO assignment (id, role, principal, grp, created_by, created_at,"
             " ends_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -554,6 +559,7 @@ class Roles:
                 assignment.ends_at,
             ),
         )
+        guard()
         given.record(conn, assignment.id)
         return assignment
 
@@ -615,6 +621,8 @@ class Roles:
             given.record(conn, assignment.id)
             if via is None:
                 return entity, assignment, None
+            if via == "url":
+                self._permissions.check_address(entity.id)
             try:
                 _, token = self._identities.issue_token(
                     entity.id, f"connection {role.name}", days, assignment=assignment.id, via=via

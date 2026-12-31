@@ -107,17 +107,26 @@ class NewAssignment(BaseModel):
     ends_at: datetime | None = None
 
 
+ADDRESS_DAYS = 30
+
+
 class NewConnection(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     via: Literal["bearer", "url"] = "bearer"
     sort: Sort | None = None
-    days: int = Field(default=DEFAULT_TOKEN_DAYS, ge=1, le=MAX_TOKEN_DAYS)
+    # Not said: 90 for a key, 30 for a secret address (ADR 0028 decision 9).
+    days: int | None = Field(default=None, ge=1, le=MAX_TOKEN_DAYS)
 
 
 class Renewal(BaseModel):
-    days: int = Field(default=DEFAULT_TOKEN_DAYS, ge=1, le=MAX_TOKEN_DAYS)
+    days: int | None = Field(default=None, ge=1, le=MAX_TOKEN_DAYS)
     # How long the old key keeps working, so the service can switch without a gap.
     grace_hours: int = Field(default=24, ge=0, le=24 * 7)
+
+
+def lifetime(days: int | None, via: str) -> int:
+    """How long a new key or secret address lasts when nobody said it."""
+    return days or (ADDRESS_DAYS if via == "url" else DEFAULT_TOKEN_DAYS)
 
 
 def credential(token: str, via: str) -> dict[str, str]:
@@ -149,6 +158,8 @@ def _role_json(core: Core, role: Role, *, told: bool = False) -> dict[str, Any]:
         "description": role.description,
         **({"briefing": role.briefing} if told else {}),
         "active": role.active,
+        # Not for a secret address (ADR 0028 decision 9).
+        "risky": any(map(core.permissions.risky, core.permissions.holder_grants(role.holder))),
         "grants": [
             g.__dict__ | {"holder": None} for g in core.permissions.holder_grants(role.holder)
         ],
@@ -471,9 +482,14 @@ def routes(api: APIRouter, core: Core) -> None:
             current = core.identities.renewable_token(found.id)
             if current is None:
                 raise RoleError("this connection has no valid key to renew: connect it again")
+            via = core.identities.token_via(current)
+            if via == "url" and found.principal is not None:
+                core.permissions.check_address(found.principal)
             try:
                 new_id, token, _ = core.identities.rotate_token(
-                    current, grace=timedelta(hours=body.grace_hours), days=body.days
+                    current,
+                    grace=timedelta(hours=body.grace_hours),
+                    days=lifetime(body.days, via),
                 )
             except IdentityError as exc:
                 raise RoleError(str(exc)) from None
@@ -497,13 +513,14 @@ def routes(api: APIRouter, core: Core) -> None:
         """Connect an AI service as this role, after a strong sign-in; the credential is
         shown once."""
         require_strong(request, who, MANAGE, f"role:{role_id} connect")
+        days = lifetime(body.days, body.via)
 
         def run() -> tuple[Principal, Any, str | None]:
             return core.roles.connect(
                 role_of(role_id).id,
                 body.name,
                 by=who,
-                days=body.days,
+                days=days,
                 via=body.via,
                 sort=body.sort,
             )
@@ -514,7 +531,7 @@ def routes(api: APIRouter, core: Core) -> None:
             MANAGE,
             checked(run),
             scope=f"role:{role_id}",
-            detail=f"connect name={body.name} via={body.via} days={body.days}",
+            detail=f"connect name={body.name} via={body.via} days={days}",
             outcome_detail=lambda r: f"principal={r[0].id} assignment={r[1].id}",
         )
         return {

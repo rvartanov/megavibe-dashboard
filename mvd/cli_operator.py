@@ -580,6 +580,7 @@ def _renew(args: argparse.Namespace, lang: str) -> int:
         from datetime import timedelta
 
         from mvd.core.identity import MAX_TOKEN_DAYS, IdentityError, Kind
+        from mvd.core.permissions import GrantError
         from mvd.core.roles import RoleError
 
         if not 1 <= args.days <= MAX_TOKEN_DAYS:
@@ -611,6 +612,8 @@ def _renew(args: argparse.Namespace, lang: str) -> int:
                     # role's grants and does not fill it.
                     core.roles.check_credential(role.id, by=admin, assignment_id=assignment.id)
                     if current is not None:
+                        if core.identities.token_via(current) == "url":
+                            core.permissions.check_address(agent.id)
                         new_id, token, _ = core.identities.rotate_token(
                             current, grace=timedelta(hours=args.grace_hours), days=args.days
                         )
@@ -621,7 +624,7 @@ def _renew(args: argparse.Namespace, lang: str) -> int:
                             args.days,
                             assignment=assignment.id,
                         )
-                except (IdentityError, RoleError) as exc:
+                except (IdentityError, RoleError, GrantError) as exc:
                     raise ValueError(str(exc)) from None
                 # Inside the transaction: if the file cannot be written, nothing is kept.
                 write(token)

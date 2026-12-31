@@ -112,7 +112,9 @@ itself. The agent keeps its role, for when you connect it again.
 
 For a service that cannot sign in that way: Who › Connect an AI or program › "Use a key". Give
 the service a name and a role, and choose what it accepts: the address and a key (sent as
-`Authorization: Bearer`), or one secret address. MVD shows the key or the address once; it
+`Authorization: Bearer`), or one secret address. An address is the key itself, so choose it only
+for a service that takes nothing else: it lasts 30 days unless you say otherwise and a year at
+most, and it never goes together with a risky right. MVD shows the key or the address once; it
 stays on the page until you say you saved it. Under the key the box has what each place asks for,
 ready to copy:
 
