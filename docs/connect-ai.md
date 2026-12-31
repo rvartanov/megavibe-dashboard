@@ -98,7 +98,8 @@ is in its role, not in a scope. MVD logs which other scopes a service asked for,
 without a word when they do not get one.
 `GET /api/core/oauth/connections` lists the open connections (service, agent, role, end; never
 a token) and `DELETE /api/core/oauth/connections/{id}` ends one, with `core.token.revoke`: its
-keys stop at once and its role ends, as when the service disconnects itself.
+keys stop at once, with the work it had asked of a machine, as when the service disconnects
+itself. The agent keeps its role, for when you connect it again.
 
 **When MVD refuses**, the page says why, next to the button:
 
