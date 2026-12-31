@@ -923,6 +923,7 @@ class OAuth:
             assignment=str(row[1]),
             role=role[1],
             roles=acting_roles(conn, principal, role[1]),
+            adds=True,
             token=grant_id,
         )
 

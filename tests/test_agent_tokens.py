@@ -341,3 +341,57 @@ def test_introspection_counts_only_the_token_s_own_role(core: Core, client: Test
     for grant in core.permissions.holder_grants(role.holder):
         core.permissions.revoke(grant.id, by=_admin(core))
     assert _introspect(client, service, access).json() == {"active": False}
+
+
+def test_a_token_never_leans_on_a_role_it_does_not_name(core: Core, client: TestClient) -> None:
+    service = _service(core, client)
+    token = _role_token(core)
+    _allow(core, "director", "service:svc")
+    agent = core.identities.by_name("agent-a")
+    assert agent is not None
+    plain = core.identities.issue_token(agent.id, "plain")[1]
+    assert core.permissions.allowed(agent, "core.service.use", "service:svc")
+    assert _ask(client, plain, "service:svc").json()["error"] == "invalid_target"
+    # With a right of its own it does, for as long as it has that.
+    own = core.permissions.grant(
+        agent, by=_admin(core), bootstrap=True, pattern="core.service.use", scope="service:svc"
+    )
+    access = _ask(client, plain, "service:svc").json()["access_token"]
+    assert _introspect(client, service, access).json()["active"] is True
+    core.permissions.revoke(own.id)
+    assert _introspect(client, service, access).json() == {"active": False}
+    # And a stricter single right counts for the key with the role.
+    stricter = core.permissions.grant(
+        agent,
+        by=_admin(core),
+        bootstrap=True,
+        pattern="core.service.use",
+        scope="service:svc",
+        mode="report",
+    )
+    told = len(core.approvals.reports())
+    assert "access_token" in _ask(client, token, "service:svc").json()
+    assert len(core.approvals.reports()) == told + 1
+    core.permissions.set_mode(stricter.id, "approve", by=_admin(core))
+    assert _ask(client, token, "service:svc").json()["error"] == "invalid_target"
+
+
+def test_a_role_that_asks_first_also_stops_an_earlier_token(core: Core, client: TestClient) -> None:
+    """Of an agent that came in without a role, with a free right of its own."""
+    svc = _service(core, client)
+    admin = _admin(core)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    scope = "service:svc"
+    core.permissions.grant(agent, by=admin, bootstrap=True, pattern="core.service.use", scope=scope)
+    _, key = core.identities.issue_token(agent.id, "plain", 1)
+    token = _ask(client, key, scope).json()["access_token"]
+    assert _introspect(client, svc, token).json()["active"] is True
+    role = core.roles.create_role("strict", by=admin)
+    core.permissions.grant_holder(
+        role.holder, by=admin, pattern="core.service.use", scope=scope, mode="approve"
+    )
+    given = core.roles.assign(role.id, by=admin, principal=agent)
+    assert _ask(client, key, scope).status_code == 400
+    assert _introspect(client, svc, token).json() == {"active": False}
+    assert core.roles.end_assignment(given.id, by=admin)
+    assert _introspect(client, svc, token).json()["active"] is True

@@ -268,6 +268,17 @@ SCHEMA = Schema(
                 "ALTER TABLE principal ADD COLUMN sort TEXT CHECK (sort IN ('ai', 'program'))",
             ),
         ),
+        Migration(
+            12,
+            "roles that count beside single rights",
+            (
+                # 1: the role also counts for whoever signs in without a role (ADR 0028 decision
+                # 3). What was given before this stays as it was (decision 22): 0, until a yes.
+                "ALTER TABLE assignment ADD COLUMN adds_up INTEGER NOT NULL DEFAULT 1"
+                " CHECK (adds_up IN (0, 1))",
+                "UPDATE assignment SET adds_up = 0",
+            ),
+        ),
     ),
 )
 
@@ -350,6 +361,10 @@ class Principal:
     # Actions that wait for a person's approval for this principal, whatever mode its grants give
     # (ADR 0023 decision 5: what the Concierge starts by itself). It never adds a right.
     asks: frozenset[str] = frozenset()
+    # Acting as a role, whether its single rights count as well (ADR 0028 decision 3). Only a
+    # sign-in sets it. Everything that narrows somebody to a role leaves it out, so a decision or
+    # a signed token that rests on one role never leans on more.
+    adds: bool = False
 
     @property
     def actor(self) -> str:
@@ -471,14 +486,17 @@ def _not_past(value: object) -> bool:
     return when.tzinfo is not None and when > datetime.now(UTC)
 
 
-def direct_roles(conn: sqlite3.Connection, principal_id: str) -> list[tuple[str, str, str]]:
+def direct_roles(
+    conn: sqlite3.Connection, principal_id: str, *, adding: bool = False
+) -> list[tuple[str, str, str]]:
     """``(assignment_id, role_id, role_name)`` of every live assignment that gives the
-    principal a role directly (not through a group), oldest first."""
+    principal a role directly (not through a group), oldest first. ``adding``: only those that
+    also count without acting as a role."""
     rows = conn.execute(
         "SELECT a.id, r.id, r.name, a.ends_at FROM assignment a JOIN role r ON r.id = a.role"
-        " WHERE a.principal = ? AND a.ended_at IS NULL AND r.active = 1"
+        " WHERE a.principal = ? AND a.ended_at IS NULL AND r.active = 1 AND a.adds_up >= ?"
         " ORDER BY a.created_at, a.id",
-        (principal_id,),
+        (principal_id, int(adding)),
     ).fetchall()
     return [(str(r[0]), str(r[1]), str(r[2])) for r in rows if _not_past(r[3])]
 
@@ -1084,5 +1102,6 @@ def _live(
             assignment=str(row[10]),
             role=role[1],
             roles=acting_roles(conn, principal, role[1]),
+            adds=True,
         )
     return (token_id, principal)

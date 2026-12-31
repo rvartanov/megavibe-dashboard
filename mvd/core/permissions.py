@@ -247,6 +247,17 @@ SCHEMA = Schema(
                 "UPDATE proposal SET notified_at = created_at",
             ),
         ),
+        Migration(
+            11,
+            "single rights that count beside roles",
+            (
+                # 1: the right also counts for whoever signs in with a role (ADR 0028 decision 3).
+                # What was given before this stays as it was (decision 22): 0, until a yes.
+                "ALTER TABLE grant_entry ADD COLUMN adds_up INTEGER NOT NULL DEFAULT 1"
+                " CHECK (adds_up IN (0, 1))",
+                "UPDATE grant_entry SET adds_up = 0",
+            ),
+        ),
     ),
 )
 
@@ -328,7 +339,7 @@ NO = Answer(None)
 
 # Raise this with every change to how rights are counted (what :meth:`Permissions.answers` says for
 # the same grants): ``mvd rights compare`` then knows that two lists were made by other rules.
-COUNTING = 1
+COUNTING = 2
 
 
 class GrantError(ValueError):
@@ -387,6 +398,17 @@ def _grant_covers(grant: Grant | HolderGrant, scope: str | None) -> bool:
     return _scope_covers(grant.scope, scope) and not any(
         _scope_covers(x, scope) for x in grant.excluded
     )
+
+
+def _narrower(one: Grant | HolderGrant, other: Grant | HolderGrant) -> str | None:
+    """The scope of the narrower of two grants, one of which lies inside the other."""
+    return other.scope if _scope_covers(one.scope, other.scope) else one.scope
+
+
+def _outer(scope: str | None, *grants: Grant | HolderGrant) -> tuple[str, ...]:
+    """The exceptions of these grants inside ``scope``, without one that lies in another."""
+    cut = {x for g in grants for x in g.excluded if x != scope and _scope_covers(scope, x)}
+    return tuple(sorted(x for x in cut if not any(y != x and _scope_covers(y, x) for y in cut)))
 
 
 def _grant_holds_within(
@@ -920,10 +942,12 @@ class Permissions:
     def effective_grants(self, principal: Principal) -> list[Grant | HolderGrant]:
         """The grants a principal acts with right now.
 
-        Acting as a role: that role's grants while the assignment is live, together with
-        those of every other role the principal fills directly right now (plan step 0c),
-        never its own grants or its groups'.
-        Acting as itself: its own grants and those of its groups.
+        Everything it was given adds up (ADR 0028 decision 3).
+        Signed in with a role: that role's grants while the assignment is live, those of every
+        other role the principal fills directly right now (plan step 0c), and its own grants,
+        never its groups'. Narrowed to a role (``adds`` is not set): the role's alone.
+        Acting as itself: its own grants, those of its groups and those of its roles.
+        What was given before rights added up counts only as it did then (``adds_up``).
         """
         if principal.assignment is not None:
             with self._store.reading() as conn:
@@ -940,12 +964,17 @@ class Permissions:
             acting: list[Grant | HolderGrant] = []
             for role_id in dict.fromkeys(role_ids):
                 acting.extend(self.holder_grants(Holder("role", role_id)))
+            if principal.adds:
+                acting.extend(self.grants_of(principal.id, adding=True))
             return acting
         found: list[Grant | HolderGrant] = list(self.grants(principal))
         with self._store.reading() as conn:
             groups = principal_groups(conn, principal.id)
+            roles = direct_roles(conn, principal.id, adding=True)
         for group in groups:
             found.extend(self.holder_grants(Holder("group", group)))
+        for role in dict.fromkeys(r for _, r, _ in roles):
+            found.extend(self.holder_grants(Holder("role", role)))
         return found
 
     def first_administrator(self) -> str | None:
@@ -963,12 +992,14 @@ class Permissions:
     def grants(self, principal: Principal) -> list[Grant]:
         return self.grants_of(principal.id)
 
-    def grants_of(self, principal_id: str) -> list[Grant]:
+    def grants_of(self, principal_id: str, *, adding: bool = False) -> list[Grant]:
+        """Somebody's single rights; with ``adding`` only those that also count for whoever
+        signs in with a role."""
         with self._store.reading() as conn:
             rows = conn.execute(
                 "SELECT id, principal, role, pattern, scope, mode, excluded FROM grant_entry"
-                " WHERE principal = ? ORDER BY granted_at, id",
-                (principal_id,),
+                " WHERE principal = ? AND adds_up >= ? ORDER BY granted_at, id",
+                (principal_id, int(adding)),
             ).fetchall()
         return [
             Grant(str(r[0]), str(r[1]), r[2], r[3], r[4], Mode(str(r[5])), _decode_excluded(r[6]))
@@ -991,6 +1022,37 @@ class Permissions:
         if not modes:
             return None
         return Mode.FREE if registered.risk is Risk.READ else strictest(modes)
+
+    def loosened(
+        self, gone: Iterable[HolderGrant], left: Iterable[Grant | HolderGrant]
+    ) -> list[Grant]:
+        """What ``gone`` holds back, as the free rights it takes to give that: each action, at the
+        places where a looser one of ``left`` decides without it, because the strictest mode
+        wins. Another strict one in ``left`` changes nothing: it may not count on every way in."""
+        rest = list(left)
+        return list(
+            dict.fromkeys(
+                Grant("", "", None, a.name, both, Mode.FREE, _outer(both, strict, other))
+                for strict in gone
+                for other in rest
+                if self._holds_back(strict, other)
+                for both in (_narrower(strict, other),)
+                for a in self._actions
+                if a.risk is not Risk.READ and self.gives(strict, a) and self.gives(other, a)
+            )
+        )
+
+    def _holds_back(self, strict: HolderGrant, other: Grant | HolderGrant) -> bool:
+        if _STRICTNESS[strict.mode] <= _STRICTNESS[other.mode]:
+            return False
+        # Where both could reach: the narrower of the two, unless one makes an exception of it.
+        both = _narrower(strict, other)
+        if not (_grant_covers(strict, both) and _grant_covers(other, both)):
+            return False
+        return any(
+            a.risk is not Risk.READ and self.gives(strict, a) and self.gives(other, a)
+            for a in self._actions
+        )
 
     def within_limit(self, limit: Restriction, action: str, scope: str | None) -> bool:
         """Whether the limit of a token leaves ``action`` on ``scope`` open."""
@@ -1045,8 +1107,15 @@ class Permissions:
 
             return both
 
+        aside: list[Grant | HolderGrant] | None = None
+
+        def covering(
+            grants: Iterable[Grant | HolderGrant], action: Action, scope: str | None
+        ) -> tuple[Grant | HolderGrant, ...]:
+            return tuple(g for g in grants if _grant_covers(g, scope) and self.gives(g, action))
+
         def one(action: str, scope: str | None) -> Answer:
-            nonlocal held
+            nonlocal held, aside
             if not principal.active:
                 return NO
             try:
@@ -1058,15 +1127,31 @@ class Permissions:
                 return NO
             if held is None:
                 held = self.effective_grants(principal)
-            because = tuple(
-                grant
-                for grant in held
-                if _grant_covers(grant, scope) and self.gives(grant, registered)
-            )
+            because = covering(held, registered, scope)
             mode = _mode(principal, registered, because)
-            return NO if mode is None else Answer(mode, because)
+            if mode is None:
+                return NO
+            if registered.risk is not Risk.READ and mode is not Mode.APPROVE:
+                if aside is None:
+                    aside = self._set_aside(principal)
+                mode = strictest([mode, *(g.mode for g in covering(aside, registered, scope))])
+            return Answer(mode, because)
 
         return one
+
+    def _set_aside(self, principal: Principal) -> list[Grant | HolderGrant]:
+        """What the roles give that somebody also fills but does not act in here. It adds nothing,
+        but its stricter mode counts: with the single rights along (``adds``), acting in one role
+        would otherwise be freer than the key of the same agent."""
+        if principal.assignment is None or not principal.adds:
+            return []
+        with self._store.reading() as conn:
+            others = [
+                role
+                for _, role, name in direct_roles(conn, principal.id)
+                if name not in principal.roles and name != principal.role
+            ]
+        return [g for role in others for g in self.holder_grants(Holder("role", role))]
 
     def holder_allowed(self, holder: Holder, action: str, scope: str | None = None) -> bool:
         """Whether an active role, or a group (with the umbrella groups over it), holds
@@ -1178,6 +1263,12 @@ class Permissions:
         ]
 
 
+def by_itself(because: Iterable[Grant | HolderGrant]) -> bool:
+    """Whether at least one of these grants is not through a role: what came through a role is
+    not decided with or handed on (ADR 0028 decision 5)."""
+    return any(isinstance(g, Grant) or g.holder.kind == "group" for g in because)
+
+
 def _mode(
     principal: Principal, registered: Action, because: tuple[Grant | HolderGrant, ...]
 ) -> Mode | None:
@@ -1196,13 +1287,17 @@ def _mode(
         if found is Mode.APPROVE or registered.name in principal.asks:
             # What the person may only do after an approval is outside any order.
             return None
+        if registered.person_decides and not by_itself(because):
+            return None  # the person has it through a role, and needs an approval as well
         return strictest([found, Mode.REPORT])
     if registered.risk is Risk.READ:
         return Mode.FREE
     if registered.name in principal.asks:
         return Mode.APPROVE
     if registered.person_decides and (
-        principal.kind is not Kind.PERSON or principal.assignment is not None
+        principal.kind is not Kind.PERSON
+        or principal.assignment is not None
+        or not by_itself(because)
     ):
         return Mode.APPROVE
     if principal.via is not None and (registered.risk is Risk.RISKY or registered.person_decides):

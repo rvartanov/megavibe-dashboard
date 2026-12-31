@@ -803,7 +803,9 @@ class Orders:
         if limit is not None:
             patterns, limit_scope = json.loads(limit)
             who = replace(who, restriction=Restriction(tuple(patterns), limit_scope))
-        who = replace(who, assignment=order["assignment"], role=live[1], roles=still)
+        # Its single rights count along: one that got stricter since stops it (the role itself
+        # still has to give the right, below).
+        who = replace(who, assignment=order["assignment"], role=live[1], roles=still, adds=True)
         if order.get("within") is not None:
             for_whom = self._core.all_of(json.loads(order["within"]))
             if for_whom is None:

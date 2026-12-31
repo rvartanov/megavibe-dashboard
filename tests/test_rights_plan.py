@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from older import as_before
 from test_rights_list import EN, READ, WRITE, _admin, _files
 
 from mvd import cli
@@ -100,6 +101,7 @@ def test_what_sleeps_through_a_group_or_without_a_key(core: Core) -> None:
     inside = core.identities.add("agent-b", Kind.AGENT)
     core.roles.assign(role.id, by=admin, principal=inside)
     core.permissions.grant(inside, by=admin, pattern=WRITE)
+    as_before(core.store)
     plan = _plan(core)
     assert [x["action"] for x in plan["asleep_groups", "agent-a"].lines] == [WRITE]
     assert [x["action"] for x in plan["asleep_roles", "agent-a"].lines] == [READ]
@@ -117,6 +119,7 @@ def test_what_a_person_decides_asks_first_through_a_role(core: Core) -> None:
     core.permissions.grant_holder(role.holder, by=admin, pattern="core.role.manage")
     who = core.identities.add("person-b", Kind.PERSON)
     core.roles.assign(role.id, by=admin, principal=who)
+    as_before(core.store)
     [line] = _plan(core)["asleep_roles", "person-b"].lines
     assert (line["before"], line["after"]) == ("no", "approve")
 
@@ -180,6 +183,7 @@ def test_what_sleeps_and_what_a_yes_would_open(core: Core) -> None:
     core.permissions.grant(agent, by=admin, pattern=WRITE, scope="board:a")
     # Adding up also makes something stricter.
     core.permissions.grant(agent, by=admin, pattern="docs.page.write", mode=Mode.APPROVE)
+    as_before(core.store)
     item = _plan(core)["asleep_rights", "agent-a"]
     assert item.asks
     assert sorted((x["action"], x["place"], x["before"], x["after"]) for x in item.lines) == [
@@ -191,10 +195,12 @@ def test_what_sleeps_and_what_a_yes_would_open(core: Core) -> None:
     core.permissions.grant(other, by=admin, pattern="docs.page.write")
     core.identities.issue_token(other.id, "key")
     core.roles.assign(role.id, by=admin, principal=other)
+    as_before(core.store)
     assert _plan(core)["asleep_same", "agent-b"].values == {"source": "roles"}
     # The limit of a key holds then too.
     third, _, _ = core.roles.connect(role.id, "agent-c", by=admin, days=1)
     core.permissions.grant(third, by=admin, pattern=WRITE)
+    as_before(core.store)
     with core.store.transaction() as conn:
         conn.execute("UPDATE token SET patterns = '[\"docs.*\"]' WHERE principal = ?", (third.id,))
     assert _plan(core)["asleep_same", "agent-c"].values == {"source": "rights"}
@@ -246,6 +252,7 @@ def test_the_command_only_reads_and_writes_text(
     role = core.roles.create_role("agent-a", by=admin)
     agent, _, token = core.roles.connect(role.id, "agent-b", by=admin, days=1)
     core.permissions.grant(agent, by=admin, pattern=WRITE)
+    as_before(core.store)
     core.roles.create_group("group-a", by=admin)
     core.identities.issue_token(agent.id, "made\n## up")
     core.store.close()

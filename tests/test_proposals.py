@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from older import as_before
 from strong import make_strong, strong_headers
 
 from mvd.app import build_core, create_app
@@ -193,6 +194,23 @@ def test_only_a_person_approves_a_risky_action(core: Core, kind: Kind) -> None:
         core.proposals.decide(filed, decider, "approve")
     assert core.proposals.decide(filed, decider, "escalate").status == "escalated"
     assert core.proposals.decide(filed, admin, "approve").status == "approved"
+
+
+def test_a_right_through_a_role_neither_shows_nor_refuses_a_proposal(core: Core) -> None:
+    admin, _ = _admin(core)
+    person = core.identities.add("person-b", Kind.PERSON)
+    role = core.roles.create_role("manages-people", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.principal.manage")
+    core.roles.assign(role.id, by=admin, principal=person)
+    agent, _ = _agent(core)
+    context = RequestContext("a" * 64, "POST /made-up", body=b"{}")
+    filed = core.proposals.file(agent, "core.principal.manage", None, context)
+    assert filed is not None
+    assert core.permissions.mode(person, "core.principal.manage") is Mode.FREE
+    for decision in ("reject", "answer", "approve"):
+        with pytest.raises(ProposalError):
+            core.proposals.decide(filed, person, decision, reason="no")
+    assert core.proposals.decide(filed, admin, "reject", reason="no").status == "rejected"
 
 
 def test_rejected_and_answered_proposals_never_run(core: Core) -> None:
@@ -440,7 +458,8 @@ def test_people_hear_of_what_the_concierge_may_not_decide(
     _concierge(core, admin)
     filler = core.identities.by_name("concierge-ai")
     assert filler is not None
-    # Its own proposal, over a key of its own without the role.
+    # Its own proposal, over a key of its own that does not have the role's rights.
+    as_before(core.store)
     own = core.identities.issue_token(filler.id, "own")[1]
     assert _propose(_client(core), own).status_code == 202
     assert _told(core, admin) == {"admin": 1}

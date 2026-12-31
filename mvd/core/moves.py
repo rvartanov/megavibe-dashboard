@@ -77,8 +77,17 @@ def reach(perms: Permissions, scope: str, actions: Sequence[str]) -> dict[str, d
     """Every holder that reaches ``scope`` with one of ``actions``, and in what mode: the
     strictest of its own grants that cover it. A disabled principal or role counts too,
     because it can be switched on again."""
+    return _reach(perms, _all_grants(perms), scope, actions)
+
+
+def _reach(
+    perms: Permissions,
+    everybody: Mapping[str, Sequence[Grant | HolderGrant]],
+    scope: str,
+    actions: Sequence[str],
+) -> dict[str, dict[str, Mode]]:
     found: dict[str, dict[str, Mode]] = {}
-    for key, grants in _all_grants(perms).items():
+    for key, grants in everybody.items():
         held = {a: mode for a in actions if (mode := perms.grants_mode(grants, a, scope))}
         if held:
             found[key] = held
@@ -97,6 +106,15 @@ def _all_grants(perms: Permissions) -> dict[str, list[Grant | HolderGrant]]:
         for i in ids:
             found[f"{kind}:{i}"] = list(perms.holder_grants(Holder(kind, str(i))))
     return found
+
+
+def _adding(perms: Permissions) -> dict[str, list[Grant | HolderGrant]]:
+    """The single rights that also count for who signs in with a role (ADR 0028 decision 22).
+    A move compares them apart: one that sleeps there must not wake up."""
+    with perms.store.reading() as conn:
+        people = conn.execute("SELECT DISTINCT principal FROM grant_entry WHERE adds_up = 1")
+        ids = [str(row[0]) for row in people.fetchall()]
+    return {f"principal:{p}": [*perms.grants_of(p, adding=True)] for p in ids}
 
 
 @dataclass(frozen=True)
@@ -211,6 +229,7 @@ def carry(
     store: Store = perms.store
     with store.unit() as conn:
         before = reach(perms, old, actions)
+        adding = _reach(perms, _adding(perms), old, actions)
         tokens = _tokens(conn)
         # A right on the object itself goes along with it.
         kept = 0
@@ -221,20 +240,40 @@ def carry(
             ).rowcount
         kept_out: tuple[str, ...] = ()
         if keep_out:
-            kept_out = _keep_out(perms, conn, new, actions, before)
-        now = reach(perms, new, actions)
-        for holder, held in before.items():
-            for action, mode in held.items():
-                at_new = now.get(holder, {}).get(action)
-                if at_new is None or stricter(mode, at_new):
-                    _give(conn, holder, action, new, mode, by)
-                    kept += 1
+            kept_out = _keep_out(perms, conn, new, actions, before, adding)
+        now = _reach(perms, _adding(perms), new, actions)
+        kept += _give_missing(conn, adding, now, new, by, adds=True)
+        kept += _give_missing(conn, before, reach(perms, new, actions), new, by, adds=False)
         kept += _keep_tokens(perms, conn, tokens, old, new, actions)
         after = reach(perms, new, actions)
-        changes = _changes(before, after) + _token_gains(perms, tokens, old, new, before, after)
+        changes = _changes(before, after)
+        told = {(c.holder, c.action): c for c in changes}
+        for change in _changes(adding, _reach(perms, _adding(perms), new, actions)):
+            said = told.get((change.holder, change.action))
+            if said is not None and said.before is not None and change.before is None:
+                # Without a role only the mode changes; signed in with one it is new.
+                changes[changes.index(said)] = change
+            # Stricter with a role alone takes nothing from anybody that was not said already.
+            elif said is None and (change.before is None or stricter(change.before, change.after)):
+                changes.append(change)
+        changes += _token_gains(perms, tokens, old, new, before, after)
         if any(c.holder not in accept for c in changes):
             raise Widens(changes)
         return Carried(kept, kept_out, tuple(changes))
+
+
+def _give_missing(
+    conn: sqlite3.Connection, before: Reach, now: Reach, new: str, by: str, *, adds: bool
+) -> int:
+    """What a holder had and does not have at ``new``, or looser there, as a right on it alone."""
+    count = 0
+    for holder, held in before.items():
+        for action, mode in held.items():
+            at_new = now.get(holder, {}).get(action)
+            if at_new is None or stricter(mode, at_new):
+                _give(conn, holder, action, new, mode, by, adds=adds)
+                count += 1
+    return count
 
 
 def _changes(before: Reach, after: Reach) -> list[Change]:
@@ -256,13 +295,15 @@ def _keep_out(
     new: str,
     actions: Sequence[str],
     before: Reach,
+    adding: Reach,
 ) -> tuple[str, ...]:
     """An exception for the object in every grant that would hand out more than before. What
     the same grant gave rightly comes back as a grant on the object alone."""
     done = []
+    adds = {grant.id for grants in _adding(perms).values() for grant in grants}
     for holder, grants in _all_grants(perms).items():
-        had = before.get(holder, {})
         for grant in grants:
+            had = (adding if grant.id in adds else before).get(holder, {})
             gives = [a for a in actions if perms.grants_mode([grant], a, new)]
             if all(a in had for a in gives):
                 continue
@@ -283,15 +324,22 @@ def _keep_out(
 
 
 def _give(
-    conn: sqlite3.Connection, holder: str, action: str, scope: str, mode: Mode, by: str
+    conn: sqlite3.Connection,
+    holder: str,
+    action: str,
+    scope: str,
+    mode: Mode,
+    by: str,
+    *,
+    adds: bool,
 ) -> None:
     kind, _, target = holder.partition(":")
     values = (action, scope, mode.value, f"move by {by}", utc_now(), target)
     if kind == "principal":
         conn.execute(
-            "INSERT INTO grant_entry (id, pattern, scope, mode, granted_by, granted_at, principal)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (grant := "g_" + secrets.token_hex(8), *values),
+            "INSERT INTO grant_entry (id, pattern, scope, mode, granted_by, granted_at, principal,"
+            " adds_up) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (grant := "g_" + secrets.token_hex(8), *values, int(adds)),
         )
     else:
         column = "role" if kind == "role" else "grp"

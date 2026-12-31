@@ -1,7 +1,9 @@
 # Connecting an AI service
 
 An AI service (a chat app, an agent platform) reaches MVD through the MCP server at `/mcp`.
-It acts as a role: it can do exactly what that role may do (ADR 0003 decision 9).
+It can do what its roles and its single rights give it, and nothing else. A single right from before
+those two added up does not count for a sign-in with a role; the page of the agent says so
+(ADR 0028 decisions 3 and 22).
 
 ## A key is enough
 

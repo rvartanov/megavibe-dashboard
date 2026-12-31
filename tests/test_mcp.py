@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from older import as_before
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
@@ -94,13 +95,18 @@ def test_the_tool_list_follows_the_grants(core: Core, client: TestClient) -> Non
     assert "monitoring_status" in _names(_rpc(client, token, "tools/list"))
 
 
-def test_a_role_token_sees_the_roles_tools_only(core: Core, client: TestClient) -> None:
+def test_a_role_token_sees_the_tools_of_what_counts(core: Core, client: TestClient) -> None:
     admin = _admin(core)
     agent, _ = _agent(core, admin, "core.audit.read")
     role = core.roles.create_role("watcher", by=admin)
     core.permissions.grant_holder(role.holder, by=admin, pattern="monitoring.status.read")
     assignment = core.roles.assign(role.id, by=admin, principal=agent)
     token = core.identities.issue_token(agent.id, "r", assignment=assignment.id)[1]
+    # The role and the single right of the agent itself add up (ADR 0028 decision 3).
+    names = _names(_rpc(client, token, "tools/list"))
+    assert {"monitoring_status", "core_audit_read"} <= names
+    # What it was given before that, sleeps: then only the tools of the role.
+    as_before(core.store)
     names = _names(_rpc(client, token, "tools/list"))
     assert "monitoring_status" in names
     assert "core_audit_read" not in names

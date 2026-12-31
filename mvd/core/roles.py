@@ -43,7 +43,7 @@ from mvd.core.identity import (
     principal_groups,
     same_name,
 )
-from mvd.core.permissions import Holder, Permissions
+from mvd.core.permissions import Grant, Holder, HolderGrant, Mode, Permissions
 from mvd.core.storage import Store, utc_now
 
 DESCRIPTION_LENGTH = 500
@@ -100,6 +100,23 @@ class Assignment:
     group: str | None
     ends_at: str | None
     ended_at: str | None
+
+
+def _sleeps(conn: sqlite3.Connection, assignment_id: str, who: Principal) -> bool:
+    """Whether a role somebody had before rights added up (ADR 0028 decision 22) does nothing:
+    it only counts for a way in that was made for a role, and they have others."""
+    adding, in_a_role, others = conn.execute(
+        "SELECT (SELECT adds_up FROM assignment WHERE id = ?1),"
+        " EXISTS (SELECT 1 FROM token WHERE principal = ?2 AND revoked_at IS NULL"
+        " AND assignment IS NOT NULL)"
+        " OR EXISTS (SELECT 1 FROM oauth_grant WHERE principal = ?2 AND revoked_at IS NULL"
+        " AND assignment <> ''),"
+        " EXISTS (SELECT 1 FROM token WHERE principal = ?2 AND revoked_at IS NULL)"
+        " OR EXISTS (SELECT 1 FROM oauth_grant WHERE principal = ?2 AND revoked_at IS NULL)",
+        (assignment_id, who.id),
+    ).fetchone()
+    # An agent without any way in may still work inside MVD, in its role.
+    return not adding and not in_a_role and (bool(others) or who.kind is Kind.PERSON)
 
 
 def _role(row: sqlite3.Row | tuple[object, ...]) -> Role:
@@ -366,6 +383,9 @@ class Roles:
                 if self._permissions.touches_stand_in(by, role.holder):
                     raise RoleError("a standing order never enables a role its agent fills")
                 self._check_holder(by, role.holder)
+            if role.active and not active:
+                for one in self.assignments(role.id):
+                    self._check_loosens(conn, by, one, role)
             conn.execute("UPDATE role SET active = ? WHERE id = ?", (int(active), role_id))
 
     # -- groups -----------------------------------------------------------
@@ -632,9 +652,15 @@ class Roles:
         return entity, assignment, token
 
     def end_assignment(self, assignment_id: str, *, by: Principal) -> bool:
-        """End an assignment: every token bound to it stops at its next request."""
+        """End an assignment: every token bound to it stops at its next request. A role can
+        also hold something back (ask an approval for what a single right gives freely): ending
+        it is then checked as removing such a right is (:meth:`Permissions.revoke`)."""
         self._check_authority(by)
-        with self._store.transaction() as conn:
+        with self._store.unit() as conn:
+            given = self.assignment(assignment_id)
+            role = self.role(given.role) if given is not None else None
+            if given is not None and role is not None:
+                self._check_loosens(conn, by, given, role)
             return (
                 conn.execute(
                     "UPDATE assignment SET ended_at = ? WHERE id = ? AND ended_at IS NULL",
@@ -713,8 +739,46 @@ class Roles:
             if self._permissions.touches_stand_in(by, holder):
                 raise RoleError("a standing order never hands out a role its agent fills")
             self._check_holder(by, holder)
+        if assignment_id is not None:
+            self._check_singles(by, assignment_id)
 
     # -- checks -----------------------------------------------------------
+
+    def _check_loosens(
+        self, conn: sqlite3.Connection, by: Principal, gone: Assignment, role: Role
+    ) -> None:
+        """Raise when somebody may do something more freely without this assignment and ``by``
+        may not give that."""
+        strict = [
+            g for g in self._permissions.holder_grants(role.holder) if g.mode is not Mode.FREE
+        ]
+        if not strict:
+            return
+        if gone.principal is not None:
+            touched = [gone.principal]
+        else:
+            touched = sorted(self._principals_under(self._existing_group(gone.group or "")))
+        for member in touched:
+            who = self._identities.get(member)
+            if who is None or live_assignment(conn, gone.id, who.id) is None:
+                continue
+            if gone.principal is not None and _sleeps(conn, gone.id, who):
+                continue  # it holds nothing back: nobody acts with it
+            left: list[Grant | HolderGrant] = list(self._permissions.grants_of(who.id))
+            for group in principal_groups(conn, who.id):
+                left += self._permissions.holder_grants(Holder("group", group))
+            for _, other in self.live_roles(who):
+                if other.id != role.id:
+                    left += self._permissions.holder_grants(other.holder)
+            opened = self._permissions.loosened(strict, left)
+            if not opened:
+                continue
+            if by.standing is not None:
+                raise RoleError("a standing order never ends a role that holds somebody back")
+            if who.id == by.id:
+                raise RoleError("nobody loosens their own grant")
+            if not self._permissions.holds_all(by, opened):
+                raise RoleError("you cannot loosen what you do not hold freely")
 
     def _check_authority(self, by: Principal) -> None:
         if not by.active or by.assignment is not None or by.restriction is not None:
@@ -780,6 +844,24 @@ class Roles:
         maker = self._identities.created_by(str(row[0])) if row and row[0] else None
         if maker is not None and maker != by.id:
             raise RoleError("only the person who connected this agent renews its key")
+
+    def _check_singles(self, by: Principal, assignment_id: str) -> None:
+        """The single rights that this key acts with (ADR 0028 decision 3): whoever sees it can
+        use them, so they hold those as well."""
+        given = self.assignment(assignment_id)
+        agent = self._identities.get(given.principal) if given and given.principal else None
+        if agent is not None:
+            self._check_rights(by, agent)
+
+    def _check_rights(self, by: Principal, agent: Principal) -> None:
+        lacking = self._permissions.lacking(by, self._permissions.grants_of(agent.id, adding=True))
+        if lacking:
+            raise RoleError(
+                f"you cannot hand out what you do not hold (agent {agent.name}:"
+                f" {', '.join(lacking)})",
+                "not_held",
+                {"kind": "agent", "name": agent.name, "rights": lacking},
+            )
 
     def _sibling_roles(self, assignment_id: str) -> list[Holder]:
         """Every role given directly to the principal of this assignment. A paused role

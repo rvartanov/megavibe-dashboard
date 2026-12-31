@@ -13,7 +13,7 @@ from typing import Any
 
 from mvd.core import packages, removal, rights_list
 from mvd.core.context import Core
-from mvd.core.identity import Kind, Principal
+from mvd.core.identity import Kind, Principal, direct_roles
 from mvd.core.permissions import NO, Answer, Grant, HolderGrant
 from mvd.core.roles import Role
 
@@ -111,17 +111,18 @@ def overview(core: Core, target: Principal) -> dict[str, Any]:
                 "limited": who.restriction is not None,
             }
         )
-    in_a_role = [who.assignment is not None for *_, who in ways]
+    # From before rights added up, and nobody said yes since (ADR 0028 decision 22).
+    count = {g.id for *_, who in ways for g in core.permissions.effective_grants(who)}
+    with core.store.reading() as conn:
+        adding = {role for _, role, _ in direct_roles(conn, target.id, adding=True)}
+    roles = {role.id for _, role in core.roles.live_roles(target)}
+    in_a_role = any(who.assignment is not None for *_, who in ways)
     return {
         "may": list(told.values()),
-        # With a key for a role only that role counts.
-        "asleep": [g.id for g in core.permissions.grants(target)]
-        if in_a_role and all(in_a_role)
+        "asleep": [g.id for g in core.permissions.grants(target) if g.id not in count]
+        if ways
         else [],
-        # And without one, a role somebody has does not count.
-        "roles_asleep": bool(in_a_role)
-        and not any(in_a_role)
-        and bool(core.roles.live_roles(target)),
+        "roles_asleep": bool(ways) and not in_a_role and bool(roles - adding),
     }
 
 

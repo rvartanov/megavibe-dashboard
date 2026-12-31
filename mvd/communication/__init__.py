@@ -224,7 +224,12 @@ class Service:
             # As a token of a role carries them: that role, and every other filled directly.
             direct = [r.name for a, r in live if a.principal == agent.id]
             return any(
-                may(replace(agent, assignment=a.id, role=r.name, roles=(r.name, *direct)), scope)
+                may(
+                    replace(
+                        agent, assignment=a.id, role=r.name, roles=(r.name, *direct), adds=True
+                    ),
+                    scope,
+                )
                 for a, r in live
             )
 

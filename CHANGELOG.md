@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Roles and single rights add up, for a person and for an AI (ADR 0028 decision 3). Nobody gets anything by this: what somebody had and did not count stays asleep, and the page says so. What came through a role is still not handed on, and only a person gives out keys. Back up first: this changes the database (core.identity 12 and core.permissions 11).
+- Rollen en losse rechten tellen samen, voor een mens en voor een AI (ADR 0028 besluit 3). Niemand krijgt hierdoor iets erbij: wat iemand had en niet telde, blijft slapen, en de pagina zegt dat. Wat via een rol kwam, geef je nog steeds niet door, en alleen een mens geeft sleutels uit. Maak eerst een back-up: dit verandert de database (core.identity 12 en core.permissions 11).
 - Every address for the agents of machines reads no more than it needs, also the one for enrolling; a larger body gets a 400. A command in a session on a machine is refused when it is for someone else, as opening one already was.
 - Elk adres voor de agents van machines leest niet meer dan nodig is, ook dat voor het aanmelden; een groter bericht krijgt een 400. Een opdracht in een sessie op een machine wordt geweigerd als hij voor iemand anders is, zoals het openen al was.
 - Orders on a machine: `mvd-agent-runner stop` ends the commands itself and says when that did not work, and they also end when the runner stops (add the `ExecStopPost=` line of the example to an installed `mvd-agent-runner.service`). A result is no longer lost on a full disk, an order that comes again never counts as refused while it runs, and a command may start with a `-`. After a restart of the agent, one site that does not answer no longer blocks the next change of routes.

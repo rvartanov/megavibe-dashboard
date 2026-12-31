@@ -338,7 +338,7 @@ def test_a_mode_change_does_not_make_the_giving_a_persons_decision(
         own = core.permissions.grant(agent, by=who, pattern=READ).id
     ok(client.put(f"/api/core/grants/{own}/mode", json={"mode": "report"}, headers=me))
     itself = {"Authorization": f"Bearer {core.identities.issue_token(agent.id, 't')[1]}"}
-    [one] = rights(client, itself)
+    [one] = [r for r in rights(client, itself) if r["role"] is None]  # beside that of its role
     assert (one["how"], one["decided_by_person"]) == (how, False)
     joined = connect(client, me, role, "agent-b")
     ok(client.put(f"/api/core/grants/{grant}/mode", json={"mode": "report"}, headers=me))

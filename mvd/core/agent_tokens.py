@@ -51,7 +51,7 @@ from mvd.core.context import Core, Forbidden
 from mvd.core.identity import Kind, Principal
 from mvd.core.oauth import MAX_TOKEN_LENGTH, OAuthError
 from mvd.core.oidc import USE_ACTION, Service, b64u, service_scope, sign_jwt
-from mvd.core.permissions import scope_segment
+from mvd.core.permissions import Mode, by_itself, scope_segment
 from mvd.core.proposals import ProposalFiled
 from mvd.core.storage import utc_now
 
@@ -175,12 +175,19 @@ def exchange(
         kid, key = signing
         return sign_jwt(key, kid, claims, typ="at+jwt")
 
+    if not _by_its_own(core, who, scope):
+        core.audit.append(who.actor, USE_ACTION, f"{scope} agent-token", "denied")
+        raise OAuthError("invalid_target", "the audience is unknown or not allowed", 400)
     # The token names one role (``sub``, ``mvd_role``), so that role alone must allow the
     # audience: a connection's other roles (plan step 0c) do not lend it their rights here.
+    # What makes it stricter still counts: a single right in mode "report" is reported.
+    at_least = core.permissions.mode(who, USE_ACTION, scope) or Mode.FREE
     if who.assignment is not None and who.role is not None:
-        who = replace(who, roles=(who.role,))
+        who = replace(who, roles=(who.role,), adds=False)
     try:
-        token = core.perform(who, USE_ACTION, issue, scope=scope, detail="agent-token")
+        token = core.perform(
+            who, USE_ACTION, issue, scope=scope, detail="agent-token", at_least=at_least
+        )
     except (Forbidden, ApprovalRequired, ProposalFiled):
         raise OAuthError("invalid_target", "the audience is unknown or not allowed", 400) from None
     return {
@@ -189,6 +196,15 @@ def exchange(
         "token_type": "Bearer",
         "expires_in": TOKEN_SECONDS,
     }
+
+
+def _by_its_own(core: Core, who: Principal, scope: str) -> bool:
+    """A token names the role it leans on. So whoever came in without one needs a right that is
+    not through a role, and a stricter single right counts for whoever came in with one."""
+    if who.assignment is not None:
+        return core.permissions.mode(who, USE_ACTION, scope) is not Mode.APPROVE
+    answer = core.permissions.answer(who, USE_ACTION, scope)
+    return answer.mode is None or by_itself(answer.because)
 
 
 # -- introspection (ADR 0007 decision 4) ------------------------------------------------
@@ -248,8 +264,13 @@ def introspect(core: Core, service: Service, token: str, *, issuer: str) -> dict
         return INACTIVE
     who = _live_credential(core, str(row[1]), issuer)
     if who is not None:
+        scope = service_scope(service.name)
+        if not _by_its_own(core, who, scope):
+            return INACTIVE
+        if core.permissions.mode(who, USE_ACTION, scope) is Mode.APPROVE:
+            return INACTIVE  # no new token without a yes, so an earlier one stops too
         # As at the exchange: a signed agent token speaks for its own role only.
-        who = replace(who, roles=(who.role,) if who.role else ())
+        who = replace(who, roles=(who.role,) if who.role else (), adds=False)
     if (
         who is None
         or not who.active

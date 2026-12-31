@@ -41,7 +41,8 @@ export function refusalText(ctx, error) {
     const text = ctx.t(`action.${right}`);
     return text === `action.${right}` ? right : text;
   };
-  return ctx.t(kind === "group" ? "access.error.not_held_group" : "access.error.not_held_role", { name, rights: rights.map(label).join("; ") });
+  const about = ["group", "agent"].includes(kind) ? kind : "role";
+  return ctx.t(`access.error.not_held_${about}`, { name, rights: rights.map(label).join("; ") });
 }
 
 export function errorText(ctx, error) {

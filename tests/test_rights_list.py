@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from older import as_before
 
 from mvd import cli
 from mvd.app import DOMAINS, build_core, rights_list
@@ -106,8 +107,10 @@ def test_every_way_in_is_there_with_its_own_rights(core: Core) -> None:
     role = core.roles.create_role("keeps-the-wiki", by=admin)
     core.permissions.grant_holder(role.holder, by=admin, pattern="docs.page.write")
     agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
-    # A single right counts for a key without a role, and not for the one of the role.
+    # From before rights added up: a single right counts for a key without a role, not for the
+    # one of the role.
     core.permissions.grant(agent, by=admin, pattern=WRITE)
+    as_before(core.store)
     core.identities.issue_token(agent.id, "plain", via="url")
     ended = core.identities.add("agent-b", Kind.AGENT)
     token, _ = core.identities.issue_token(ended.id, "old")
@@ -182,6 +185,7 @@ def test_an_agent_acts_in_its_role_with_and_without_a_key(core: Core) -> None:
     role = core.roles.create_role("answers", by=admin)
     core.permissions.grant_holder(role.holder, by=admin, pattern=READ)
     agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1, via=None)
+    as_before(core.store)
     bare = _everybody(core)
     [way] = _ways(core, "agent-a").values()
     assert (way["way"], way["rights"]) == ("role", {READ: {"": "free"}})

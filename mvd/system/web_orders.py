@@ -199,7 +199,8 @@ def stop_own(core: Core, held: Orders, who: Principal, order: str) -> dict[str, 
 
 
 def _by_name(grants: Iterable[Grant | HolderGrant]) -> bool:
-    return any(g.pattern == actions.MACHINE_STOP for g in grants)
+    # For all machines: one for a single machine says nothing about the others.
+    return any(g.pattern == actions.MACHINE_STOP and g.scope is None for g in grants)
 
 
 def may_stop(core: Core, who: Principal, right: str, on: str | None) -> bool:

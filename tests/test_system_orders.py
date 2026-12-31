@@ -266,6 +266,25 @@ def test_a_person_as_themselves_gives_no_order(world: World) -> None:
     assert world.claim()["order"] is None
 
 
+def test_a_single_right_gives_no_order(world: World) -> None:
+    """Rights add up, but a machine only listens to a role that has the right by name."""
+    world.revoke("system.machine.actions")
+    acting = world.core.identities.authenticate(world.token["Authorization"].split()[1])
+    assert acting is not None
+    who = world.core.identities.get(acting.id)
+    assert who is not None
+    world.core.permissions.grant(
+        who, by=world.person, pattern="system.machine.actions", scope="machine:server-a"
+    )
+    assert world.core.permissions.allowed(acting, "system.machine.actions", "machine:server-a")
+    assert world.ask().json()["detail"]["code"] == "order_role_only"
+    # Neither does a role that only counts beside a key of its own.
+    world.grant("system.machine.actions", "machine:server-a")
+    plain = world.core.identities.issue_token(who.id, "plain")[1]
+    world.token = {"Authorization": f"Bearer {plain}"}
+    assert world.ask().json()["detail"]["code"] == "order_role_only"
+
+
 def test_a_grant_for_every_machine_gives_no_order(world: World) -> None:
     world.revoke("system.machine.actions")
     world.grant("system.machine.actions", None)
@@ -594,6 +613,30 @@ def test_an_assistant_needs_the_stop_by_name(world: World) -> None:
     assert refused.json()["detail"]["code"] == "stop_by_person"
     world.grant("system.machine.stop", None)
     assert world.client.post(f"{BASE}/stop-all", headers=world.token).status_code == 200
+
+
+def test_the_stop_by_name_for_one_machine_stops_no_other(world: World) -> None:
+    holder = world.core.roles.role(world.role)
+    assert holder is not None
+    world.core.permissions.grant_holder(holder.holder, by=world.person, role="system-viewer")
+    world.core.permissions.grant(
+        world.entity, by=world.person, pattern="system.machine.stop", scope="machine:server-a"
+    )
+    refused = world.client.post(f"{BASE}/stop-all", headers=world.token)
+    assert refused.json()["detail"]["code"] == "stop_by_person"
+
+
+def test_a_stricter_single_right_stops_what_waits(world: World) -> None:
+    order = world.ask().json()["id"]
+    world.core.permissions.grant(
+        world.entity,
+        by=world.person,
+        pattern="system.machine.actions",
+        scope="machine:server-a",
+        mode=Mode.APPROVE,
+    )
+    assert world.claim()["order"] is None
+    assert world.follow(order)["code"] == "needs_approval"
 
 
 def test_a_full_machine_hears_stops_only(world: World) -> None:

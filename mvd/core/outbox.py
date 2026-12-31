@@ -138,6 +138,7 @@ def _authority(sender: Principal, held: list[str]) -> str:
             "assignment": sender.assignment,
             "role": sender.role,
             "roles": sender.roles,
+            "adds": sender.adds,
             "patterns": None if limit is None else limit.patterns,
             "scope": None if limit is None else limit.scope,
             "order": standing.order if standing else None,
@@ -345,6 +346,7 @@ class Outbox:
             assignment=had["assignment"],
             role=had["role"],
             roles=tuple(had["roles"]),
+            adds=bool(had.get("adds")),  # not there in a mail from before rights added up
         )
         scope = f"principal:{claim.principal}"
         return all(self._permissions.allowed(sender, action, scope) for action in had["held"])
