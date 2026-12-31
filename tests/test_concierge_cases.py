@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 from collections.abc import Iterator
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -297,3 +298,116 @@ def test_a_title_has_the_display_name_of_an_agent(world: tuple[Core, TestClient]
     assert [i["title"] for i in attention_items(core, reader)] == [
         "Agent token runs out soon: Helper"
     ]
+
+
+# -- what was missed (the process stopped, the database was busy) -------------------------
+
+
+def later(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The cases are no longer under way."""
+    monkeypatch.setattr("mvd.concierge.cases.UNDER_WAY", timedelta(seconds=-5))
+
+
+def open_cases(core: Core) -> dict[str, str]:
+    with core.store.reading() as conn:
+        rows = conn.execute("SELECT kind, subject FROM concierge_case WHERE closed_at IS NULL")
+        return {str(kind): str(subject) for kind, subject in rows}
+
+
+def checked(core: Core, *problems: tuple[int, str]) -> None:
+    listed = [{"incident": n, "check": c, "opened_at": "2026-01-01"} for n, c in problems]
+    core.events.publish(
+        "monitoring.incidents.checked",
+        "operator:cli",
+        {"open": listed, "checks": [c for _, c in problems]},
+    )
+
+
+def test_a_problem_that_began_or_ended_unheard_is_put_right(
+    world: tuple[Core, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, client = world
+    checked(core, (3, "web-b"))
+    assert open_cases(core) == {"monitoring.incident": "check:web-b"}
+    checked(core)
+    assert open_cases(core) == {"monitoring.incident": "check:web-b"}  # too young to judge
+    later(monkeypatch)
+    checked(core)
+    assert open_cases(core) == {}
+    # Closed by hand while the problem goes on: not opened again.
+    checked(core, (4, "web-c"))
+    who = watcher(core)
+    (case,) = client.get(CASES, headers=who).json()["cases"]
+    url = f"{CASES}/{case['id']}"
+    assert client.post(f"{url}/close", json={"note": "Known"}, headers=who).status_code == 200
+    checked(core, (4, "web-c"))
+    assert open_cases(core) == {}
+    # Opened again by hand: not closed by a round.
+    assert client.post(f"{url}/reopen", json={"note": "Not yet"}, headers=who).status_code == 200
+    checked(core)
+    assert open_cases(core) == {"monitoring.incident": "check:web-c"}
+
+
+def machines_now(core: Core, **more: Any) -> None:
+    route = {"machine": "server-a", "paused": False, "revision": 3, "code": None}
+    data = {"machines": ["server-a"], "hosts": {}, "routes": [route | more]}
+    data |= {"inventory": ["server-a"], "errors": ["server-a"]}
+    core.events.publish("system.machines.checked", "operator:cli", data)
+
+
+def test_what_a_machine_said_unheard_is_put_right(
+    world: tuple[Core, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, client = world
+    machines_now(core, paused=True, code="caddy_rejected")
+    machines_now(core, paused=True, code="caddy_rejected")
+    who = watcher(core)
+    (case,) = client.get(CASES, headers=who).json()["cases"]
+    assert (case["kind"], case["entries"]) == ("system.apply", 1)
+    for topic in ("inventory", "errors"):
+        news = {"machine": "server-a", "kind": "port", "name": "x", "count": 1}
+        core.events.publish(f"system.{topic}.new", "agent:server-a", news)
+    machines_now(core)
+    assert len(open_cases(core)) == 3
+    later(monkeypatch)
+    machines_now(core)
+    assert open_cases(core) == {}
+
+
+def test_a_certificate_for_a_name_in_other_letters_gets_a_case(
+    world: tuple[Core, TestClient],
+) -> None:
+    core, _ = world
+    data = {"host": "b\u00fccher.example.test", "machine": "server-a", "days": 3}
+    core.events.publish("system.certificate.expiring", "operator:cli", data)
+    subject = "host:xn--bcher-kva.example.test@server-a"
+    assert open_cases(core) == {"system.certificate": subject}
+    seen = {"machines": ["server-a"], "hosts": {"server-a": ["b\u00fccher.example.test"]}}
+    core.events.publish("system.machines.checked", "operator:cli", seen)
+    assert open_cases(core) == {"system.certificate": subject}
+    core.events.publish("system.certificate.renewed", "operator:cli", data)
+    assert open_cases(core) == {}
+
+
+def test_what_does_not_fit_any_more_is_told_once(world: tuple[Core, TestClient]) -> None:
+    core, _ = world
+    for number in range(MAX_OPEN):
+        incident(core, f"web-{number}")
+    missed = [(1000 + n, f"late-{n}") for n in range(3)]
+    for _ in range(3):
+        checked(core, *missed)
+    full = next(c for c in Cases(core.store).all(open_only=True) if c.kind == "concierge.overflow")
+    assert full.entries == 3
+    # Another problem of the same check is news.
+    checked(core, (2000, "late-0"))
+    full = next(c for c in Cases(core.store).all(open_only=True) if c.kind == "concierge.overflow")
+    assert full.entries == 4
+
+
+def test_two_names_that_look_the_same_in_dns_stay_two(world: tuple[Core, TestClient]) -> None:
+    core, _ = world
+    sharp = {"host": "stra\u00dfe.example", "machine": "server-a", "days": 3}
+    core.events.publish("system.certificate.expiring", "operator:cli", sharp)
+    plain = {"host": "strasse.example", "machine": "server-a"}
+    core.events.publish("system.certificate.renewed", "operator:cli", plain)
+    assert open_cases(core) == {"system.certificate": "host:xn--strae-oqa.example@server-a"}

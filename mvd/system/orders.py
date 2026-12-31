@@ -90,6 +90,7 @@ COLUMNS = (
 )  # fmt: skip
 COMPARE_EDGE = timedelta(minutes=2)  # an order of this moment may not be in the journal yet
 COMPARE_WITHIN = timedelta(days=2)  # the machine compares every day
+MAX_TOLD = 5  # numbers named in a case
 SELECT = f"SELECT {', '.join(COLUMNS)} FROM system_order"  # noqa: S608 (fixed column names)
 # What the log and the entity see: not the ids behind the actor, nor the inner bookkeeping.
 SHOWN = (
@@ -954,8 +955,9 @@ class Orders:
         journal does not go back that far (any more)."""
         there = set(ran)
         with self._store.transaction() as conn:
-            before, told = conn.execute(
-                "SELECT orders_compared_to, orders_unknown FROM system_machine WHERE name = ?",
+            before, told, untold = conn.execute(
+                "SELECT orders_compared_to, orders_unknown, orders_differ FROM system_machine"
+                " WHERE name = ?",
                 (machine,),
             ).fetchone()
             first = since if before is None else datetime.fromisoformat(before) - COMPARE_EDGE
@@ -978,12 +980,51 @@ class Orders:
             # What still runs is looked at next time.
             running = [datetime.fromisoformat(row[2]) for row in rows if row[1] == RUNNING]
             reached = min([until, *running])
-            conn.execute(
-                "UPDATE system_machine SET orders_compared_to = ?, orders_unknown = ?"
-                " WHERE name = ?",
-                (max(iso(reached), before or ""), json.dumps(sorted(unknown)), machine),
+            found = Compared(
+                sorted(unknown - set(json.loads(told))), sorted(missing), sorted(unchecked)
             )
-        return Compared(sorted(unknown - set(json.loads(told))), sorted(missing), sorted(unchecked))
+            differ = json.loads(untold or "{}")
+            for kind, numbers in found._asdict().items():
+                differ[kind] = sorted({*differ.get(kind, []), *numbers})
+            conn.execute(
+                "UPDATE system_machine SET orders_compared_to = ?, orders_unknown = ?,"
+                " orders_differ = ? WHERE name = ?",
+                (
+                    max(iso(reached), before or ""),
+                    json.dumps(sorted(unknown)),
+                    json.dumps(differ) if any(differ.values()) else None,
+                    machine,
+                ),
+            )
+        return found
+
+    def tell_differences(self, core: Core, actor: str) -> int:
+        """Publish what the comparisons found and nobody was told yet, one event per machine.
+        Kept until everyone who listens took it, so nothing in between loses it."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT name, orders_differ FROM system_machine WHERE orders_differ IS NOT NULL"
+                " ORDER BY name"
+            ).fetchall()
+        done = 0
+        for machine, kept in rows:
+            found = json.loads(kept)
+            some = sorted(n for numbers in found.values() for n in numbers)[:MAX_TOLD]
+            told = {
+                "machine": machine,
+                "numbers": ", ".join(map(str, some)),
+                **{kind: len(numbers) for kind, numbers in found.items()},
+            }
+            if core.events.publish("system.orders.differ", actor, told).failed:
+                continue
+            done += 1
+            with self._store.unit() as conn:
+                conn.execute(
+                    "UPDATE system_machine SET orders_differ = NULL"
+                    " WHERE name = ? AND orders_differ = ?",
+                    (machine, kept),
+                )
+        return done
 
     def not_compared(self) -> list[str]:
         """Machines where orders ran, without a comparison for two days."""

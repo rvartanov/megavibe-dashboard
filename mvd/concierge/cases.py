@@ -15,9 +15,10 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mvd.core.care import Act, Care, name_of
@@ -37,6 +38,9 @@ ACTOR = "concierge:cases"
 MAX_OPEN = 200
 # How long a new signal waits before it wakes an agent: most pass, or are cleared, by then.
 SETTLE = timedelta(minutes=5)
+# An event is told once. What a round of the watch finds otherwise than the cases say was missed
+# (the process stopped, the database was busy), unless it is this young: then it is under way.
+UNDER_WAY = timedelta(minutes=10)
 MAX_NOTE = 4000
 OVERFLOW = ("concierge.overflow", "estate:all")
 # What a note may say about who is on it. WORKING: whoever writes it is. PERSON: only a person can
@@ -212,17 +216,22 @@ class Cases:
         text: dict[str, str] | None = None,
         data: Mapping[str, Any] | None = None,
         reopen: bool = True,
+        once: bool = False,
     ) -> str | None:
         """Open the case for ``kind`` and ``subject``, or add the signal to the open one.
         ``key`` names the catalogue text of the signal; ``text`` is an own text in NL and EN.
         With ``reopen`` false, a case someone closed by hand stays closed (None) until the
-        signal says something else than it did then."""
+        signal says something else than it did then. With ``once``, what the latest case, open
+        or closed, has already is not told again: for something that happened one time and may
+        be published twice (a restart just before it was marked as told)."""
         if not _SUBJECT.fullmatch(subject):
             raise CaseError("subject")
         body: dict[str, Any] = {"key": key, "data": _plain(data or {})}
         if text:
             body["text"] = text
         with self._store.unit() as conn:
+            if once and self._heard(conn, (kind, subject), body):
+                return None
             row = conn.execute(
                 _OPEN_CASE,
                 (kind, subject),
@@ -242,7 +251,11 @@ class Cases:
                         )
                         for lang in LANGUAGES
                     }
-                    names = {"kind": kind, "subject": subject}
+                    names = _plain({**(data or {}), "kind": kind, "subject": subject})
+                    # A round tells the same every time: that it does not fit is told once.
+                    full = {"key": key, "data": names, "text": told}
+                    if not reopen and self._heard(conn, OVERFLOW, full):
+                        return None
                     return self.signal(*OVERFLOW, key=key, text=told, data=names)
                 case_id = f"cs_{secrets.token_hex(8)}"
                 now = utc_now()
@@ -266,6 +279,29 @@ class Cases:
         if row is None and self._on_open is not None:
             self._on_open(kind, subject)
         return case_id
+
+    def told_revision(self, kind: str, subject: str, revision: object) -> bool:
+        """Whether the latest case about this, open or closed, has a signal of this revision."""
+        with self._store.reading() as conn:
+            found = conn.execute(
+                "SELECT 1 FROM concierge_case_entry WHERE source = 'signal'"
+                " AND json_extract(body, '$.data.revision') = ? AND case_id ="
+                " (SELECT id FROM concierge_case WHERE kind = ? AND subject = ?"
+                " ORDER BY rowid DESC LIMIT 1)",
+                (revision, kind, subject),
+            ).fetchone()
+        return found is not None
+
+    @staticmethod
+    def _heard(conn: Any, case: tuple[str, str], body: dict[str, Any]) -> bool:
+        """Whether the latest case about this, open or closed, has this very signal."""
+        found = conn.execute(
+            "SELECT 1 FROM concierge_case_entry WHERE source = 'signal' AND body = ? AND case_id ="
+            " (SELECT id FROM concierge_case WHERE kind = ? AND subject = ?"
+            " ORDER BY rowid DESC LIMIT 1)",
+            (json.dumps(body, sort_keys=True), *case),
+        ).fetchone()
+        return found is not None
 
     @staticmethod
     def _settled(conn: Any, kind: str, subject: str, body: dict[str, Any]) -> bool:
@@ -415,6 +451,17 @@ class Cases:
             ).fetchall()
         return [str(r[0]) for r in rows]
 
+    def incidents(self) -> set[int]:
+        """The numbers of every monitoring problem that has a case, open or closed."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT e.body ->> '$.data.incident' FROM concierge_case_entry e"
+                " JOIN concierge_case c ON c.id = e.case_id"
+                " WHERE c.kind = ? AND e.source = 'signal'",
+                (INCIDENT,),
+            ).fetchall()
+        return {r[0] for r in rows if isinstance(r[0], int)}
+
     def care(self, case_id: str, *, words: bool = True) -> Care:
         """Who is on a case, by its notes (:mod:`mvd.core.care`). Only a note that says so counts
         as taking it up: a signal, a fixed text of MVD or a first look does not. ``words``: with
@@ -502,6 +549,20 @@ class Cases:
                 "SELECT subject FROM concierge_case WHERE kind = ? AND closed_at IS NULL"
                 " ORDER BY subject",
                 (kind,),
+            ).fetchall()
+        return [str(r[0]) for r in rows]
+
+    def quiet_subjects(self, kind: str) -> list[str]:
+        """As :meth:`open_subjects`, of those with no signal in the last ten minutes. Not what
+        someone opened again by hand: that stays open until they close it."""
+        before = (datetime.now(UTC) - UNDER_WAY).isoformat(timespec="microseconds")
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT subject FROM concierge_case c WHERE kind = ? AND closed_at IS NULL"
+                " AND NOT EXISTS (SELECT 1 FROM concierge_case_entry e WHERE e.case_id = c.id"
+                " AND ((e.source = 'signal' AND e.at > ?)"
+                " OR (e.source = 'note' AND e.body ->> '$.again' = 1))) ORDER BY subject",
+                (kind, before),
             ).fetchall()
         return [str(r[0]) for r in rows]
 
@@ -626,10 +687,18 @@ def _date_subject(data: object) -> str | None:
     return "register:" + ".".join(map(str, names)) if all(names) else None
 
 
+def _host_subject(host: str, machine: str) -> str:
+    """The case of one host name on one machine. A name in other letters as its DNS name, each
+    letter as it is: the codec ``idna`` would take two names (ß and ss) for one."""
+    labels = unicodedata.normalize("NFC", host.lower() if not host.isascii() else host).split(".")
+    plain = (x if x.isascii() else f"xn--{x.encode('punycode').decode()}" for x in labels)
+    return f"host:{'.'.join(plain)}@{machine}"
+
+
 def listen(cases: Cases, subscribe: Any) -> None:
     """Subscribe the case handlers; ``subscribe`` is ``core.events.subscribe``."""
 
-    def incident_opened(event: Event) -> None:
+    def incident_opened(event: Event, *, reopen: bool = True) -> None:
         check = event.data.get("check")
         if isinstance(check, str):
             cases.signal(
@@ -638,6 +707,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
                 key="case.signal.incident_opened",
                 text=_text(event.data.get("summary")),
                 data={k: event.data.get(k) for k in ("incident", "severity", "status", "system")},
+                reopen=reopen,
             )
 
     def incident_closed(event: Event) -> None:
@@ -649,6 +719,22 @@ def listen(cases: Cases, subscribe: Any) -> None:
                 key="case.signal.incident_closed",
                 data={"how": event.data.get("how")},
             )
+
+    def incidents_checked(event: Event) -> None:
+        """Every problem that is open now, for one that began or ended unheard. ``checks`` are
+        all checks with an open problem, also of one that gets no case."""
+        listed, checks = event.data.get("open"), event.data.get("checks")
+        if not isinstance(listed, list) or not isinstance(checks, list):
+            return
+        before = (datetime.now(UTC) - UNDER_WAY).isoformat(timespec="microseconds")
+        late = [one for one in listed if one["opened_at"] < before]
+        known = cases.incidents() if late else set()
+        for one in late:
+            if one["incident"] not in known:
+                incident_opened(Event(event.name, event.actor, one), reopen=False)
+        for subject in cases.quiet_subjects(INCIDENT):
+            if subject.removeprefix("check:") not in checks:
+                cases.clear(INCIDENT, subject, key="case.signal.incident_over")
 
     def apply_failed(event: Event) -> None:
         machine = event.data.get("machine")
@@ -705,10 +791,44 @@ def listen(cases: Cases, subscribe: Any) -> None:
             host, _, machine = subject.removeprefix("host:").rpartition("@")
             if machine not in machines:
                 cases.clear(CERTIFICATE, subject, key="case.signal.machine_removed")
-            elif machine in hosts and not {host, f"*.{host.partition('.')[2]}"} & set(
-                hosts[machine]
-            ):
-                cases.clear(CERTIFICATE, subject, key="case.signal.host_gone")
+            elif machine in hosts:
+                served = {_host_subject(str(h), machine) for h in hosts[machine]}
+                wild = _host_subject(f"*.{host.partition('.')[2]}", machine)
+                if not {subject, wild} & served:
+                    cases.clear(CERTIFICATE, subject, key="case.signal.host_gone")
+        routes_checked(event.data.get("routes"))
+        for topic, kind in (("inventory", INVENTORY), ("errors", ERRORS)):
+            nothing_new = event.data.get(topic)
+            if not isinstance(nothing_new, list):
+                continue
+            for subject in cases.quiet_subjects(kind):
+                if subject.removeprefix("machine:") in nothing_new:
+                    cases.clear(kind, subject, key=f"case.signal.{topic}_settled")
+
+    def routes_checked(machines: object) -> None:
+        """What each machine says of its routes, for a failure or a repair that was missed."""
+        if not isinstance(machines, list):
+            return
+        quiet = cases.quiet_subjects(APPLY)
+        for one in machines:
+            subject = f"machine:{one['machine']}"
+            if one["paused"]:
+                code = one["code"]
+                if code is None:
+                    # An older revision came through after the failure: still paused, and why
+                    # is not known any more.
+                    if cases.told_revision(APPLY, subject, one["revision"]):
+                        continue
+                    code = "apply_failed"
+                data = {"revision": one["revision"], "code": code}
+                # Not again what someone closed by hand.
+                cases.signal(
+                    APPLY, subject, key="case.signal.apply_failed", data=data, reopen=False
+                )
+            elif subject in quiet:
+                key = "case.signal.resumed" if one["code"] else "case.signal.applied"
+                data = {} if one["code"] else {"revision": one["revision"]}
+                cases.clear(APPLY, subject, key=key, data=data)
 
     def inventory_new(event: Event) -> None:
         machine = event.data.get("machine")
@@ -731,7 +851,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
         if isinstance(host, str) and isinstance(machine, str):
             cases.signal(
                 CERTIFICATE,
-                f"host:{host}@{machine}",
+                _host_subject(host, machine),
                 key="case.signal.certificate_expiring",
                 data={k: event.data.get(k) for k in ("machine", "not_after", "days")},
             )
@@ -741,7 +861,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
         if isinstance(host, str) and isinstance(machine, str):
             cases.clear(
                 CERTIFICATE,
-                f"host:{host}@{machine}",
+                _host_subject(host, machine),
                 key="case.signal.certificate_renewed",
             )
 
@@ -874,6 +994,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
                 f"machine:{machine}",
                 key="case.signal.order_lost",
                 data={k: event.data.get(k) for k in ("id", "action", "role")},
+                once=True,
             )
 
     # No clear either: a next comparison that is good says nothing about this one.
@@ -885,6 +1006,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
                 f"machine:{machine}",
                 key="case.signal.orders_differ",
                 data={k: event.data.get(k) for k in ("unknown", "missing", "unchecked", "numbers")},
+                once=True,
             )
 
     def orders_not_compared(event: Event) -> None:
@@ -917,6 +1039,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
     subscribe("system.certificate.renewed", certificate_renewed)
     subscribe("monitoring.incident.opened", incident_opened)
     subscribe("monitoring.incident.closed", incident_closed)
+    subscribe("monitoring.incidents.checked", incidents_checked)
     subscribe("system.routes.apply_failed", apply_failed)
     subscribe("system.routes.applied", apply_cleared)
     subscribe("system.routes.resumed", apply_cleared)

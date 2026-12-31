@@ -53,7 +53,6 @@ MAX_RESULT_BYTES = 400 * 1024
 AGENT_WAIT = 25
 RESULT_WAIT = 50
 LOOK_EVERY = 1.0
-MAX_TOLD = 5  # numbers named in a case
 JOURNAL_AGE = 2 * 3600  # seconds; the machine makes the list every five minutes
 
 
@@ -380,10 +379,7 @@ def routes(api: APIRouter, core: Core, errors: Any, orders: Orders | None = None
         )
         counts = {kind: len(numbers) for kind, numbers in found.items()}
         core.events.publish("system.orders.compared", who.actor, {"machine": name})
-        if any(found.values()):
-            some = sorted(n for numbers in found.values() for n in numbers)[:MAX_TOLD]
-            told = {"machine": name, "numbers": ", ".join(map(str, some)), **counts}
-            core.events.publish("system.orders.differ", who.actor, told)
+        held.tell_differences(core, who.actor)
         return counts
 
     @api.post("/agent/orders/claim")

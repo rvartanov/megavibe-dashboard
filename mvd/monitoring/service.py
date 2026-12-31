@@ -74,7 +74,7 @@ from mvd.monitoring.registry import (
 )
 from mvd.monitoring.rules import Event, Policy, in_quiet_hours
 from mvd.monitoring.runner import SILENCE_SOURCES, Measured, Outcome
-from mvd.monitoring.store import CHANGED, RECOVERY_ACTOR, Incident, Ledger, Notice
+from mvd.monitoring.store import CHANGED, MOST_OPEN, RECOVERY_ACTOR, Incident, Ledger, Notice
 from mvd.monitoring.visits import SiteVisits
 
 log = logging.getLogger(__name__)
@@ -1094,6 +1094,31 @@ class Service:
                     )
                 elif event is Event.RECOVERED and outcome.incident is not None:
                     self.incident_closed(outcome.incident, actor, "recovered")
+
+    def tell_open(self, actor: str) -> None:
+        """Every problem that is open now, for whoever missed that one began or ended. Not of a
+        device at home, as in :meth:`publish`, nor of a check that is not known (any more)."""
+        try:
+            registry = self.registry()  # first: a check that is new after this is not known
+        except RegistryError:
+            return
+        incidents = self.ledger.open_incidents()
+        if len(incidents) >= MOST_OPEN:
+            return  # not the whole list, so it says nothing about what is gone
+        known = registry.checks if registry else {}
+        told = []
+        for incident in incidents:
+            check = known.get(incident.check_id)
+            if check is None or check.type == DEVICE:
+                continue
+            text = self.ledger.bad_text(incident.id)
+            summary = {"summary": {"en": text[0], "nl": text[1]}} if text else {}
+            told.append({**_event_data(incident), **summary})
+        self.core.events.publish(
+            "monitoring.incidents.checked",
+            actor,
+            {"open": told, "checks": [i.check_id for i in incidents]},
+        )
 
     def incident_closed(self, incident: Incident, actor: str, how: str) -> None:
         try:

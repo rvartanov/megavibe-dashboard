@@ -298,3 +298,64 @@ def test_a_token_case_closes_when_the_agent_is_blocked_or_its_token_revoked(
     watch(core, now=real_now)
     assert ("core.token", "agent:agent-a") not in open_cases(core)
     assert ("core.token", "agent:agent-b") not in open_cases(core)
+
+
+def test_a_round_tells_which_machines_are_paused_and_which_have_nothing_new(
+    world: tuple[Core, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, _ = world
+
+    def state(reason: str | None, error: str | None, applied: int | None = None) -> None:
+        with core.store.transaction() as conn:
+            conn.execute(
+                "UPDATE system_machine SET paused_reason = ?, apply_error = ?,"
+                " applied_revision = ?",
+                (reason, error, applied),
+            )
+
+    seen(core, timedelta(minutes=1))
+    # The machine failed and MVD stopped before anybody was told.
+    state("revision 7 failed", "caddy_rejected")
+    watch(core, NOW)
+    watch(core, NOW)
+    paused = ("system.apply", "machine:server-a")
+    assert open_cases(core) == {paused: 1}
+    (case,) = Cases(core.store).all(open_only=True)
+    said = Cases(core.store).entries(case.id)[-1].body["data"]
+    assert said == {"revision": 7, "code": "caddy_rejected"}
+    news = {"machine": "server-a", "kind": "service", "name": "x", "count": 1}
+    core.events.publish("system.inventory.new", "agent:server-a", news)
+    # Resumed, and marked as expected: both unheard.
+    state(None, "caddy_rejected")
+    watch(core, NOW)
+    assert len(open_cases(core)) == 2  # a signal this young may still be under way
+    monkeypatch.setattr("mvd.concierge.cases.UNDER_WAY", timedelta(seconds=-5))
+    watch(core, NOW)
+    assert open_cases(core) == {}
+    state("revision 8 failed", "caddy_rejected")
+    watch(core, NOW)
+    # A late success of an older revision: the machine is still paused.
+    state("revision 8 failed", None, 7)
+    watch(core, NOW)
+    assert open_cases(core) == {paused: 1}
+    # A repair of the machine itself.
+    state("revision 8 failed", None, 9)
+    watch(core, NOW)
+    assert open_cases(core) == {}
+    # The failure was missed and only then an older revision came through: why is not known.
+    state("revision 10 failed", None, 9)
+    watch(core, NOW)
+    watch(core, NOW)
+    assert open_cases(core) == {paused: 1}
+
+
+def test_the_first_revision_can_fail_too(world: tuple[Core, TestClient]) -> None:
+    core, _ = world
+    seen(core, timedelta(minutes=1))
+    with core.store.transaction() as conn:
+        conn.execute(
+            "UPDATE system_machine SET paused_reason = 'revision 0 failed',"
+            " apply_error = 'managed_foreign'"
+        )
+    watch(core, NOW)
+    assert open_cases(core) == {("system.apply", "machine:server-a"): 1}

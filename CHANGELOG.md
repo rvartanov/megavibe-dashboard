@@ -5,6 +5,8 @@
 - MVD blijft iedereen antwoorden terwijl Caddy of Tailscale traag is met het voorbeeld van een route. Mislukt het starten van MVD op het laatst, dan blijft er geen Caddy achter met de routes open.
 - An AI, also as the Concierge, no longer approves a risky action that somebody proposed: that goes to a person (ADR 0028). It can still pass it on, reject it or answer with another way.
 - Een AI, ook als Concierge, keurt een voorgestelde riskante handeling niet meer goed: die gaat naar een mens (ADR 0028). Doorgeven, afwijzen of een andere weg noemen kan nog wel.
+- Cases put themselves right when MVD missed that something began or ended: a check that failed or recovered, a machine whose changes are paused, new services and errors, and orders that differ from the machine's journal. A certificate for a name in other letters (such as ü) gets a case too.
+- Zaken herstellen zichzelf als MVD miste dat iets begon of ophield: een controle die misging of weer goed is, een machine waarvan de wijzigingen op pauze staan, nieuwe diensten en fouten, en opdrachten die afwijken van het logboek van de machine. Ook een certificaat voor een naam met andere letters (zoals ü) krijgt een zaak.
 - An order on a machine that never came back is always reported, also when MVD stopped just before the notice.
 - Een opdracht op een machine die nooit terugkwam, wordt altijd gemeld, ook als MVD vlak voor de melding stopte.
 - The checks of a long wiki text take a fraction of a second, whatever the text looks like.

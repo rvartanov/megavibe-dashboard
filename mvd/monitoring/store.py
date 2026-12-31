@@ -246,6 +246,7 @@ MAX_CLOCK_SKEW = timedelta(seconds=300)
 # How many rows show whether the newest ones were stored by a clock that ran ahead: more than
 # a check gives in twice that time.
 LOOK_BACK = 50
+MOST_OPEN = 1000  # open incidents read at once
 
 RECOVERY_ACTOR = "monitoring"
 """Who closes an incident when its check recovers; any other closer closed it by hand."""
@@ -583,7 +584,7 @@ class Ledger:
         return None if row is None else _incident(row)
 
     def open_incidents(self) -> list[Incident]:
-        return self.incidents("open", 1000)
+        return self.incidents("open", MOST_OPEN)
 
     def incidents(self, which: str, limit: int) -> list[Incident]:
         """Incidents newest first; ``which`` is ``open``, ``closed`` or ``all``. Closed ones

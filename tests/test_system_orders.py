@@ -690,6 +690,33 @@ def test_a_lost_order_is_told_after_all_when_the_watch_stopped_halfway(
     assert case["subject"] == "machine:server-a"
 
 
+@pytest.mark.parametrize("event", ["lost", "differ"])
+def test_a_notice_that_goes_out_twice_opens_no_closed_case(world: World, event: str) -> None:
+    """The watch can stop after it told something and before it wrote that down."""
+    name = {"lost": "system.order.lost", "differ": "system.orders.differ"}[event]
+    kind = {"lost": "system.order_lost", "differ": "system.orders_differ"}[event]
+    first = {"machine": "server-a", "id": "o_1", "numbers": "1", "unknown": 1}
+    second = {**first, "id": "o_2", "numbers": "2"}
+
+    def open_now() -> list[dict[str, Any]]:
+        found = world.client.get("/api/concierge/cases", headers=world.admin)
+        return [c for c in found.json()["cases"] if c["kind"] == kind]
+
+    for data in (first, second):
+        world.core.events.publish(name, "x", data)
+    (case,) = open_now()
+    closed = world.client.post(
+        f"/api/concierge/cases/{case['id']}/close", json={"note": "seen"}, headers=world.admin
+    )
+    assert closed.status_code == 200, closed.text
+    for data in (first, second):
+        world.core.events.publish(name, "x", data)
+    assert open_now() == []
+    # Another order is news.
+    world.core.events.publish(name, "x", {**first, "id": "o_3", "numbers": "3"})
+    assert len(open_now()) == 1
+
+
 def test_a_late_result_ends_the_notice_that_was_not_given_yet(world: World) -> None:
     world.ask()
     number = world.claimed()["number"]
@@ -875,3 +902,24 @@ def test_a_comparison_that_stays_away_is_told(world: World) -> None:
     assert "system.orders_not_compared" not in kinds(world)
     # Nothing ran since: a machine that is off needs no comparison.
     assert watch(world.core, now + timedelta(days=9))["orders_not_compared"] == 0
+
+
+def test_a_difference_is_told_after_all_when_nobody_could_hear_it(world: World) -> None:
+    compared_to(world, hours=2)
+    one = ran_before(world, minutes=30)
+    told: list[tuple[str, int, int]] = []
+    broken = [True]
+
+    def hears(event: Event) -> None:
+        if broken:
+            broken.clear()
+            raise RuntimeError("the database is busy")
+        told.append((event.data["numbers"], event.data["unknown"], event.data["missing"]))
+
+    world.core.events.subscribe("system.orders.differ", hears)
+    assert compared(world, [77]).json() == differ(1, 1)
+    assert told == []
+    watch(world.core)
+    watch(world.core)
+    assert compared(world, [one, 77]).json() == differ(0, 0)
+    assert told == [(f"77, {one}", 1, 1)]

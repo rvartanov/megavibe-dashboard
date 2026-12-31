@@ -251,6 +251,7 @@ class MachineRoutes:
     def applied(self, name: str, revision: int, ok: bool, code: str | None) -> dict[str, Any]:
         """The agent's result for a revision. A failure pauses changes for the machine."""
         name = machine_name(name)
+        error = None if ok else code or "apply_failed"
         with self._store.unit() as conn:
             current = self.state(name)
             if revision < 0 or revision > current.revision:
@@ -266,7 +267,7 @@ class MachineRoutes:
                 if changed:
                     take_over.remember(conn, name, revision)
             else:
-                error, reason = code or "apply_failed", f"revision {revision} failed"
+                reason = f"revision {revision} failed"
                 # The agent may send the same result again; that is no new failure.
                 changed = conn.execute(
                     "UPDATE system_machine SET apply_error = ?, paused_reason = ?"
@@ -274,4 +275,10 @@ class MachineRoutes:
                     " AND (apply_error IS NOT ? OR paused_reason IS NOT ?)",
                     (error, reason, name, revision, error, reason),
                 ).rowcount
-        return {"machine": name, "revision": revision, "ok": ok, "changed": changed > 0}
+        return {
+            "machine": name,
+            "revision": revision,
+            "ok": ok,
+            "code": error,
+            "changed": changed > 0,
+        }

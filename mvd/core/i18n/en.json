@@ -478,6 +478,7 @@
   "case.signal.host_gone": "The machine no longer serves this name.",
   "case.signal.incident_closed": "The check is fine again ({how}).",
   "case.signal.incident_opened": "A check reports a problem.",
+  "case.signal.incident_over": "The problem is over.",
   "case.signal.inventory_new": "New here: {name}. New in total: {count}. Mark it as expected on the machine, or find out where it comes from.",
   "case.signal.inventory_settled": "Nothing unexpected is left on this machine.",
   "case.signal.machine_removed": "The machine was removed from MVD.",

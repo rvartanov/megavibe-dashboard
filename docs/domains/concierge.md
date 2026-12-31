@@ -49,7 +49,12 @@ case. Each run also ends with `system.machines.checked`: cases about a machine t
 from MVD, and certificate cases of a name that the machine no longer serves, then close (not
 `system.order_lost` and `system.orders_differ`, which somebody has to judge). A name that a
 wildcard site covers is still served, and a report without any certificate, or one that the
-agent may have shortened (500 names, or 64 KiB and more), says nothing about names. A `docs.date` case closed by hand stays closed until the next warning for that date.
+agent may have shortened (500 names, or 64 KiB and more), says nothing about names. The run also tells how things
+stand now: machines whose changes are paused, machines with nothing new left, and
+(`monitoring.incidents.checked`) the problems that are open. So a case is put right that did not
+open or close at the time, because MVD stopped or its database was busy: a machine that is paused gets one
+at the next run, the others once the signal is ten minutes old. What someone closed or opened again by hand
+stays so. A `docs.date` case closed by hand stays closed until the next warning for that date.
 
 ```ini
 # /etc/systemd/system/mvd-watch.timer (with an mvd-watch.service that runs the command as
