@@ -83,8 +83,10 @@ class Question:
 
     @property
     def plain(self) -> bool:
-        """A yes or a no, to be answered in MVD."""
-        return not self.options and not self.at_source
+        """A yes or a no, to be answered in MVD, about nothing but the summary and the action:
+        only that can have a standing permission. A reason or a source would be words that the
+        person never read when they gave it (ADR 0019 decision 13)."""
+        return not (self.options or self.at_source or self.reason or self.source)
 
     @property
     def stored(self) -> str | None:

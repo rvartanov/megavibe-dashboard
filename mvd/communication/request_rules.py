@@ -305,11 +305,15 @@ class RequestRules:
             raise ConversationError("upto is a moment") from None
         if moment.tzinfo is None:
             raise ConversationError("upto is a moment with a time zone")
+        try:
+            until = _iso(min(moment, datetime.now(UTC)))
+        except OverflowError:  # in UTC it lies before the first year
+            raise ConversationError("upto is a moment") from None
         with self._store.unit() as conn:
             conn.execute(
                 "INSERT INTO comm_request_rule_seen (person, upto) VALUES (?, ?)"
                 " ON CONFLICT (person) DO UPDATE SET upto = MAX(upto, excluded.upto)",
-                (person, _iso(min(moment, datetime.now(UTC)))),
+                (person, until),
             )
 
     def of(self, person: str) -> list[Rule]:

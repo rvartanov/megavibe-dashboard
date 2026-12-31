@@ -6,14 +6,20 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import functools
+import json
+import re
+import shutil
 import sqlite3
+import subprocess
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from test_requests import API, MVD, ORIGIN, Estate, _browser, core, estate
 
+import mvd.ui
 from mvd.app import create_app
 from mvd.communication import Service, conversations
 from mvd.communication.conversations import READ
@@ -526,3 +532,86 @@ def test_the_store_keeps_one_rule_per_request(core: Core, estate: Estate) -> Non
             " '2026', '2027' FROM comm_request WHERE id = ?",
             (rid,),
         )
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"reason": "The old page also goes away for good."},
+        {"source": "https://chat.example.test/thread/1"},
+    ],
+)
+def test_a_reason_or_a_source_always_asks(estate: Estate, extra: dict[str, str]) -> None:
+    """The person never read those words when they gave the rule."""
+    give(estate)
+    asked = ask(estate, **extra)
+    assert (asked["status"], asked["rule"]) == ("pending", None)
+    # Once more would only put the same question on the list twice.
+    assert not approved(estate, **extra)
+    # The plain request goes on as before.
+    assert approved(estate)
+
+
+@pytest.mark.parametrize(
+    "extra", [{"reason": "The tests are green."}, {"source": "https://chat.example.test/thread/1"}]
+)
+def test_no_rule_comes_from_a_request_with_a_reason_or_a_source(
+    estate: Estate, extra: dict[str, str]
+) -> None:
+    rid = str(ask(estate, **extra)["id"])
+    answer = _decide(estate, rid, {})
+    assert answer.status_code == 400, answer.text
+    assert answer.json()["detail"]["code"] == "old_page"  # a page of now does not offer it
+    assert rules(estate) == []
+    assert estate.state(rid) == "pending"
+    page = _browser(estate.core, estate.person.id)
+    plain_yes = page.post(f"{API}/requests/{rid}/decision", json={"approve": True}, headers=ORIGIN)
+    assert plain_yes.status_code == 200
+    assert estate.state(rid) == "approved"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_card_offers_a_rule_only_where_it_would_hold(tmp_path: Path) -> None:
+    static = Path(mvd.ui.__file__).parent / "static"
+    card = (static / "requests.js").read_text(encoding="utf-8")
+    # The two imports of the page, without a browser.
+    card = re.sub(r"^import .*$", "", card, flags=re.MULTILINE)
+    module = tmp_path / "requests.mjs"
+    module.write_text(
+        "const esc = String, formatDateTime = String;"
+        "const window = { addEventListener() {} }, document = window;\n" + card,
+        encoding="utf-8",
+    )
+    base = {"id": "rq_1", "person": "p", "status": "pending", "kind": "work", "summary": "s"}
+    cards = [
+        base,
+        base | {"kind": "money"},
+        base | {"reason": "why"},
+        base | {"source": "https://chat.example.test/thread/1"},
+    ]
+    script = (
+        f"import {{ requestCard }} from {json.dumps(module.as_uri())};"
+        "const ctx = { t: (key) => key, icons: new Map() };"
+        f"console.log(JSON.stringify({json.dumps(cards)}.map((r) =>"
+        " requestCard(ctx, r, { me: 'p' })).map((html) =>"
+        " [html.includes('data-standing'), html.includes('data-approve')])));"
+    )
+    done = subprocess.run(
+        ["node", "--input-type=module", "-e", script],  # noqa: S607
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == [[True, True], [False, True], [False, True], [False, True]]
+
+
+@pytest.mark.parametrize("upto", ["0001-01-01T00:00:00+23:00", "0001-01-01T00:00:00+00:01"])
+def test_seen_refuses_a_moment_before_the_calendar(estate: Estate, upto: str) -> None:
+    page = _browser(estate.core, estate.person.id)
+    answer = page.post(f"{API}/request-rules/seen", json={"upto": upto}, headers=ORIGIN)
+    assert answer.status_code == 400
+    # At the other end it is only "later than now".
+    late = {"upto": "9999-12-31T23:59:59-23:00"}
+    assert page.post(f"{API}/request-rules/seen", json=late, headers=ORIGIN).status_code == 200

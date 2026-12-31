@@ -24,7 +24,8 @@ showed what waits when the page was opened, and did not change after that.
    `approved`, because an option can be a no: a program that looks for a yes finds none. Who
    may answer, and how they are signed in, is as in ADR 0019 decision 3. The message in the
    conversation has the number of the option, never the asker's text under the person's name.
-3. **A standing permission never covers a question**, and cannot be given with one.
+3. **A standing permission never covers a question**, and cannot be given with one. The same
+   goes for a yes or no with a reason or a source (ADR 0019 decision 13).
 4. **Answered where it was asked** (`answer_at_source`): some chats accept a yes only from the
    person there. The card then shows the question and a link, and the store refuses an answer.
 5. **Taking it back** (`request_close`): only the asker, only its own open request, as

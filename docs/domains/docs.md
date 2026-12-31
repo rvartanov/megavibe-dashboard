@@ -142,7 +142,7 @@ A grant in mode `approve` makes a save wait for a person's approval, like every 
 | `GET /page?path=&version=` | the page and one version (default the current one) |
 | `PUT /page` | `{"path", "body", "base_version", "reason"?, "source"?}` |
 | `GET /history?path=` | versions, newest first (without their text) |
-| `GET /diff?path=&from=&to=` | the changed lines as a unified diff |
+| `GET /diff?path=&from=&to=` | the changed lines as a unified diff; when comparing takes too long, the change as one block, with a line that starts with `\` and says so |
 | `POST /restore` | `{"path", "version", "base_version", "reason"?, "source"?}` |
 | `GET /proposals?status=&path=&to_decide=` | proposals: `live` (default), one status or `all`; `to_decide` those that wait for the caller |
 | `GET /proposals/{id}` | the text, the changed lines, the steps, and what the caller may do |

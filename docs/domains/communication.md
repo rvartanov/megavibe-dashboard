@@ -46,7 +46,8 @@ and is decided once. Agents look at the status (`request_get`), never at a messa
 While approving, the person can choose "do not ask again" for exactly that request (the same
 summary and action letter for letter, kind, asker and worker), in that conversation, with an end and a limit per 24 hours. The next request like it is
 approved at once and names its `rule`; the Reception
-shows it until the person says "Seen". Deleting, access and money always ask. The rules stand
+shows it until the person says "Seen". Deleting, access and money always ask, and so does a
+request with a `reason` or a `source`: the person has not read those words. The rules stand
 on the Approvals page with Pause and End. The one who does the work hands a request back with
 `request_return` when the kind is not honest or it goes too far; then the person decides and the
 rule pauses.

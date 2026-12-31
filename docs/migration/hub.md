@@ -134,7 +134,9 @@ grant is not carried over.
 - **Approvals.** Where a grant asks for an approval or a proposal, the listener answers
   `403` with error `approval_required`: the old API cannot carry one. Use MVD's `/mcp`.
 - **Errors** keep the hub's shape and codes (`unauthorized`, `forbidden`, `not_found`,
-  `invalid`, `conflict`, `rate_limited`) with MVD's message.
+  `invalid`, `conflict`, `rate_limited`, `too_large`) with MVD's message. A body over 64 KB is
+  refused without reading the rest; one that MVD cannot use (no JSON, nested too deeply, half a
+  character, a number that is too large) gives `400 invalid`.
 - **Revoking.** A token revoked in the old hub after the import is not revoked in MVD: revoke
   it in both (`mvd hub token revoke` and the hub), because `/v0/aria/check` still reads the
   hub's own table.
