@@ -1141,6 +1141,11 @@ def test_an_app_that_connects_again_goes_on_as_the_agent_it_was(
     agent = core.identities.get(connection.principal)
     assert agent is not None
     before = core.roles.live_roles_direct(agent)
+    came_in = core.oauth.authenticate(got["access_token"], issuer=MVD)
+    assert came_in is not None
+    assert came_in.token == connection.id
+    assert not core.way_in_revoked(connection.id)
+    core.identities.issue_token(agent.id, "key")
     client.cookies.clear()
     request_id, verifier = _pending(client, got["admin"])
     shown = client.get(f"/api/core/oauth/requests/{request_id}").json()["existing"]
@@ -1154,7 +1159,14 @@ def test_an_app_that_connects_again_goes_on_as_the_agent_it_was(
     new = _exchange(client, _query(decided.json()["redirect"])["code"], verifier).json()
     assert _tools(client, new["access_token"]).status_code == 200
     assert core.roles.live_roles_direct(agent) == before
-    assert [c.principal for c in core.oauth.connections()] == [agent.id]
+    [now] = core.oauth.connections()
+    assert now.principal == agent.id
+    assert core.way_in_revoked(connection.id)
+    # The page said that its key goes on; the log says which sign-in took the place of which.
+    assert [e["keys"] for e in shown] == [True]
+    assert agent.id in {p.id for *_, p in core.identities.working_tokens()}
+    said = [e.target for e in core.audit.entries() if "reconnect" in e.target]
+    assert f"connection={now.id} ended={connection.id}" in said[-1]
 
 
 def test_an_agent_without_a_sign_in_is_connected_again_with_its_role(
@@ -1189,6 +1201,9 @@ def test_an_app_never_takes_the_place_of_who_it_may_not_be(core: Core, client: T
     core.roles.assign(role.id, by=admin, principal=paused)
     core.identities.issue_token(paused.id, "key")
     core.identities.set_active(paused.id, False)
+    machine = core.identities.add("machine.server-a", Kind.AGENT)
+    core.roles.assign(role.id, by=admin, principal=machine)
+    core.identities.issue_token(machine.id, "key")
     client.cookies.clear()
     request_id, _ = _pending(client, got["admin"])
     shown = client.get(f"/api/core/oauth/requests/{request_id}").json()["existing"]
@@ -1198,6 +1213,7 @@ def test_an_app_never_takes_the_place_of_who_it_may_not_be(core: Core, client: T
         (own.id, 404),
         (theirs.id, 400),
         (paused.id, 404),
+        (machine.id, 404),
         (other.id, 404),
         ("p_0000000000000000", 404),
     ):

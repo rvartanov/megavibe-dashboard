@@ -2138,6 +2138,7 @@
   "oauth.error.roles_need_approval": "One of these roles needs an approval here. Connect with fewer roles, or add the role afterwards on the Roles page.",
   "oauth.existing": "Which one",
   "oauth.existing_hint": "It keeps its name, roles, tasks and conversations. The sign-in it had stops at once.",
+  "oauth.existing_keys": "This agent also has a key. The key goes on working. Revoke it on the agent's page if you no longer need it.",
   "oauth.from_host": "The request comes from {host}.",
   "oauth.from_this_computer": "The request comes from a program on your own computer.",
   "oauth.gets": "What does this connection get?",

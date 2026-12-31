@@ -2138,6 +2138,7 @@
   "oauth.error.roles_need_approval": "Een van deze rollen vraagt hier goedkeuring. Koppel met minder rollen, of voeg de rol daarna toe op de pagina Rollen.",
   "oauth.existing": "Welke",
   "oauth.existing_hint": "Naam, rollen, taken en gesprekken blijven. De aanmelding die er was, stopt meteen.",
+  "oauth.existing_keys": "Deze agent heeft ook een sleutel. Die blijft werken. Trek hem in op de pagina van de agent als je hem niet meer nodig hebt.",
   "oauth.from_host": "Het verzoek komt van {host}.",
   "oauth.from_this_computer": "Het verzoek komt van een programma op je eigen computer.",
   "oauth.gets": "Wat krijgt deze koppeling?",

@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from mvd.core.builtin import had_a_key
 from mvd.core.context import Core
-from mvd.core.identity import DEFAULT_TOKEN_DAYS, MAX_TOKEN_DAYS, Kind, Principal
+from mvd.core.identity import DEFAULT_TOKEN_DAYS, MACHINE, MAX_TOKEN_DAYS, Kind, Principal
 from mvd.core.oauth import (
     ACCESS_SECONDS,
     MCP_RESOURCE_PATH,
@@ -441,10 +441,13 @@ def _reconnectable(core: Core, who: Principal, client: str) -> list[dict[str, An
     """The agents whose sign-in this person may replace (:func:`_reconnect`), those that this
     same app used before first."""
     before = core.oauth.principals_of(client)
+    with_key = {p.id for *_, p in core.identities.working_tokens()}
     found = []
     for agent in core.identities.all():
         roles = core.roles.live_roles_direct(agent) if agent.kind is Kind.AGENT else []
         if not agent.active or not roles or not had_a_key(core, agent):
+            continue
+        if agent.name.startswith(MACHINE):  # a machine never changes into an app
             continue
         try:
             core.roles.check_credential(roles[0][1], by=who, assignment_id=roles[0][0])
@@ -452,7 +455,14 @@ def _reconnectable(core: Core, who: Principal, client: str) -> list[dict[str, An
             continue
         names = [name for _, _, name in roles]
         found.append(
-            {"id": agent.id, "name": agent.name, "roles": names, "same_app": agent.id in before}
+            {
+                "id": agent.id,
+                "name": agent.name,
+                "roles": names,
+                "same_app": agent.id in before,
+                # Its keys go on working beside the new sign-in; the page says so.
+                "keys": agent.id in with_key,
+            }
         )
     return sorted(found, key=lambda a: (not a["same_app"], a["name"]))
 
@@ -467,6 +477,7 @@ def _reconnect(core: Core, who: Principal, request_id: str, agent_id: str, days:
         agent is None
         or agent.kind is not Kind.AGENT
         or not agent.active
+        or agent.name.startswith(MACHINE)
         or not roles
         or not had_a_key(core, agent)  # MVD's own agent never signs in from outside
     ):
@@ -490,22 +501,27 @@ def _reconnect(core: Core, who: Principal, request_id: str, agent_id: str, days:
         )
     assignment, role_id, _ = roles[0]
 
-    def run() -> str:
+    def run() -> tuple[str, str]:
         core.roles.check_credential(role_id, by=who, assignment_id=assignment)
-        return core.oauth.approve(
+        ended = {c.id for c in core.oauth.connections(agent.id)}
+        location = core.oauth.approve(
             request_id, entity=agent, assignment=assignment, days=days, by=who, replace=True
         )
+        [made] = {c.id for c in core.oauth.connections(agent.id)} - ended
+        return location, f"connection={made} ended={','.join(sorted(ended)) or 'none'}"
 
     try:
-        return perform(
+        location, _ = perform(
             core,
             who,
             manage,
             run,
             scope=f"role:{role_id}",
             detail=f"reconnect principal={agent_id} via=oauth days={days}",
+            outcome_detail=lambda r: r[1],
             at_least=strictest([m for m in modes if m is not None] + [Mode.FREE]),
         )
+        return location
     except RoleError as exc:
         raise bad_request(exc) from None
     except OAuthError as exc:

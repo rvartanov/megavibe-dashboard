@@ -29,6 +29,7 @@ from mvd.app import build_core, create_app
 from mvd.core.context import Core
 from mvd.core.events import Event
 from mvd.core.identity import Kind, Principal, Restriction
+from mvd.core.oauth import canonical_resource
 from mvd.core.permissions import Mode
 from mvd.system import orders as orders_module
 from mvd.system.errors import StateError
@@ -458,6 +459,42 @@ def test_a_token_taken_back_cancels_what_it_asked(world: World) -> None:
     world.ask()
     for token in world.core.identities.tokens(world.entity.id):
         world.core.identities.revoke_token(str(token["id"]))
+    assert world.claim() == {"order": None, "stop": [number]}
+
+
+def test_an_app_that_is_disconnected_cancels_what_it_asked(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its role stays (ADR 0028 decision 8), so the order looks at the sign-in itself."""
+    core, later = world.core, "2999-01-01T00:00:00+00:00"
+    with core.store.transaction() as conn:
+        conn.execute(
+            "INSERT INTO oauth_grant (id, client, principal, assignment, resource, expires_at,"
+            " created_by, created_at) VALUES ('og_a', 'c', ?, ?, ?, ?, 'person:x', ?)",
+            (
+                world.entity.id,
+                world.assignment,
+                canonical_resource("https://mvd.test"),
+                later,
+                later,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO oauth_access (hash, grant_id, expires_at) VALUES ('h', 'og_a', ?)",
+            (later,),
+        )
+    app = core.oauth.access_principal("h", issuer="https://mvd.test")
+    assert app is not None
+    own = core.identities.authenticate
+    secret = world.token["Authorization"].removeprefix("Bearer ")
+    monkeypatch.setattr(
+        core.identities, "authenticate", lambda t, **more: app if t == secret else own(t, **more)
+    )
+    world.ask()
+    number = world.claimed()["number"]
+    world.ask()
+    assert core.oauth.end_connection("og_a")
+    assert core.roles.live_roles_direct(world.entity)
     assert world.claim() == {"order": None, "stop": [number]}
 
 

@@ -334,9 +334,9 @@ class Principal:
     # Set when a role acts for this person under the person's standing order (plan step 0b):
     # only the order's actions, each in mode ``report`` at least, never touching the agent.
     standing: Standing | None = None
-    # The token the principal came in with (its id, never the token), so that work that waits
-    # can end when that token is taken back (:meth:`Identities.token_revoked`). None for
-    # another sign-in, such as an OAuth connection, whose revocation ends its assignment.
+    # The token or the OAuth connection the principal came in with (its id, never the token), so
+    # that work that waits can end when that is taken back (``Core.way_in_revoked``). None for
+    # another sign-in.
     token: str | None = field(default=None, compare=False)
     # On a remembered device whose sign-in no longer counts as strong (see ``sessions``): the
     # person is signed in, but a risky action asks for the passkey first (``Core.perform``).

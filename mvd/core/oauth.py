@@ -42,6 +42,7 @@ from mvd.core.storage import Migration, Schema, Store, utc_now
 
 ACCESS_PREFIX = "mvda_"
 REFRESH_PREFIX = "mvdr_"
+GRANT_PREFIX = "og_"
 CODE_PREFIX = "mvdc_"
 log = logging.getLogger(__name__)
 
@@ -663,7 +664,7 @@ class OAuth:
         assignment. Returns the address to send the browser back to.
         """
         code = CODE_PREFIX + secrets.token_urlsafe(32)
-        grant_id = "og_" + secrets.token_hex(12)
+        grant_id = GRANT_PREFIX + secrets.token_hex(12)
         with self._store.unit() as conn:
             found = self._take(conn, request_id)
             if replace:
@@ -922,7 +923,16 @@ class OAuth:
             assignment=str(row[1]),
             role=role[1],
             roles=acting_roles(conn, principal, role[1]),
+            token=grant_id,
         )
+
+    def grant_revoked(self, grant_id: str) -> bool:
+        """Whether a connection was ended (or is gone). One that only ran out was not."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT revoked_at FROM oauth_grant WHERE id = ?", (grant_id,)
+            ).fetchone()
+        return row is None or row[0] is not None
 
     def revoke(self, token: str) -> None:
         """RFC 7009: a refresh token ends its grant, an access token only itself. An

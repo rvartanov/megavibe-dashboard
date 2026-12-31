@@ -215,6 +215,26 @@ def test_nobody_else_gets_more_by_an_update(core: Core, maintainer: Principal, w
     assert [g for g in ALL if g not in _grants(core)] == []
 
 
+def test_an_app_that_was_disconnected_is_no_longer_the_concierge(
+    core: Core, maintainer: Principal
+) -> None:
+    role = core.roles.create_role("concierge", by=maintainer)
+    other = core.identities.add("outside", Kind.AGENT)
+    held = core.roles.assign(role.id, by=maintainer, principal=other)
+    later = "2999-01-01T00:00:00+00:00"
+    with core.store.transaction() as conn:
+        conn.execute(
+            "INSERT INTO oauth_grant (id, client, principal, assignment, resource, expires_at,"
+            " created_by, created_at) VALUES ('og_a', 'c', ?, ?, 'r', ?, 'person:x', ?)",
+            (other.id, held.id, later, later),
+        )
+    runner.begin(core)
+    assert _grants(core) == []
+    core.oauth.end_connection("og_a")
+    runner.begin(core)
+    assert [g for g in ALL if g not in _grants(core)] == []
+
+
 def test_what_the_maintainer_takes_away_stays_away(core: Core, maintainer: Principal) -> None:
     runner.begin(core)
     role = core.roles.role_by_name("concierge")

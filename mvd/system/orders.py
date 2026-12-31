@@ -788,7 +788,7 @@ class Orders:
             if datetime.fromisoformat(session["ends_at"]) <= now:
                 return "session_over"
             grant = session["grant_id"]
-        if order["token"] is not None and self._core.identities.token_revoked(order["token"]):
+        if order["token"] is not None and self._core.way_in_revoked(order["token"]):
             return "right_ended"
         who = self._core.identities.get(order["principal"])
         if who is None or not who.active:

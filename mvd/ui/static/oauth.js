@@ -105,8 +105,9 @@ export async function showOAuth(ctx) {
       <label class="ds-check"><input type="radio" name="who" value="new" checked> ${esc(t("oauth.who_new"))}</label>
       <label class="ds-check"><input type="radio" name="who" value="existing"> ${esc(t("oauth.who_existing"))}</label></fieldset>
       <div data-who="existing" hidden><label class="ds-field"><span class="ds-label">${esc(t("oauth.existing"))}</span>
-      <select class="ds-select" name="replaces">${existing.map((a) => `<option value="${esc(a.id)}">${esc(`${a.name} (${a.roles.join(", ")})`)}${a.same_app ? ` ${esc(t("oauth.same_app"))}` : ""}</option>`).join("")}</select>
-      <span class="ds-hint">${esc(t("oauth.existing_hint"))}</span></label></div>` : ""}
+      <select class="ds-select" name="replaces">${existing.map((a) => `<option value="${esc(a.id)}"${a.keys ? " data-keys" : ""}>${esc(`${a.name} (${a.roles.join(", ")})`)}${a.same_app ? ` ${esc(t("oauth.same_app"))}` : ""}</option>`).join("")}</select>
+      <span class="ds-hint">${esc(t("oauth.existing_hint"))}</span></label>
+      <p class="ds-callout ds-callout--warning" data-keys hidden>${esc(t("oauth.existing_keys"))}</p></div>` : ""}
       <div data-who="new"><fieldset class="ds-field"><legend class="ds-label">${esc(t("oauth.gets"))}</legend>
       <label class="ds-check"><input type="radio" name="kind" value="role" ${roles.length ? "checked" : "disabled"}> ${esc(t("oauth.gets_role"))}</label>
       <label class="ds-check"><input type="radio" name="kind" value="rights" ${roles.length ? "" : "checked"}> ${esc(t("oauth.gets_rights"))}</label></fieldset>
@@ -161,6 +162,12 @@ export async function showOAuth(ctx) {
       for (const part of form.querySelectorAll("[data-who]")) part.hidden = part.dataset.who !== radio.value;
       form.querySelector('input[name="name"]').disabled = radio.value === "existing"; // else the browser asks for it
     });
+  }
+  const which = form.querySelector("select[name=replaces]");
+  const keys = () => { form.querySelector("p[data-keys]").hidden = !which.selectedOptions[0]?.hasAttribute("data-keys"); };
+  if (which) {
+    which.addEventListener("change", keys);
+    keys();
   }
   form.addEventListener("submit", (event) => {
     event.preventDefault();
