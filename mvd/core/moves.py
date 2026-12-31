@@ -247,12 +247,14 @@ def carry(
         kept += _keep_tokens(perms, conn, tokens, old, new, actions)
         after = reach(perms, new, actions)
         changes = _changes(before, after)
-        told = {(c.holder, c.action) for c in changes}
+        told = {(c.holder, c.action): c for c in changes}
         for change in _changes(adding, _reach(perms, _adding(perms), new, actions)):
+            said = told.get((change.holder, change.action))
+            if said is not None and said.before is not None and change.before is None:
+                # Without a role only the mode changes; signed in with one it is new.
+                changes[changes.index(said)] = change
             # Stricter with a role alone takes nothing from anybody that was not said already.
-            if (change.holder, change.action) not in told and (
-                change.before is None or stricter(change.before, change.after)
-            ):
+            elif said is None and (change.before is None or stricter(change.before, change.after)):
                 changes.append(change)
         changes += _token_gains(perms, tokens, old, new, before, after)
         if any(c.holder not in accept for c in changes):

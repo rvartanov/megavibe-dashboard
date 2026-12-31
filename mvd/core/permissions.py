@@ -1012,6 +1012,26 @@ class Permissions:
             return None
         return Mode.FREE if registered.risk is Risk.READ else strictest(modes)
 
+    def loosened(
+        self, gone: Iterable[HolderGrant], left: Iterable[Grant | HolderGrant]
+    ) -> list[HolderGrant]:
+        """Those of ``gone`` that hold something back: without them a looser one of ``left``
+        decides for the same thing, because the strictest mode wins."""
+        rest = list(left)
+        return [g for g in gone if any(self._holds_back(g, other) for other in rest)]
+
+    def _holds_back(self, strict: HolderGrant, other: Grant | HolderGrant) -> bool:
+        if _STRICTNESS[strict.mode] <= _STRICTNESS[other.mode]:
+            return False
+        if not (
+            _scope_covers(strict.scope, other.scope) or _scope_covers(other.scope, strict.scope)
+        ):
+            return False
+        return any(
+            a.risk is not Risk.READ and self.gives(strict, a) and self.gives(other, a)
+            for a in self._actions
+        )
+
     def within_limit(self, limit: Restriction, action: str, scope: str | None) -> bool:
         """Whether the limit of a token leaves ``action`` on ``scope`` open."""
         registered = self._actions.get(action)
@@ -1222,6 +1242,8 @@ def _mode(
         if found is Mode.APPROVE or registered.name in principal.asks:
             # What the person may only do after an approval is outside any order.
             return None
+        if registered.person_decides and not by_itself(because):
+            return None  # the person has it through a role, and needs an approval as well
         return strictest([found, Mode.REPORT])
     if registered.risk is Risk.READ:
         return Mode.FREE

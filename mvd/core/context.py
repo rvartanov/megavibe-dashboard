@@ -159,7 +159,9 @@ class Core:
                 held = self.roles.live_assignment_of(role.id, who) if role and role.active else None
                 if role is None or held is None:
                     return None
-                who = replace(who, assignment=held.id, role=role.name, roles=(role.name,))
+                who = replace(
+                    who, assignment=held.id, role=role.name, roles=(role.name,), adds=True
+                )
             found = replace(who, within=found)
         return found
 

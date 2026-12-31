@@ -196,6 +196,23 @@ def test_only_a_person_approves_a_risky_action(core: Core, kind: Kind) -> None:
     assert core.proposals.decide(filed, admin, "approve").status == "approved"
 
 
+def test_a_right_through_a_role_neither_shows_nor_refuses_a_proposal(core: Core) -> None:
+    admin, _ = _admin(core)
+    person = core.identities.add("person-b", Kind.PERSON)
+    role = core.roles.create_role("manages-people", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.principal.manage")
+    core.roles.assign(role.id, by=admin, principal=person)
+    agent, _ = _agent(core)
+    context = RequestContext("a" * 64, "POST /made-up", body=b"{}")
+    filed = core.proposals.file(agent, "core.principal.manage", None, context)
+    assert filed is not None
+    assert core.permissions.mode(person, "core.principal.manage") is Mode.FREE
+    for decision in ("reject", "answer", "approve"):
+        with pytest.raises(ProposalError):
+            core.proposals.decide(filed, person, decision, reason="no")
+    assert core.proposals.decide(filed, admin, "reject", reason="no").status == "rejected"
+
+
 def test_rejected_and_answered_proposals_never_run(core: Core) -> None:
     admin, _ = _admin(core)
     concierge = _concierge(core, admin)

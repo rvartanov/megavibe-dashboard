@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ from older import as_before
 from mvd.app import build_core
 from mvd.core import own_rights
 from mvd.core.context import Core
-from mvd.core.identity import Kind, Principal, Restriction
+from mvd.core.identity import Kind, Principal, Restriction, Standing
 from mvd.core.permissions import Mode
 from mvd.core.proposals import as_concierge
 from mvd.core.roles import Role, RoleError
@@ -152,3 +153,80 @@ def test_a_new_key_needs_the_single_rights_as_well(core: Core, admin: Principal)
     with pytest.raises(RoleError) as refused:
         core.roles.check_credential(role.id, by=maker, assignment_id=given.id)
     assert refused.value.about == {"kind": "agent", "name": "agent-a", "rights": [READ]}
+
+
+def test_the_concierge_works_within_a_stricter_single_right_too(
+    core: Core, admin: Principal
+) -> None:
+    role = _role(core, admin, "keeps-the-tasks", WRITE)
+    agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    core.permissions.grant(agent, by=admin, pattern=WRITE, mode=Mode.APPROVE)
+    for_whom = core.all_of([(agent.id, role.name)])
+    assert for_whom is not None
+    assert core.permissions.mode(for_whom, WRITE) is Mode.APPROVE
+
+
+def _held_back(core: Core, admin: Principal, who: Principal) -> tuple[Role, str]:
+    """Free by a single right, and only after an approval through a role."""
+    core.permissions.grant(who, by=admin, pattern=WRITE)
+    role = _role(core, admin, "holds-back", WRITE, mode=Mode.APPROVE)
+    given = core.roles.assign(role.id, by=admin, principal=who)
+    assert core.permissions.mode(who, WRITE) is Mode.APPROVE
+    return role, given.id
+
+
+@pytest.mark.parametrize("off", [False, True])
+def test_nobody_loosens_themselves_by_ending_a_role(
+    core: Core, admin: Principal, off: bool
+) -> None:
+    other = core.identities.add("person-b", Kind.PERSON)
+    core.permissions.grant(other, by=admin, pattern=RISKY)
+    role, given = _held_back(core, admin, other)
+
+    def end(by: Principal) -> None:
+        if off:
+            core.roles.set_role_active(role.id, False, by=by)
+        else:
+            core.roles.end_assignment(given, by=by)
+
+    with pytest.raises(RoleError, match="nobody loosens their own grant"):
+        end(other)
+    # Somebody who may not do it freely does not give that either.
+    third = core.identities.add("person-c", Kind.PERSON)
+    core.permissions.grant(third, by=admin, pattern=RISKY)
+    with pytest.raises(RoleError, match="do not hold freely"):
+        end(third)
+    order = Standing("so_1", "p_1", "agent:a", (RISKY,))
+    with pytest.raises(RoleError, match="standing order never ends"):
+        end(replace(admin, standing=order))
+    assert core.permissions.mode(other, WRITE) is Mode.APPROVE
+    end(admin)
+    assert core.permissions.mode(other, WRITE) is Mode.FREE
+
+
+def test_a_role_that_holds_nothing_back_is_ended_by_whoever_manages_roles(
+    core: Core, admin: Principal
+) -> None:
+    """Taking access away needs no right of your own."""
+    other = core.identities.add("person-b", Kind.PERSON)
+    core.permissions.grant(other, by=admin, pattern=WRITE, scope="board:a")
+    role = _role(core, admin, "strict", WIKI, mode=Mode.APPROVE)
+    core.permissions.grant_holder(
+        role.holder, by=admin, pattern=WRITE, scope="board:b", mode=Mode.APPROVE
+    )
+    given = core.roles.assign(role.id, by=admin, principal=other)
+    third = core.identities.add("person-c", Kind.PERSON)
+    core.permissions.grant(third, by=admin, pattern=RISKY)
+    assert core.roles.end_assignment(given.id, by=third)
+
+
+def test_a_standing_order_does_not_skip_the_approval_of_its_person(
+    core: Core, admin: Principal
+) -> None:
+    """What a person has through a role and always waits for an approval, no order does."""
+    person = core.identities.add("person-b", Kind.PERSON)
+    role = _role(core, admin, "manages-roles", RISKY)
+    core.roles.assign(role.id, by=admin, principal=person)
+    assert core.permissions.mode(person, RISKY) is Mode.APPROVE
+    order = Standing("so_1", "p_1", "agent:a", (RISKY,))
+    assert core.permissions.mode(replace(person, standing=order), RISKY) is None

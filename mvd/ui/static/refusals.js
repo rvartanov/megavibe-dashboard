@@ -47,6 +47,7 @@ const SENTENCES = [
   ["only someone acting as themselves changes a grant", "change_as_self"],
   ["nobody changes a {kind} they are part of", "part_of_change"],
   ["nobody grants rights to a {kind} they are part of", "part_of_grant"],
+  ["a standing order never ends a role that holds somebody back", "standing_holds_back"],
   ["nobody loosens their own grant", "own_looser"],
   ["give either a role or an action pattern", "role_or_action"],
   ["pattern matches no action: {name}", "no_such_action"],

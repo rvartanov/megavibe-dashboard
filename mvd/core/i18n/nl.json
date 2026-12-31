@@ -2444,6 +2444,7 @@
   "refusal.service_signout": "het uitlogadres moet beginnen met https://.",
   "refusal.service_taken": "er is al een dienst met de korte naam {name}.",
   "refusal.sort_agent_only": "dit kan alleen anders bij een AI of een programma, niet bij een persoon of een machine.",
+  "refusal.standing_holds_back": "een vaste opdracht beëindigt nooit een rol die iemand juist afremt.",
   "refusal.token_active": "deze persoon of agent is niet actief, dus er komt geen sleutel.",
   "refusal.token_days": "een sleutel werkt 1 tot {count} dagen.",
   "refusal.token_done": "deze sleutel is al vernieuwd of gestopt.",

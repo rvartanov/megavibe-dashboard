@@ -140,7 +140,8 @@ def acting(core: Core) -> Principal | None:
     assignment = core.roles.live_assignment_of(role.id, found)
     if assignment is None:
         return None
-    # As this role only: what else the agent may do does not count here.
+    # In this role, not its others. Its single rights add up, as for anybody; what it decides
+    # for somebody else is narrowed to the role (``proposals.as_concierge``).
     return replace(found, assignment=assignment.id, role=role.name, roles=(role.name,), adds=True)
 
 

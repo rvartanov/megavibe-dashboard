@@ -207,6 +207,19 @@ def test_a_right_that_counts_keeps_counting(core: Core) -> None:
     assert modes(core, acting, OTHER)[1] is None
 
 
+def test_a_key_with_a_role_that_gains_is_told_as_that(core: Core) -> None:
+    """Without a role only the mode changes; for the key with one the object is new."""
+    a = agent(core, "agent-a", (READ, "vault:demo", "free"))
+    as_before(core.store)
+    core.permissions.grant(
+        a, by=boss(core), pattern=READ, scope="vault:shared", mode=Mode.APPROVE, bootstrap=True
+    )
+    with pytest.raises(Widens) as stopped:
+        carry(core.permissions, OLD, NEW, ACTIONS, by="x")
+    [change] = [c for c in stopped.value.changes if c.action == READ]
+    assert (change.holder, change.before, change.after) == (f"principal:{a.id}", None, Mode.APPROVE)
+
+
 def test_too_many_exceptions_stop_the_move(core: Core) -> None:
     b = core.identities.add("agent-b", Kind.AGENT)
     cut = [f"vault:shared/{n}" for n in range(MAX_EXCLUDED)]

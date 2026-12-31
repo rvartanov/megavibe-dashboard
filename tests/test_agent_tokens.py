@@ -341,3 +341,32 @@ def test_introspection_counts_only_the_token_s_own_role(core: Core, client: Test
     for grant in core.permissions.holder_grants(role.holder):
         core.permissions.revoke(grant.id, by=_admin(core))
     assert _introspect(client, service, access).json() == {"active": False}
+
+
+def test_a_token_never_leans_on_a_role_it_does_not_name(core: Core, client: TestClient) -> None:
+    service = _service(core, client)
+    token = _role_token(core)
+    _allow(core, "director", "service:svc")
+    agent = core.identities.by_name("agent-a")
+    assert agent is not None
+    plain = core.identities.issue_token(agent.id, "plain")[1]
+    assert core.permissions.allowed(agent, "core.service.use", "service:svc")
+    assert _ask(client, plain, "service:svc").json()["error"] == "invalid_target"
+    # With a right of its own it does, for as long as it has that.
+    own = core.permissions.grant(
+        agent, by=_admin(core), bootstrap=True, pattern="core.service.use", scope="service:svc"
+    )
+    access = _ask(client, plain, "service:svc").json()["access_token"]
+    assert _introspect(client, service, access).json()["active"] is True
+    core.permissions.revoke(own.id)
+    assert _introspect(client, service, access).json() == {"active": False}
+    # And a stricter single right counts for the key with the role.
+    core.permissions.grant(
+        agent,
+        by=_admin(core),
+        bootstrap=True,
+        pattern="core.service.use",
+        scope="service:svc",
+        mode="approve",
+    )
+    assert _ask(client, token, "service:svc").json()["error"] == "invalid_target"

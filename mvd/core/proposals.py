@@ -325,9 +325,11 @@ class Proposals:
         ):
             return False
         # The concierge triages every proposal; a person sees only what they could do.
-        return is_concierge(decider) or (
-            self._permissions.mode(decider, proposal.action, proposal.scope) is not None
-        )
+        if is_concierge(decider):
+            return True
+        answer = self._permissions.answer(decider, proposal.action, proposal.scope)
+        # What came through a role does not decide for somebody else, a refusal neither.
+        return answer.mode is not None and by_itself(answer.because)
 
     # -- using ------------------------------------------------------------
 

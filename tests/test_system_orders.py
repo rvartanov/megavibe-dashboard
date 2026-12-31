@@ -615,6 +615,30 @@ def test_an_assistant_needs_the_stop_by_name(world: World) -> None:
     assert world.client.post(f"{BASE}/stop-all", headers=world.token).status_code == 200
 
 
+def test_the_stop_by_name_for_one_machine_stops_no_other(world: World) -> None:
+    holder = world.core.roles.role(world.role)
+    assert holder is not None
+    world.core.permissions.grant_holder(holder.holder, by=world.person, role="system-viewer")
+    world.core.permissions.grant(
+        world.entity, by=world.person, pattern="system.machine.stop", scope="machine:server-a"
+    )
+    refused = world.client.post(f"{BASE}/stop-all", headers=world.token)
+    assert refused.json()["detail"]["code"] == "stop_by_person"
+
+
+def test_a_stricter_single_right_stops_what_waits(world: World) -> None:
+    order = world.ask().json()["id"]
+    world.core.permissions.grant(
+        world.entity,
+        by=world.person,
+        pattern="system.machine.actions",
+        scope="machine:server-a",
+        mode=Mode.APPROVE,
+    )
+    assert world.claim()["order"] is None
+    assert world.follow(order)["code"] == "needs_approval"
+
+
 def test_a_full_machine_hears_stops_only(world: World) -> None:
     running = world.ask().json()["id"]
     number = world.claimed()["number"]

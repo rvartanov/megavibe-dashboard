@@ -2444,6 +2444,7 @@
   "refusal.service_signout": "the sign-out address has to start with https://.",
   "refusal.service_taken": "there is a service with the short name {name} already.",
   "refusal.sort_agent_only": "only an AI or a program can change this, not a person or a machine.",
+  "refusal.standing_holds_back": "a standing order never ends a role that holds somebody back.",
   "refusal.token_active": "this person or agent is not active, so there is no key.",
   "refusal.token_days": "a key works for 1 to {count} days.",
   "refusal.token_done": "this key was already renewed or stopped.",

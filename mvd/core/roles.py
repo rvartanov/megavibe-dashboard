@@ -43,7 +43,7 @@ from mvd.core.identity import (
     principal_groups,
     same_name,
 )
-from mvd.core.permissions import Holder, Permissions
+from mvd.core.permissions import Grant, Holder, HolderGrant, Mode, Permissions
 from mvd.core.storage import Store, utc_now
 
 DESCRIPTION_LENGTH = 500
@@ -366,6 +366,9 @@ class Roles:
                 if self._permissions.touches_stand_in(by, role.holder):
                     raise RoleError("a standing order never enables a role its agent fills")
                 self._check_holder(by, role.holder)
+            if role.active and not active:
+                for one in self.assignments(role.id):
+                    self._check_loosens(conn, by, one, role)
             conn.execute("UPDATE role SET active = ? WHERE id = ?", (int(active), role_id))
 
     # -- groups -----------------------------------------------------------
@@ -632,9 +635,15 @@ class Roles:
         return entity, assignment, token
 
     def end_assignment(self, assignment_id: str, *, by: Principal) -> bool:
-        """End an assignment: every token bound to it stops at its next request."""
+        """End an assignment: every token bound to it stops at its next request. A role can
+        also hold something back (ask an approval for what a single right gives freely): ending
+        it is then checked as removing such a right is (:meth:`Permissions.revoke`)."""
         self._check_authority(by)
-        with self._store.transaction() as conn:
+        with self._store.unit() as conn:
+            given = self.assignment(assignment_id)
+            role = self.role(given.role) if given is not None else None
+            if given is not None and role is not None:
+                self._check_loosens(conn, by, given, role)
             return (
                 conn.execute(
                     "UPDATE assignment SET ended_at = ? WHERE id = ? AND ended_at IS NULL",
@@ -717,6 +726,40 @@ class Roles:
             self._check_singles(by, assignment_id)
 
     # -- checks -----------------------------------------------------------
+
+    def _check_loosens(
+        self, conn: sqlite3.Connection, by: Principal, gone: Assignment, role: Role
+    ) -> None:
+        """Raise when somebody may do something more freely without this assignment and ``by``
+        may not give that."""
+        strict = [
+            g for g in self._permissions.holder_grants(role.holder) if g.mode is not Mode.FREE
+        ]
+        if not strict:
+            return
+        if gone.principal is not None:
+            touched = [gone.principal]
+        else:
+            touched = sorted(self._principals_under(self._existing_group(gone.group or "")))
+        for member in touched:
+            who = self._identities.get(member)
+            if who is None or live_assignment(conn, gone.id, who.id) is None:
+                continue
+            left: list[Grant | HolderGrant] = list(self._permissions.grants_of(who.id))
+            for group in principal_groups(conn, who.id):
+                left += self._permissions.holder_grants(Holder("group", group))
+            for _, other in self.live_roles(who):
+                if other.id != role.id:
+                    left += self._permissions.holder_grants(other.holder)
+            opened = self._permissions.loosened(strict, left)
+            if not opened:
+                continue
+            if by.standing is not None:
+                raise RoleError("a standing order never ends a role that holds somebody back")
+            if who.id == by.id:
+                raise RoleError("nobody loosens their own grant")
+            if not self._permissions.holds_all(by, [replace(g, mode=Mode.FREE) for g in opened]):
+                raise RoleError("you cannot loosen what you do not hold freely")
 
     def _check_authority(self, by: Principal) -> None:
         if not by.active or by.assignment is not None or by.restriction is not None:
