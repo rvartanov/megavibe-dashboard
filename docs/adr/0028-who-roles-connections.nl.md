@@ -1,6 +1,6 @@
 # ADR 0028: Wie, rol en recht: toegang die een mens kan lezen
 
-- Status: aangenomen, 27-12-2026, met bij alle negen keuzes het advies zoals het hieronder staat; er is nog niets gebouwd
+- Status: aangenomen, 27-12-2026, met bij alle negen keuzes het advies zoals het hieronder staat; gebouwd tot nu toe: stap 1 en 2, en de regel uit besluit 10 dat alleen een mens een riskante handeling goedkeurt
 - Wijzigt: [ADR 0003](0003-roles-and-entities.nl.md) besluit 1, 2, 3, 4, 9, 15 en 19 (zie "Wat er in ADR 0003 verandert"), en dat een sleutel zichzelf verlengt
   ([ADR 0027](0027-modules.nl.md) besluit 34)
 - Hoort bij: [ADR 0027](0027-modules.nl.md) (modules, en welke diensten iemand ziet), [ADR 0012](0012-vault-by-role.nl.md) (kluis per rol),
