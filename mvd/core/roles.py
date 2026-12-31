@@ -789,20 +789,26 @@ class Roles:
     def end_assignment(self, assignment_id: str, *, by: Principal) -> bool:
         """End an assignment: every token bound to it stops at its next request. A role can
         also hold something back (ask an approval for what a single right gives freely): ending
-        it is then checked as removing such a right is (:meth:`Permissions.revoke`)."""
+        it is then checked as removing such a right is (:meth:`Permissions.revoke`).
+        Earlier times that somebody had the role and that ended by themselves go too: nobody
+        extends one of those to undo this."""
         self._check_authority(by)
         with self._store.unit() as conn:
             given = self.assignment(assignment_id)
             role = self.role(given.role) if given is not None else None
             if given is not None and role is not None:
                 self._check_loosens(conn, by, given, role)
-            return (
+            done = conn.execute(
+                "UPDATE assignment SET ended_at = ? WHERE id = ? AND ended_at IS NULL",
+                (utc_now(), assignment_id),
+            ).rowcount
+            if done and given is not None and given.principal is not None:
                 conn.execute(
-                    "UPDATE assignment SET ended_at = ? WHERE id = ? AND ended_at IS NULL",
-                    (utc_now(), assignment_id),
-                ).rowcount
-                > 0
-            )
+                    "UPDATE assignment SET ended_at = ? WHERE role = ? AND principal = ?"
+                    " AND ended_at IS NULL AND ends_at <= ?",
+                    (utc_now(), given.role, given.principal, utc_now()),
+                )
+            return done > 0
 
     def assignment(self, assignment_id: str) -> Assignment | None:
         with self._store.reading() as conn:

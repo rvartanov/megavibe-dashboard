@@ -231,9 +231,9 @@ def carry(
     with store.unit() as conn:
         before = reach(perms, old, actions)
         adding = _reach(perms, _adding(perms), old, actions)
-        was, was_adding = _all_grants(perms), _adding(perms)
-        until = _ends(perms, was, old, actions)
-        until_adding = _ends(perms, was_adding, old, actions)
+        was, was_adding, rules = _all_grants(perms), _adding(perms), _rules(conn)
+        until = _ends(perms, was, old, actions, rules)
+        until_adding = _ends(perms, was_adding, old, actions, rules)
         tokens = _tokens(conn)
         # A right on the object itself goes along with it.
         kept = 0
@@ -244,12 +244,14 @@ def carry(
             ).rowcount
         kept_out: tuple[str, ...] = ()
         if keep_out:
-            kept_out = _keep_out(perms, conn, new, actions, (before, until), (adding, until_adding))
+            kept_out = _keep_out(
+                perms, conn, new, actions, rules, (before, until), (adding, until_adding)
+            )
         now = _reach(perms, _adding(perms), new, actions)
-        there = _ends(perms, _adding(perms), new, actions, now)
+        there = _ends(perms, _adding(perms), new, actions, _rules(conn), now)
         kept += _give_missing(conn, adding, now, new, by, until_adding, there, adds=True)
         now = reach(perms, new, actions)
-        there = _ends(perms, _all_grants(perms), new, actions, now)
+        there = _ends(perms, _all_grants(perms), new, actions, _rules(conn), now)
         kept += _give_missing(conn, before, now, new, by, until, there, adds=False)
         kept += _keep_tokens(perms, conn, tokens, old, new, actions)
         after = reach(perms, new, actions)
@@ -265,7 +267,7 @@ def carry(
                 changes.append(change)
         gained = {(c.holder, c.action) for c in changes if c.before is None}
         for one, other in ((was, _all_grants(perms)), (was_adding, _adding(perms))):
-            for change in _later(perms, one, other, old, new, actions):
+            for change in _later(perms, (one, rules), (other, _rules(conn)), old, new, actions):
                 if (change.holder, change.action) not in gained:
                     gained.add((change.holder, change.action))
                     changes.append(change)
@@ -275,7 +277,35 @@ def carry(
         return Carried(kept, kept_out, tuple(changes))
 
 
-Until = dict[tuple[str, str], str]
+@dataclass(frozen=True)
+class _Span:
+    """How long a right goes on: until ``now`` when nobody uses it, and by ``rule`` never past
+    its last moment (:mod:`mvd.core.idle`)."""
+
+    now: str | None
+    rule: idle.Idle | None = None
+
+    @property
+    def most(self) -> str | None:
+        return self.rule.last if self.rule is not None else self.now
+
+    def outlasts(self, other: _Span) -> bool:
+        return ends.outlasts(self.most, other.most)
+
+
+FOREVER = _Span(None)
+Rules = Mapping[str, idle.Idle]
+Until = dict[tuple[str, str], _Span]
+
+
+def _rules(conn: sqlite3.Connection) -> dict[str, idle.Idle]:
+    """What stops without use, of every single right."""
+    rows = conn.execute("SELECT subject, days, last FROM idle WHERE kind = 'right'").fetchall()
+    return {str(r[0]): idle.Idle(int(r[1]), None if r[2] is None else str(r[2])) for r in rows}
+
+
+def _span(grant: Grant | HolderGrant, rules: Rules) -> _Span:
+    return _Span(getattr(grant, "ends_at", None), rules.get(grant.id))
 
 
 def _ends(
@@ -283,53 +313,79 @@ def _ends(
     everybody: Mapping[str, Sequence[Grant | HolderGrant]],
     scope: str,
     actions: Sequence[str],
+    rules: Rules,
     held: Reach | None = None,
 ) -> Until:
-    """``(holder, action)`` with the moment it stops at ``scope``, for what stops there. With
-    ``held``, the moment that the mode it has there stops, whatever else goes on."""
+    """``(holder, action)`` with how long it goes on at ``scope``, for what stops there. With
+    ``held``, how long the mode it has there goes on, whatever else does."""
     found: Until = {}
     for holder, grants in everybody.items():
         if all(getattr(g, "ends_at", None) is None for g in grants):
             continue
         for action in actions:
             mode = held.get(holder, {}).get(action) if held is not None else None
-            last: list[str | None] = [
-                getattr(g, "ends_at", None)
-                for g in grants
-                if (gives := perms.grants_mode([g], action, scope))
-                and (held is None or gives is mode)
-            ]
-            if last and None not in last:
-                found[holder, action] = max(end for end in last if end is not None)
+            longest: _Span | None = None
+            for g in grants:
+                gives = perms.grants_mode([g], action, scope)
+                if gives is None or (held is not None and gives is not mode):
+                    continue
+                one = _span(g, rules)
+                if (
+                    longest is None
+                    or one.outlasts(longest)
+                    or (one.most == longest.most and ends.outlasts(one.now, longest.now))
+                ):
+                    longest = one
+            if longest is not None and longest != FOREVER:
+                found[holder, action] = longest
     return found
 
 
 def _later(
     perms: Permissions,
-    was: Mapping[str, Sequence[Grant | HolderGrant]],
-    now: Mapping[str, Sequence[Grant | HolderGrant]],
+    was: tuple[Mapping[str, Sequence[Grant | HolderGrant]], Rules],
+    now: tuple[Mapping[str, Sequence[Grant | HolderGrant]], Rules],
     old: str,
     new: str,
     actions: Sequence[str],
 ) -> list[Change]:
     """What a holder gets at ``new`` when something ends: it has it there and had it no more at
-    ``old`` by then, or only stricter. Told as a gain, though it has the same today."""
+    ``old`` by then, or only stricter. Told as a gain, though it has the same today. What stops
+    without use is taken as used all the time, and once more with what holds back unused."""
     found = []
-    for holder, grants in now.items():
-        had = was.get(holder, ())
-        moments = sorted({end for g in (*had, *grants) if (end := getattr(g, "ends_at", None))})
+    for holder, grants in now[0].items():
+        had = was[0].get(holder, ())
+        if all(getattr(g, "ends_at", None) is None for g in (*had, *grants)):
+            continue
         for action in actions:
-            for moment in moments:
-                before, after = (
-                    perms.grants_mode(
-                        [g for g in some if ends.outlasts(getattr(g, "ends_at", None), moment)],
-                        action,
-                        scope,
-                    )
-                    for some, scope in ((had, old), (grants, new))
+            for strict_unused in (False, True):
+
+                def until(grant: Grant | HolderGrant, rules: Rules, short: bool) -> str | None:
+                    span = _span(grant, rules)
+                    return span.now if short and grant.mode is not Mode.FREE else span.most
+
+                here = [(g, until(g, was[1], strict_unused)) for g in had]
+                there = [(g, until(g, now[1], strict_unused)) for g in grants]
+                gain = next(
+                    (
+                        after
+                        for moment in sorted({end for _, end in (*here, *there) if end})
+                        for before, after in [
+                            tuple(
+                                perms.grants_mode(
+                                    [g for g, end in some if ends.outlasts(end, moment)],
+                                    action,
+                                    scope,
+                                )
+                                for some, scope in ((here, old), (there, new))
+                            )
+                        ]
+                        if after is not None and (before is None or stricter(before, after))
+                    ),
+                    None,
                 )
-                if after is not None and (before is None or stricter(before, after)):
-                    found.append(Change(holder, action, None, after))
+                if gain is not None:
+                    found.append(Change(holder, action, None, gain))
                     break
     return found
 
@@ -352,9 +408,10 @@ def _give_missing(
         for action, mode in held.items():
             at_new = now.get(holder, {}).get(action)
             key = (holder, action)
-            sooner = at_new is mode and ends.outlasts(until.get(key), there.get(key))
+            was, now_there = until.get(key, FOREVER), there.get(key, FOREVER)
+            sooner = was.outlasts(now_there) or ends.outlasts(was.now, now_there.now)
             if at_new is None or stricter(mode, at_new) or sooner:
-                _give(conn, holder, action, new, mode, by, until.get(key), adds=adds)
+                _give(conn, holder, action, new, mode, by, was, adds=adds)
                 count += 1
     return count
 
@@ -377,6 +434,7 @@ def _keep_out(
     conn: sqlite3.Connection,
     new: str,
     actions: Sequence[str],
+    rules: Rules,
     before: tuple[Reach, Until],
     adding: tuple[Reach, Until],
 ) -> tuple[str, ...]:
@@ -387,9 +445,9 @@ def _keep_out(
     for holder, grants in _all_grants(perms).items():
         for grant in grants:
             held, until = adding if grant.id in adds else before
-            had, last = held.get(holder, {}), getattr(grant, "ends_at", None)
+            had, last = held.get(holder, {}), _span(grant, rules)
             gives = [a for a in actions if perms.grants_mode([grant], a, new)]
-            if all(a in had and not ends.outlasts(last, until.get((holder, a))) for a in gives):
+            if all(a in had and not last.outlasts(until.get((holder, a), FOREVER)) for a in gives):
                 continue
             table = "holder_grant" if isinstance(grant, HolderGrant) else "grant_entry"
             if grant.scope == new:
@@ -414,7 +472,7 @@ def _give(
     scope: str,
     mode: Mode,
     by: str,
-    until: str | None = None,
+    until: _Span = FOREVER,
     *,
     adds: bool,
 ) -> None:
@@ -424,8 +482,10 @@ def _give(
         conn.execute(
             "INSERT INTO grant_entry (id, pattern, scope, mode, granted_by, granted_at, principal,"
             " adds_up, ends_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (grant := "g_" + secrets.token_hex(8), *values, int(adds), until),
+            (grant := "g_" + secrets.token_hex(8), *values, int(adds), until.now),
         )
+        if until.rule is not None:  # it goes on by use there too, from the same day
+            idle.keep(conn, "right", grant, target, until.rule.last, until.rule.days)
     else:
         column = "role" if kind == "role" else "grp"
         conn.execute(

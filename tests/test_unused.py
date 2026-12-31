@@ -14,6 +14,7 @@ from strong import make_strong
 from test_oauth import _connected, documents, fake_fetch  # noqa: F401 (a fixture)
 
 from mvd.app import build_core, create_app
+from mvd.core import moves
 from mvd.core.context import Core, Forbidden
 from mvd.core.ending import soon
 from mvd.core.ends import End, KeyEnd
@@ -405,3 +406,85 @@ def test_an_app_that_never_ends_is_no_news(core: Core, client: TestClient) -> No
     [(connection, _)] = core.oauth.working_grants()
     core.oauth.set_end(connection, End())
     assert _soon(core, 300) == {}
+
+
+OLD, NEW = "vault:demo/%2F00000000000000aa", "vault:shared/%2F00000000000000bb"
+SECRET = "security.secret.write"
+
+
+def _carry(core: Core, **more: Any) -> moves.Carried:
+    return moves.carry(core.permissions, OLD, NEW, [SECRET], by="person:person-a", **more)
+
+
+def test_a_move_counts_how_long_use_can_keep_it(
+    core: Core, admin: Principal, agent: Principal
+) -> None:
+    """It ends for good at the old place; at the new one it goes on for as long as it is used."""
+    may = core.permissions
+    may.grant(admin, by=admin, bootstrap=True, pattern=SECRET)
+    last = (datetime.now(UTC) + timedelta(days=30)).isoformat()
+    may.grant(agent, by=admin, pattern=SECRET, scope="vault:demo", ends_at=last)
+    _right(core, admin, agent, 7, pattern=SECRET, scope="vault:shared")
+    with pytest.raises(moves.Widens) as stopped:
+        _carry(core)
+    assert [(c.before, c.after) for c in stopped.value.changes] == [(None, Mode.FREE)]
+    done = _carry(core, keep_out=True)
+    assert (done.changes, len(done.kept_out)) == ((), 1)
+    [there] = [g for g in may.grants(agent) if g.scope == NEW]
+    assert _left(core, there.id) == 30
+
+
+def test_a_move_between_places_with_the_same_rule_is_no_news(
+    core: Core, admin: Principal, agent: Principal
+) -> None:
+    may = core.permissions
+    may.grant(admin, by=admin, bootstrap=True, pattern=SECRET)
+    here = _right(core, admin, agent, 30, pattern=SECRET, scope="vault:demo")
+    _right(core, admin, agent, 30, pattern=SECRET, scope="vault:shared")
+    _wait(core, here.id, 10)
+    assert _carry(core).changes == ()
+
+
+def test_what_goes_on_by_use_does_so_after_a_move(
+    core: Core, admin: Principal, agent: Principal
+) -> None:
+    may = core.permissions
+    may.grant(admin, by=admin, bootstrap=True, pattern=SECRET)
+    here = _right(core, admin, agent, 30, pattern=SECRET, scope="vault:demo")
+    _wait(core, here.id, 10)
+    _carry(core)
+    [there] = [g for g in may.grants(agent) if g.scope == NEW]
+    assert _left(core, there.id) == 20
+    core.perform(agent, SECRET, lambda: None, scope=NEW)
+    assert _left(core, there.id) == 30
+
+
+def test_a_stricter_right_that_stops_first_hides_nothing(
+    core: Core, admin: Principal, agent: Principal
+) -> None:
+    """There it asks first until nobody uses that; here it asks first always."""
+    may = core.permissions
+    may.grant(admin, by=admin, bootstrap=True, pattern=SECRET)
+    may.grant(agent, by=admin, pattern=SECRET, scope="vault:demo", mode=Mode.APPROVE)
+    strict = may.grant(agent, by=admin, pattern=SECRET, scope="vault:shared", mode=Mode.APPROVE)
+    strict = may.stop_unused(strict, 7)
+    may_free = may.grant(agent, by=admin, pattern=SECRET, scope="vault:other")
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE grant_entry SET scope = 'vault:shared' WHERE id = ?", (may_free.id,))
+    assert _carry(core).changes == ()
+    _wait(core, strict.id, 8)
+    assert may.mode(agent, SECRET, NEW) is Mode.APPROVE
+
+
+def test_ending_a_role_also_ends_the_times_before(
+    core: Core, admin: Principal, agent: Principal
+) -> None:
+    role = core.roles.create_role("keeps-the-wiki", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern=WIKI)
+    first = core.roles.assign(role.id, by=admin, principal=agent, unused_days=7)
+    _wait(core, first.id, 8)
+    assert [a.id for a, _ in core.roles.expired(agent)] == [first.id]
+    second = core.roles.assign(role.id, by=admin, principal=agent)
+    assert core.roles.end_assignment(second.id, by=admin)
+    assert core.roles.expired(agent) == []
+    assert core.roles.set_end(first.id, None, by=admin) is None
