@@ -186,7 +186,10 @@ def test_the_command_line_renames_and_links(
     assert main([*say, "--agent", "nobody"]) == 1
     core.identities.add("machine.server-a", Kind.AGENT)
     say[-1] = "ai"
-    assert main([*say, "--agent", "machine.server-a"]) == 1
+    capsys.readouterr()
+    for lang, said in (("en", "is no AI or program"), ("nl", "is geen AI of programma")):
+        assert main([*say, "--agent", "machine.server-a"], {"MVD_LANG": lang}) == 1
+        assert f"machine.server-a {said}" in capsys.readouterr().err
     assert list(core.identities.sorts().values()) == ["program"]
     link = ["operator", "connection", *base, "--agent", "agent-x-one"]
     assert main([*link, "--of", "agent-x"]) == 0

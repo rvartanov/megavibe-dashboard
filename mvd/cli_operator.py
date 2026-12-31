@@ -446,8 +446,9 @@ def _sort(args: argparse.Namespace, lang: str) -> int:
 
         # All of them are looked at first: one that is not there or is a machine stops the others.
         agents = [_agent(core, name, lang) for name in dict.fromkeys(args.agent)]
-        if any(one.name.startswith(MACHINE) for one in agents):
-            raise Refused("only an AI or a program changes sort")
+        for one in agents:
+            if one.name.startswith(MACHINE):
+                raise Refused(i18n.translate("cli.operator.sort_agent_only", lang, name=one.name))
         for one in agents:
             try:
                 _perform(

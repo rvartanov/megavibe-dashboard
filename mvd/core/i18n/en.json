@@ -785,6 +785,7 @@
   "cli.operator.service_on_plan": "Service {name} goes on: people can sign in again. Sign-ins that ended stay ended.",
   "cli.operator.service_on_secret": "Its last secret works again.",
   "cli.operator.service_register_args": "To register a service, give --redirect-uri, without --apply or --grace-hours. For one that exists there are --new-secret, --off and --on. Nothing changed.",
+  "cli.operator.sort_agent_only": "{name} is no AI or program, so it has no such sort; nothing changed.",
   "cli.operator.wake_set": "Agent {agent} is woken through a Claude task. Remove the key file.",
   "cli.operator.write_failed": "Could not write the secret file ({reason}); the step was undone, nothing changed.",
   "cli.password.again": "The same password again:",

@@ -785,6 +785,7 @@
   "cli.operator.service_on_plan": "Dienst {name} gaat aan: mensen kunnen weer aanmelden. Aanmeldingen die eindigden, blijven geëindigd.",
   "cli.operator.service_on_secret": "Het laatste geheim werkt weer.",
   "cli.operator.service_register_args": "Geef --redirect-uri om een dienst te registreren, zonder --apply of --grace-hours. Voor een bestaande dienst zijn er --new-secret, --off en --on. Niets gewijzigd.",
+  "cli.operator.sort_agent_only": "{name} is geen AI of programma en heeft dus geen soort; er is niets veranderd.",
   "cli.operator.wake_set": "Agent {agent} wordt gewekt via een Claude-taak. Verwijder het sleutelbestand.",
   "cli.operator.write_failed": "Kon het geheim niet naar het bestand schrijven ({reason}); de stap is teruggedraaid, niets gewijzigd.",
   "cli.password.again": "Nog een keer hetzelfde wachtwoord:",
