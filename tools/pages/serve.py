@@ -142,10 +142,9 @@ class Seed:
         for role, agent in (("concierge", "assistant-a"), ("writer", "assistant-b")):
             made = self.core.roles.connect(roles[role], agent, by=admin, days=30)
             agents[agent] = {"Authorization": f"Bearer {made[-1]}"}
-        # A second connection of the first agent, and a role with an alias.
-        first = self.core.identities.by_name("assistant-a")
+        # A second agent in the first role, and a role with an alias.
         connect = self.core.roles.connect
-        connect(roles["concierge"], "assistant-a-2", by=admin, days=30, agent=first.id)
+        connect(roles["concierge"], "assistant-a-2", by=admin, days=30)
         # Paused agents: ``agents.mjs`` removes two of them, the walk sees what is left.
         for old in ("retired-a", "retired-b", "retired-c"):
             made = connect(roles["writer"], old, by=admin, days=30)

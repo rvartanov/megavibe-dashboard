@@ -740,49 +740,26 @@ def test_boards_and_tasks_say_what_the_caller_may_change(
     assert [o["name"] for o in c("GET", "/boards/estate/owners")["owners"]] == ["agent-c"]
 
 
-def test_an_agent_with_connections_is_one_owner(
+def test_a_task_is_of_the_one_it_was_given_to_alone(
     core: Core, admin: Principal, a: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     role = core.roles.create_role("role-a", by=admin)
     core.permissions.grant_holder(role.holder, by=admin, pattern=READ, scope="board:estate")
-    # The agent itself has no rights here: it reads the board through its connections.
-    agent = core.identities.add("agent-x", Kind.AGENT)
-    connect = core.roles.connect
-    first, _, _ = connect(role.id, "agent-x-one", by=admin, days=5, agent=agent.id)
-    second, _, _ = connect(role.id, "agent-x-two", by=admin, days=5, agent=agent.id)
-
-    def owners() -> dict[str, dict[str, Any]]:
-        return {o["name"]: o for o in a("GET", "/boards/estate/owners")["owners"]}
-
-    found = owners()
-    assert found["agent-x"]["owner"] == agent.id
-    assert set(found["agent-x"]["connections"]) == {first.id, second.id}
-    assert {"agent-x-one", "agent-x-two"}.isdisjoint(found)
-    # Named by a connection, the task is the agent's; every one of them has it under "me".
+    first, _, _ = core.roles.connect(role.id, "agent-x-one", by=admin, days=5)
+    second, _, _ = core.roles.connect(role.id, "agent-x-two", by=admin, days=5)
+    owners = {o["name"]: o["owner"] for o in a("GET", "/boards/estate/owners")["owners"]}
+    assert (owners["agent-x-one"], owners["agent-x-two"]) == (first.id, second.id)
     a.add(owner="agent-x-one")
     service = tasks.Service(core, core.perform)
     task = service.store.get(1)
-    assert (task.owner_kind, task.owner) == ("principal", agent.id)
-    for who in (agent, first, second):
-        assert ("principal", agent.id) in service.mine(who)
-    # Any of them can hold the waker, and none is told of what another of them did.
-    assert {p.id for p in pings._owners(core, task)} == {agent.id, first.id, second.id}
+    assert (task.owner_kind, task.owner) == ("principal", first.id)
+    assert ("principal", first.id) not in service.mine(second)
     woken: list[str] = []
     monkeypatch.setattr(core.wakes, "wake", woken.extend)
-    pings.ping(core, task, "push.event.task", "v1", but=second.id)
+    pings.ping(core, task, "push.event.task", "v1", but=first.id)
     assert woken == []
-    pings.ping(core, task, "push.event.task", "v1", but=a.who.id)
-    assert set(woken) == {agent.id, first.id, second.id}
-    # A connection without the board is not woken for it.
-    outside = core.identities.add("agent-x-three", Kind.AGENT)
-    core.identities.set_connection_of(outside.id, agent.id)
-    assert outside.id not in {p.id for p in pings._owners(core, task)}
-    assert outside.id not in owners()["agent-x"]["connections"]
-    # With the agent switched off its connections stand on their own.
-    core.identities.set_active(agent.id, False)
-    assert {"agent-x-one", "agent-x-two"} <= set(owners())
-    assert pings._owners(core, task) == []
-    assert ("principal", second.id) not in service.mine(first)
+    pings.ping(core, task, "push.event.task", "v1", but=second.id)
+    assert woken == [first.id]
 
 
 def test_a_link_to_a_watched_thing_needs_the_right_to_see_monitoring(

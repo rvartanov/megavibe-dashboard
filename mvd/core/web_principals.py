@@ -17,13 +17,13 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from mvd.core import removal
 from mvd.core.context import Core
 from mvd.core.identity import MACHINE, IdentityError, Kind, Principal, Sort
 from mvd.core.may import overview, reach
-from mvd.core.permissions import SCOPE, Mode
+from mvd.core.permissions import SCOPE
 from mvd.core.sessions import LINK_MINUTES, SessionError
 from mvd.core.web import (
     LINK_FOR,
@@ -67,7 +67,6 @@ def _view(
     who: Principal,
     p: Principal,
     times: dict[str, tuple[str, str | None]],
-    connected: dict[str, str],
     shown: dict[str, str],
     sort: str | None,
 ) -> dict[str, Any]:
@@ -90,8 +89,6 @@ def _view(
         # Who fills which role is for whoever may read the roles.
         if core.permissions.allowed(who, ROLES)
         else None,
-        # The agent this is a connection of (ADR 0003 decision 19).
-        "connection_of": connected.get(p.id),
         # What people read instead of the name (decision 20).
         "display_name": shown.get(p.id),
         "sort": sort,
@@ -100,10 +97,6 @@ def _view(
 
 class SortOf(BaseModel):
     sort: Sort
-
-
-class ConnectionOf(BaseModel):
-    agent: str | None = Field(default=None, max_length=64)
 
 
 def _sign_in(core: Core, p: Principal) -> dict[str, Any]:
@@ -130,7 +123,7 @@ def routes(api: APIRouter, core: Core) -> None:
     def one(who: Principal, p: Principal) -> dict[str, Any]:
         names = core.identities
         sort = _sort(core, p, names.sorts().get(p.id), bool(core.oauth.connections(p.id)))
-        return _view(core, who, p, names.times(), names.connected(), names.display_names(), sort)
+        return _view(core, who, p, names.times(), names.display_names(), sort)
 
     @api.get("/display-names")
     def display_names(who: CallerDep) -> dict[str, dict[str, str]]:
@@ -171,7 +164,6 @@ def routes(api: APIRouter, core: Core) -> None:
     def principals(who: CallerDep) -> list[dict[str, Any]]:
         def run() -> list[dict[str, Any]]:
             times = core.identities.times()
-            connected = core.identities.connected()
             shown = core.identities.display_names()
             tokens = core.identities.token_kinds()
             sorts = core.identities.sorts()
@@ -184,7 +176,6 @@ def routes(api: APIRouter, core: Core) -> None:
                     who,
                     p,
                     times,
-                    connected,
                     shown,
                     _sort(core, p, sorts.get(p.id), p.id in app_of),
                 )
@@ -271,37 +262,6 @@ def routes(api: APIRouter, core: Core) -> None:
             return one(who, target)
 
         return perform(core, who, MANAGE, run, scope=scope, detail=f"sort={body.sort.value}")
-
-    @api.put("/principals/{principal_id}/connection-of")
-    def connection_of(
-        principal_id: str, body: ConnectionOf, who: CallerDep, request: Request
-    ) -> dict[str, Any]:
-        """Make an agent a connection of another agent, or an agent of its own again. It
-        changes how people see and choose it, not what it may do; but tasks for the one then
-        go to the other, so it takes a strong sign-in and the right on both."""
-        person_strong(request, who, MANAGE, f"principal:{principal_id}")
-
-        def run() -> dict[str, Any]:
-            target = target_of(principal_id)
-            if body.agent and core.permissions.mode(who, MANAGE, f"principal:{body.agent}") not in (
-                Mode.FREE,
-                Mode.REPORT,
-            ):
-                raise HTTPException(status.HTTP_403_FORBIDDEN, "not allowed for that agent")
-            try:
-                core.identities.set_connection_of(target.id, body.agent)
-            except IdentityError as exc:
-                raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
-            return one(who, target)
-
-        return perform(
-            core,
-            who,
-            MANAGE,
-            run,
-            scope=f"principal:{principal_id}",
-            detail=f"connection_of={body.agent}",
-        )
 
     @api.get("/principals/{principal_id}/removal")
     def removal_overview(principal_id: str, who: CallerDep) -> dict[str, Any]:

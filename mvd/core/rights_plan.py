@@ -218,18 +218,21 @@ def _keys_of_persons(all_: _All) -> dict[str, list[dict[str, Any]]]:
 
 
 def _connections(all_: _All, open_tasks: Callable[[Collection[str]], int]) -> Iterator[Item]:
+    """Decision 10: tasks of who once stood for others too, to give them to who does them."""
     parties: dict[str, list[str]] = {}
-    for one, head in all_.identities.connected().items():
+    for one, head in all_.identities.former_connections().items():
         parties.setdefault(head, []).append(one)
     for head, under in sorted(parties.items(), key=lambda p: all_.names[p[0]]):
-        shared = open_tasks([head, *under])
+        shared = open_tasks([head])
+        if not shared:
+            continue
         yield Item(
             3,
             "connections",
             all_.names[head],
             {"count": len(under), "tasks": shared},
             tuple({"name": name} for name in sorted(all_.names[u] for u in under)),
-            asks=shared > 0,
+            asks=True,
         )
 
 

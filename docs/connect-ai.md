@@ -128,18 +128,12 @@ agent. Renewing is `POST /api/core/estate/assignments/{id}/token` with `days` an
 `grace_hours` in a fresh strong sign-in, for the person who connected the agent and may still hand out every role it has:
 its key acts as all of them. Anyone else revokes the key and connects the service again.
 
-## Several connections of one agent
+## Two connections are two
 
-One agent can come in from several places: a chat service, a program on a server. Each is a
-connection with its own key, roles and name in the log, and you can end each on its own. Choose
-under **Connection of** which agent it belongs to, while connecting or later on its page under
-Agents. Lists then show and offer the agent once, with its connections folded under it. It
-changes no rights, but tasks for the connection then go to the agent, so it takes a strong sign-in.
-You need the right to manage both; a machine's own agent is never a connection.
-Pausing the agent on its page pauses its connections too. Pausing it in the API or on the server
-pauses that one only; the connections of a paused agent stand on their own. On the server: `mvd
-operator connection --data DIR --admin NAME --agent agent-a-2 --of agent-a` (`--of ""` undoes it). In the API: `agent` (an id) when connecting, and
-`PUT /api/core/principals/{id}/connection-of` `{"agent": id or null}`.
+A token on two devices is one who; two tokens are two, also when the same AI is behind them. Each has its
+own name, roles, tasks and conversations, and is paused, replaced and removed by itself. "Connection
+of", which put several under one agent, is gone (ADR 0028 decision 10): open tasks stayed with the one
+they were given to.
 
 ## Removing an agent
 
@@ -156,7 +150,7 @@ A paused agent can be removed for good, one on its own page or several at once: 
 
 The agent is then in no list or choice, and nothing can bring it back. Its name and display name
 stay taken: nobody gets them again, so a new agent never stands under the work, the rights or the machine policies of an
-old one. Its paused connections become agents of their own. Files it still had to receive stay in the
+old one. Files it still had to receive stay in the
 drop box; give a box that has no receiver left a new one.
 
 It takes the right `core.principal.manage` and a fresh strong sign-in of a person; no agent does it.

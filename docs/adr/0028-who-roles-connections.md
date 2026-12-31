@@ -1,6 +1,6 @@
 # ADR 0028: Who, role and right: access that a person can read
 
-- Status: accepted, 27-12-2026, with the advice of all nine choices as they stand below; built so far: steps 1 and 2, and the rule of decision 10 that only a person approves a risky action
+- Status: accepted, 27-12-2026, with the advice of all nine choices as they stand below; built so far: steps 1 and 2, the rule of decision 10 that only a person approves a risky action, and of step 3 AI or program (decision 1) and the end of "connection of" (decision 10)
 - Changes: [ADR 0003](0003-roles-and-entities.md) decisions 1, 2, 3, 4, 9, 15 and 19 (see "What changes in ADR 0003"), and that a key renews itself
   ([ADR 0027](0027-modules.md) decision 34)
 - Belongs with: [ADR 0027](0027-modules.md) (modules, and which services one sees), [ADR 0012](0012-vault-by-role.md) (vault by role),

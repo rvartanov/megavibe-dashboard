@@ -214,10 +214,10 @@ of access to management and to information. The hub and MVD are where that is ma
 19. **A role is named after its job; people see one agent.** A role's name says what is done
     (`finance`, `devops`), never who does it. A role can have one alias, a second name it answers
     to, for example that of the agent that fills it; names and aliases share one space. Renaming
-    keeps the role's id, grants, assignments and keys. An entity can be marked as a connection of
-    an agent: it keeps its own credential, roles and place in the audit (decisions 5 and 9), but
-    where people see or choose who does something, the agent stands there once. Both are about
-    names: neither gives, widens or passes on a right.
+    keeps the role's id, grants, assignments and keys. It is about names: it
+    never gives, widens or passes on a right. (An entity could be marked as a connection of
+    an agent; [ADR 0028](0028-who-roles-connections.md) decision 10 ended that: every agent
+    stands by itself.)
 
 20. **People read a display name; everything else keeps the name.** An agent and a role can have
     one display name (`Finance`, `Agent A`), which pages show in lists, tasks and the log. Keys,

@@ -110,8 +110,6 @@ class NewAssignment(BaseModel):
 class NewConnection(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     via: Literal["bearer", "url"] = "bearer"
-    # The id of the agent this is one more connection of (ADR 0003 decision 19).
-    agent: str | None = Field(default=None, max_length=64)
     sort: Sort | None = None
     days: int = Field(default=DEFAULT_TOKEN_DAYS, ge=1, le=MAX_TOKEN_DAYS)
 
@@ -507,7 +505,6 @@ def routes(api: APIRouter, core: Core) -> None:
                 by=who,
                 days=body.days,
                 via=body.via,
-                agent=body.agent,
                 sort=body.sort,
             )
 
@@ -517,8 +514,7 @@ def routes(api: APIRouter, core: Core) -> None:
             MANAGE,
             checked(run),
             scope=f"role:{role_id}",
-            detail=f"connect name={body.name} via={body.via} days={body.days}"
-            + (f" agent={body.agent}" if body.agent else ""),
+            detail=f"connect name={body.name} via={body.via} days={body.days}",
             outcome_detail=lambda r: f"principal={r[0].id} assignment={r[1].id}",
         )
         return {

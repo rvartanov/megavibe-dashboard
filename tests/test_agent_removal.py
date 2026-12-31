@@ -71,9 +71,6 @@ def _busy_agent(core: Core, admin: Principal, name: str = "agent-a") -> tuple[Pr
     core.roles.add_member(group.id, agent, by=admin)
     core.permissions.grant(agent, by=admin, pattern="communication.conversation.read")
     core.wakes.set_schedule(agent.id, 30, admin)
-    under = core.identities.add(f"{name}-2", Kind.AGENT)
-    core.identities.set_connection_of(under.id, agent.id)
-    core.identities.set_active(under.id, False)
     now = utc_now()
     with core.store.transaction() as conn:
         conn.execute(
@@ -135,7 +132,6 @@ def test_what_goes_goes_and_what_it_wrote_stays(core: Core, client: TestClient) 
         "groups": 1,
         "wake": 1,
         "asked": 1,
-        "connections": 1,
         "conversations": 1,
         "hub_keys": 1,
         "requests": 1,
@@ -178,8 +174,6 @@ def test_what_goes_goes_and_what_it_wrote_stays(core: Core, client: TestClient) 
     assert client.delete(f"{API}/{agent.id}", headers=ORIGIN).status_code == 404
     woken = client.put(f"{API}/{agent.id}/active", json={"active": True}, headers=ORIGIN)
     assert woken.status_code == 404
-    # Its paused connection is an agent of its own now.
-    assert core.identities.connected() == {}
     # The log only grew, and its chain holds.
     entries = core.audit.entries()
     assert [tuple(e.__dict__.items()) for e in entries][: len(before)] == before
@@ -208,10 +202,6 @@ def test_the_name_is_never_given_out_again(core: Core) -> None:
         core.identities.set_active(agent.id, True)
     with pytest.raises(IdentityError):
         core.identities.issue_token(agent.id, "again")
-    with pytest.raises(IdentityError):
-        core.identities.set_connection_of(agent.id, other.id)
-    with pytest.raises(IdentityError):
-        core.identities.set_connection_of(other.id, agent.id)
     with pytest.raises(RoleError):
         core.roles.assign(role.id, by=admin, principal=agent)
     with pytest.raises(GrantError):
@@ -233,10 +223,6 @@ def test_the_name_is_never_given_out_again(core: Core) -> None:
 def test_who_stays(core: Core) -> None:
     admin = _admin(core)
     active = core.identities.add("active", Kind.AGENT)
-    head = core.identities.add("head", Kind.AGENT)
-    under = core.identities.add("under", Kind.AGENT)
-    core.identities.set_connection_of(under.id, head.id)
-    core.identities.set_active(head.id, False)
     person = core.identities.add("person-a", Kind.PERSON)
     core.identities.set_active(person.id, False)
     machine = core.identities.add("machine.server-a", Kind.AGENT)
@@ -253,7 +239,6 @@ def test_who_stays(core: Core) -> None:
     core.identities.set_active(concierge, False)
     for one, code in (
         (active.id, removal.ACTIVE),
-        (head.id, removal.CONNECTIONS),
         (person.id, removal.PERSON),
         (machine.id, removal.MACHINE),
         (concierge, removal.BUILTIN),
@@ -263,9 +248,6 @@ def test_who_stays(core: Core) -> None:
             removal.remove(core, one, admin)
         assert refused.value.code == code
         assert core.identities.present(one) is not None or code == removal.UNKNOWN
-    # Paused as well, the connection no longer keeps its agent.
-    core.identities.set_active(under.id, False)
-    removal.remove(core, head.id, admin)
     # The account of a machine that is gone is like any other.
     with core.store.transaction() as conn:
         conn.execute("DELETE FROM system_machine")

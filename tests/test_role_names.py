@@ -1,4 +1,4 @@
-"""What a role is called, and the connections of an agent (ADR 0003 decision 19). Synthetic
+"""What a role is called, (ADR 0003 decision 19). Synthetic
 names only."""
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ from mvd.app import build_core
 from mvd.cli import main
 from mvd.core.context import Core
 from mvd.core.identity import (
-    IdentityError,
     Kind,
     Principal,
     Restriction,
@@ -124,45 +123,7 @@ def test_a_former_name_stays_with_its_role(core: Core, admin: Principal) -> None
     assert _rename(core, role, admin, "role-a").name == "role-a"
 
 
-def test_adding_a_connection_needs_the_right_on_that_agent(core: Core, admin: Principal) -> None:
-    role = core.roles.create_role("role-a", by=admin)
-    head = core.identities.add("agent-a", Kind.AGENT)
-    person = core.identities.add("person-b", Kind.PERSON)
-    core.permissions.grant(person, by=admin, pattern="core.role.manage")
-    for unknown in (head.id, "p_unknown"):
-        with pytest.raises(RoleError, match="cannot add a connection"):
-            core.roles.connect(role.id, "agent-a-two", by=person, days=5, agent=unknown)
-    assert core.identities.by_name("agent-a-two") is None
-    core.permissions.grant(
-        person, by=admin, pattern="core.principal.manage", scope=f"principal:{head.id}"
-    )
-    made, _, _ = core.roles.connect(role.id, "agent-a-two", by=person, days=5, agent=head.id)
-    assert core.identities.connected() == {made.id: head.id}
-
-
-def test_connections_are_one_level_deep(core: Core, admin: Principal) -> None:
-    ids = core.identities
-    head, one, two = (ids.add(f"agent-{x}", Kind.AGENT) for x in "abc")
-    ids.set_connection_of(one.id, head.id)
-    assert ids.party(one.id) == ids.party(head.id) == [head.id, one.id]
-    assert ids.party(two.id) == [two.id]
-    for child, parent in ((two, one), (head, two), (two, two), (two, admin), (admin, head)):
-        with pytest.raises(IdentityError):
-            ids.set_connection_of(child.id, parent.id)
-    machine = ids.add("machine.server-a", Kind.AGENT)
-    paused = ids.add("agent-d", Kind.AGENT)
-    ids.set_active(paused.id, False)
-    for child, parent in ((two, machine), (two, paused), (machine, head)):
-        with pytest.raises(IdentityError):
-            ids.set_connection_of(child.id, parent.id)
-    # Moving a connection, and taking it off.
-    ids.set_connection_of(one.id, two.id)
-    assert ids.connected() == {one.id: two.id}
-    ids.set_connection_of(one.id, None)
-    assert ids.connected() == {}
-
-
-def test_the_command_line_renames_and_links(
+def test_the_command_line_renames_and_sorts(
     tmp_path: Path, core: Core, admin: Principal, capsys: pytest.CaptureFixture[str]
 ) -> None:
     role = core.roles.create_role("agent-x", by=admin)
@@ -191,12 +152,6 @@ def test_the_command_line_renames_and_links(
         assert main([*say, "--agent", "machine.server-a"], {"MVD_LANG": lang}) == 1
         assert f"machine.server-a {said}" in capsys.readouterr().err
     assert list(core.identities.sorts().values()) == ["program"]
-    link = ["operator", "connection", *base, "--agent", "agent-x-one"]
-    assert main([*link, "--of", "agent-x"]) == 0
-    assert len(core.identities.connected()) == 1
-    assert main([*link, "--of", "nobody"]) == 1
-    assert main([*link, "--of", ""]) == 0
-    assert core.identities.connected() == {}
     # The database itself refuses two roles with one alias.
     core.roles.create_role("role-b", by=admin)
     with pytest.raises(sqlite3.IntegrityError), core.store.unit() as conn:
