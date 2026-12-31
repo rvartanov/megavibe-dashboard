@@ -159,7 +159,7 @@ Superseded in wording and layout by [monitoring.md](monitoring.md); the routes b
   `#/agents` and `#/people`, also of one of them, lead here.
 - List, under four headings: people, AIs, programs, machines. A person: how they sign in,
   roles, last seen, and what is still to do. An AI or program: role(s), last seen, waking that
-  fails; its other connections folded under it (ADR 0003 decision 19); of whom nobody said yet whether it is an
+  fails; of whom nobody said yet whether it is an
   AI or a program stands with the AIs and says so. Machines lead to their own
   page. Who was not seen for 90 days gets a warning. Who is off, or is an AI or program without a
   working connection, is folded away with a number; MVD's own agent needs none.

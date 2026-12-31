@@ -638,50 +638,15 @@ class Identities:
                 raise IdentityError("only an AI or a program changes sort")
             conn.execute("UPDATE principal SET sort = ? WHERE id = ?", (sort.value, principal_id))
 
-    # -- connections of an agent (ADR 0003 decision 19) --------------------
-
-    def connected(self) -> dict[str, str]:
-        """``{connection: agent}``: which principals are a connection of which agent."""
+    def former_connections(self) -> dict[str, str]:
+        """``{agent: the one it was a connection of}``, from before every agent stood by itself
+        (ADR 0028 decision 10). Kept for looking back; nothing sets it any more, and it gives
+        nobody a right or a task."""
         with self._store.reading() as conn:
             rows = conn.execute(
                 "SELECT id, connection_of FROM principal WHERE connection_of IS NOT NULL"
             ).fetchall()
         return {str(r[0]): str(r[1]) for r in rows}
-
-    def party(self, principal_id: str) -> list[str]:
-        """The agent behind a principal first, then its connections. Someone who has none and
-        is none stands alone, and so does each of them while that agent is switched off. It
-        says who is meant, never what anyone may do."""
-        with self._store.reading() as conn:
-            rows = conn.execute(
-                "SELECT c.id FROM principal p"
-                " JOIN principal h ON h.id = COALESCE(p.connection_of, p.id)"
-                " JOIN principal c ON c.id = h.id OR c.connection_of = h.id"
-                " WHERE p.id = ? AND h.active = 1 ORDER BY c.id <> h.id, c.name",
-                (principal_id,),
-            ).fetchall()
-        return [str(r[0]) for r in rows] or [principal_id]
-
-    def set_connection_of(self, principal_id: str, agent_id: str | None) -> None:
-        """Make an agent a connection of another agent, or an agent of its own again
-        (None). One level deep; no rights change."""
-        with self._store.unit() as conn:
-            if agent_id is not None:
-                one, other = self.present(principal_id), self.present(agent_id)
-                if one is None or other is None or one.id == other.id:
-                    raise IdentityError("name two different agents")
-                if one.kind is not Kind.AGENT or other.kind is not Kind.AGENT:
-                    raise IdentityError("only an agent has connections")
-                if one.name.startswith(MACHINE) or other.name.startswith(MACHINE):
-                    raise IdentityError("a machine is no connection and has none")
-                if not other.active:
-                    raise IdentityError("a paused agent gets no connections")
-                links = self.connected()
-                if other.id in links or one.id in links.values():
-                    raise IdentityError("a connection has no connections of its own")
-            conn.execute(
-                "UPDATE principal SET connection_of = ? WHERE id = ?", (agent_id, principal_id)
-            )
 
     def seen(self, principal_id: str) -> None:
         """The principal made an authenticated call or visit; written once a minute. Best

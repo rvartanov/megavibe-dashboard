@@ -217,10 +217,9 @@ geregeld wordt.
     (`finance`, `devops`), nooit wie het doet. Een rol kan één alias hebben, een tweede naam waar
     hij op reageert, bijvoorbeeld die van de agent die hem vervult; namen en aliassen delen één
     ruimte. Bij hernoemen blijven het id, de rechten, de toewijzingen en de sleutels van de rol.
-    Een entiteit kan worden aangemerkt als verbinding van een agent: ze houdt haar eigen
-    inloggegeven, rollen en plek in de audit (besluiten 5 en 9), maar waar mensen zien of kiezen
-    wie iets doet, staat de agent er één keer. Beide gaan over namen: ze geven, verruimen of
-    delegeren geen recht.
+    Het gaat over namen: het geeft, verruimt of delegeert geen recht. (Een entiteit kon worden
+    aangemerkt als verbinding van een agent; [ADR 0028](0028-who-roles-connections.nl.md)
+    besluit 10 heeft dat beëindigd: elke agent staat op zichzelf.)
 
 20. **Mensen lezen een weergavenaam; al het andere houdt de naam.** Een agent en een rol kunnen één
     weergavenaam hebben (`Financiën`, `Agent A`), die de pagina's tonen in lijsten, taken en het

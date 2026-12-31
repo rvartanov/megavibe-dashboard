@@ -137,7 +137,8 @@ def agent(core: Core, fills: Role, name: str) -> Principal:
 
 
 def _bare(core: Core, who: Principal, fills: Role) -> bool:
-    """Whether it never had a key and has no rights, groups, other roles or connections."""
+    """Whether it never had a key and has no rights, groups or other roles, and never
+    stood for other agents (which may have left it tasks and conversations)."""
     with core.store.reading() as conn:
         more = conn.execute(
             "SELECT 1 FROM grant_entry WHERE principal = :who"

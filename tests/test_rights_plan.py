@@ -15,6 +15,8 @@ from mvd.core.context import Core
 from mvd.core.identity import Kind, Restriction, Sort
 from mvd.core.permissions import Mode
 from mvd.core.rights_plan import Item
+from mvd.tasks.port import new_fields
+from mvd.tasks.store import Tasks
 
 
 @pytest.fixture
@@ -198,11 +200,9 @@ def test_what_sleeps_and_what_a_yes_would_open(core: Core) -> None:
     assert _plan(core)["asleep_same", "agent-c"].values == {"source": "rights"}
 
 
-def test_connections_names_groups_deciding_and_addresses(core: Core) -> None:
+def test_names_groups_and_addresses(core: Core) -> None:
     admin = _admin(core)
     head = core.identities.add("agent-a", Kind.AGENT)
-    under = core.identities.add("agent-b", Kind.AGENT)
-    core.identities.set_connection_of(under.id, head.id)
     core.roles.create_role("agent-a", by=admin)
     core.roles.create_group("group-a", by=admin)
     core.permissions.grant(head, by=admin, pattern="core.proposal.decide", bootstrap=True)
@@ -212,13 +212,27 @@ def test_connections_names_groups_deciding_and_addresses(core: Core) -> None:
         )
     core.identities.issue_token(head.id, "address", via="url")
     plan = _plan(core)
-    connections = plan["connections", "agent-a"]
-    assert connections.values == {"count": 1, "tasks": 0}
-    assert connections.lines == ({"name": "agent-b"},)
     assert plan["double", "agent-a"].asks
+    # Nobody ever stood for others here.
+    assert not any(kind == "connections" for kind, _ in plan)
     assert ("decides_nothing", "agent-a") in plan
     assert plan["address_risky", "agent-a"].lines == ({"action": "security.secret.read"},)
     assert plan["group", "group-a"].step == 5
+
+
+def test_the_tasks_of_who_once_stood_for_others_are_said(core: Core) -> None:
+    admin = _admin(core)
+    head = core.identities.add("agent-a", Kind.AGENT)
+    under = core.identities.add("agent-b", Kind.AGENT)
+    # As a database from before that ended has it.
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE principal SET connection_of = ? WHERE id = ?", (head.id, under.id))
+    assert ("connections", "agent-a") not in _plan(core)
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern="tasks.*", scope="board:estate")
+    Tasks(core.store).add(admin, "estate", new_fields(head.id, None, "A"))
+    found = _plan(core)["connections", "agent-a"]
+    assert (found.values, found.asks) == ({"count": 1, "tasks": 1}, True)
+    assert found.lines == ({"name": "agent-b"},)
 
 
 def test_the_command_only_reads_and_writes_text(

@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 MANAGE = "core.principal.manage"
 # Why an agent stays (``removal.refused.<code>`` in the catalogues).
 UNKNOWN, PERSON, ACTIVE = "unknown", "person", "active"
-CONNECTIONS, BUILTIN, MACHINE, VAULT = "connections", "builtin", "machine", "vault_needed"
+BUILTIN, MACHINE, VAULT = "builtin", "machine", "vault_needed"
 
 
 class RemovalError(ValueError):
@@ -94,7 +94,6 @@ _COUNTS = {
     " AND status = 'pending' AND expires_at > :now)"
     " + (SELECT COUNT(*) FROM proposal WHERE principal = :id"
     " AND status IN ('pending', 'escalated') AND expires_at > :now)",
-    "connections": "SELECT COUNT(*) FROM principal WHERE connection_of = :id",
 }
 
 
@@ -119,10 +118,6 @@ def _refusal(core: Core, agent: Principal | None) -> str | None:
             return code
     if agent.active:
         return ACTIVE
-    people = {p.id: p for p in core.identities.all()}
-    under = (c for c, head in core.identities.connected().items() if head == agent.id)
-    if any(people[c].active for c in under if c in people):
-        return CONNECTIONS
     if not core.wakes.clearable(agent.id):
         return VAULT
     return next((code for p in _parts(core) if (code := p.blocked(agent.id))), None)

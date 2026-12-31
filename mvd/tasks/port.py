@@ -132,9 +132,8 @@ class Port:
         self._put(who, task, put)
 
     def turns(self, who: Principal) -> list[TaskTurn]:
-        own = self._core.identities.party(who.id)
         roles = [r for name in who.roles if (r := self._core.roles.role_by_name(name))]
-        owners = [*(("principal", p) for p in own), *(("role", r.id) for r in roles)]
+        owners = [("principal", who.id), *(("role", r.id) for r in roles)]
         found = []
         boards = [
             b.name
@@ -147,13 +146,13 @@ class Port:
                 continue
             changes = self._store.changes(task.number)
             put = [(at, author) for at, author, _, status in changes if status]
-            wrote = [(at, author, role) for at, author, role, _ in changes if author not in own]
+            wrote = [(at, author, role) for at, author, role, _ in changes if author != who.id]
             said = [
                 (c["at"], c["author"], c["role"])
                 for c in self._store.comments(task.number)
-                if c["author"] not in own
+                if c["author"] != who.id
             ]
-            since = put[-1][0] if put and put[-1][1] not in own else ""
+            since = put[-1][0] if put and put[-1][1] != who.id else ""
             if task.status == "waiting" and since and all(at < since for at, _, _ in said):
                 continue
             if both := wrote + said:
@@ -163,11 +162,10 @@ class Port:
         return found
 
     def writers(self, who: Principal, task: str) -> tuple[tuple[str, str | None], ...]:
-        own = self._core.identities.party(who.id)
         number = int(task.removeprefix("T-"))
         wrote = [(author, role) for _, author, role, _ in self._store.changes(number)]
         said = [(c["author"], c["role"]) for c in self._store.comments(number)]
-        return tuple(dict.fromkeys(w for w in wrote + said if w[0] not in own))
+        return tuple(dict.fromkeys(w for w in wrote + said if w[0] != who.id))
 
     def _put(self, who: Principal, task: Task, fields: dict[str, Any]) -> None:
         to = fields.get("status", task.status)

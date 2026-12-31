@@ -25,14 +25,11 @@ export function unused(who, now = Date.now()) {
 export function sorted(everyone) {
   const agents = everyone.filter((p) => p.kind === "agent" && !isMachine(p));
   const works = (a) => a.active && (a.connects || []).length > 0;
-  const under = (a) => (works(a) ? agents.filter((c) => c.connection_of === a.id && works(c)) : []);
-  const folded = new Set(agents.flatMap((a) => under(a).map((c) => c.id)));
   return {
     people: everyone.filter((p) => p.kind === "person" && p.active),
     // Of whom nobody said it yet stands with the AIs, and its row says so.
-    ais: agents.filter((a) => works(a) && !folded.has(a.id) && a.sort !== "program"),
-    programs: agents.filter((a) => works(a) && !folded.has(a.id) && a.sort === "program"),
-    under,
+    ais: agents.filter((a) => works(a) && a.sort !== "program"),
+    programs: agents.filter((a) => works(a) && a.sort === "program"),
     machines: everyone.filter((p) => p.kind === "agent" && p.active && isMachine(p)),
     off: [
       ...everyone.filter((p) => p.kind === "person" && !p.active),
@@ -44,7 +41,7 @@ export function sorted(everyone) {
 
 const warning = (ctx, who) => (unused(who) ? `<span>${quietIcon(ctx, "triangle-alert", ctx.t("who.unused"), "degraded")} ${esc(ctx.t("who.unused"))}</span>` : "");
 
-function agentRow(ctx, agent, wakes, connections = []) {
+function agentRow(ctx, agent, wakes) {
   const { t } = ctx;
   const failing = Boolean(wakes?.get(agent.id)?.failures);
   const [icon, word, tone] = !agent.active
@@ -59,9 +56,7 @@ function agentRow(ctx, agent, wakes, connections = []) {
   return `<li><a class="mvd-mon-row" href="${PAGE}/${esc(agent.id)}">${quietIcon(ctx, icon, t(word), tone)}
     <span class="mvd-mon-row__body"><strong>${esc(agentShown(agent.name))}</strong>${technicalName(ctx, agent)}
     ${agent.roles ? `<span>${esc(rolesText(ctx, agent))}</span>` : ""}${state}
-    <span class="ds-muted">${esc(seenText(ctx, agent))}</span>${warning(ctx, agent)}</span></a>
-    ${connections.length ? `<details class="mvd-mon-more"><summary>${esc(t("agents.more_connections", { count: connections.length, name: agentShown(agent.name) }))}</summary>
-      <ul class="mvd-mon-list">${connections.map((c) => agentRow(ctx, c, wakes)).join("")}</ul></details>` : ""}</li>`;
+    <span class="ds-muted">${esc(seenText(ctx, agent))}</span>${warning(ctx, agent)}</span></a></li>`;
 }
 
 // Who still comes in at the address of the old hub. Nobody there: that entrance can close.
@@ -82,8 +77,8 @@ async function showList(ctx) {
   const { t, main } = ctx;
   const { me, may } = await rights(ctx);
   const [everyone, wakes, old] = await Promise.all([ctx.json(`${API}/principals`), loadWakes(ctx, may), optional(ctx.json("/api/communication/hub-keys"), null)]);
-  const { people, ais, programs, under, machines, off } = sorted(everyone);
-  const row = (p) => (p.kind === "person" ? personRow(ctx, p, me, may, warning(ctx, p)) : agentRow(ctx, p, wakes, under(p)));
+  const { people, ais, programs, machines, off } = sorted(everyone);
+  const row = (p) => (p.kind === "person" ? personRow(ctx, p, me, may, warning(ctx, p)) : agentRow(ctx, p, wakes));
   const rows = (list) => `<ul class="mvd-mon-list">${list.map(row).join("")}</ul>`;
   const nobody = everyone.every((p) => p.roles) && !everyone.some((p) => p.active && p.roles.some((r) => r.name === CONCIERGE));
   const removable = off.some((p) => p.kind === "agent" && !p.active);

@@ -183,7 +183,7 @@ class Service:
 
     def _owner(self, who: Principal, value: object) -> tuple[str | None, str | None]:
         """``me``, a principal's name or id, ``role:<name>`` or ``group:<name>``; None or
-        empty for nobody. A connection of an agent means that agent (ADR 0003 decision 19)."""
+        empty for nobody."""
         if value is None or value == "":
             return None, None
         if not isinstance(value, str) or len(value) > 200:
@@ -205,34 +205,30 @@ class Service:
                 else core.identities.by_name(value) or core.identities.get(value)
             )
             if found is not None and found.active:
-                head = core.identities.get(core.identities.party(found.id)[0])
-                return "principal", head.id if head is not None and head.active else found.id
+                return "principal", found.id
         raise UnknownOwner("no such owner")
 
     def owner_reads(self, kind: str, ref: str, board: str) -> bool:
         """Whether an owner can read the board: with its own or its groups' rights, or
-        through a role it fills right now; an agent also through one of its connections."""
+        through a role it fills right now."""
         core = self._core
         scope = board_scope(board)
         holds = core.permissions.holder_allowed
         if kind != "principal":
             return holds(Holder(kind, ref), READ, scope)
         owner = core.identities.get(ref)
-        if owner is None or not owner.active:
-            return False
-        party = [p for one in core.identities.party(ref) if (p := core.identities.get(one))]
-        return any(p.active and reads(core, p, scope) for p in party)
+        return owner is not None and owner.active and reads(core, owner, scope)
 
     def _check_owner(self, kind: str | None, ref: str | None, board: str) -> None:
         if kind is not None and ref is not None and not self.owner_reads(kind, ref, board):
             raise TaskError("this owner cannot read the board")
 
     def mine(self, who: Principal) -> list[tuple[str, str]]:
-        """What counts as "me": the caller, with the agent behind it and that agent's other
-        connections, its groups and the roles it fills. It finds tasks; it gives no right."""
+        """What counts as "me": the caller, its groups and the roles it fills. It finds tasks; it
+        gives no right."""
         roles = self._core.roles
         return [
-            *(("principal", p) for p in self._core.identities.party(who.id)),
+            ("principal", who.id),
             *(("group", g.id) for g in roles.groups_of(who)),
             *dict.fromkeys(("role", r.id) for _, r in roles.live_roles(who)),
         ]
@@ -329,9 +325,8 @@ class Service:
         return [a.rpartition(".")[2] for a in verbs if allowed(who, a, board_scope(board))]
 
     def owners(self, who: Principal, board: object) -> list[dict[str, Any]]:
-        """The people and agents who can own a task on a board, each once, as what to give as
-        ``owner``: for who may set one there. A connection is not a choice of its own: it
-        stands in ``connections`` of its agent. Roles and groups are not in the list either,
+        """The people and agents who can own a task on a board, as what to give as
+        ``owner``: for who may set one there. Roles and groups are not in the list,
         though they can own a task. When each change of the caller first waits for approval,
         only the caller: the list of names is for who works on the board, not for who asks
         to."""
@@ -341,25 +336,10 @@ class Service:
         core = self._core
         modes = (core.permissions.mode(who, a, board_scope(found)) for a in (CREATE, UPDATE))
         known = any(mode in (Mode.FREE, Mode.REPORT) for mode in modes)
-        party = core.identities.party
-        mine = party(who.id)[0]
-        everyone = {p.id: p for p in core.identities.all()}
-        scope = board_scope(found)
         return [
-            {
-                "kind": p.kind.value,
-                "name": p.name,
-                "owner": p.id,
-                "connections": [
-                    c
-                    for c in party(p.id)[1:]
-                    if everyone[c].active and reads(core, everyone[c], scope)
-                ],
-            }
-            for p in everyone.values()
-            if party(p.id)[0] == p.id
-            and (known or p.id == mine)
-            and self.owner_reads("principal", p.id, found)
+            {"kind": p.kind.value, "name": p.name, "owner": p.id}
+            for p in core.identities.all()
+            if (known or p.id == who.id) and self.owner_reads("principal", p.id, found)
         ]
 
     def find(

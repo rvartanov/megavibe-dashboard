@@ -13,7 +13,6 @@ screen: it is written once to a new file that only the operator can read (``0600
 - ``role``: create a role if missing and give it grants (``core.role.manage``,
   ``core.grant.manage``). Run again, it only adds what is missing. ``--rename`` and
   ``--alias`` change what it is called.
-- ``connection``: an agent is a connection of another agent (``core.principal.manage``).
 - ``connect``: a new agent with the role and one token for it (``core.role.manage``), as
   the web interface's connection flow (ADR 0003 decision 9).
 - ``renew``: a new token for an agent that fills the role (``core.role.manage``): its
@@ -98,12 +97,6 @@ def add_parsers(commands: Any, t: Callable[[str], str]) -> None:
     role.add_argument("--rename", metavar="NAME", help=t("cli.help.operator_rename"))
     role.add_argument("--alias", metavar="NAME", help=t("cli.help.operator_alias"))
     role.set_defaults(func=_role)
-
-    connection = sub.add_parser("connection", help=t("cli.help.operator_connection"))
-    common(connection)
-    connection.add_argument("--agent", required=True, help=t("cli.help.operator_connection_agent"))
-    connection.add_argument("--of", required=True, help=t("cli.help.operator_connection_of"))
-    connection.set_defaults(func=_connection)
 
     sort = sub.add_parser("sort", help=t("cli.help.operator_sort"))
     common(sort)
@@ -465,24 +458,6 @@ def _sort(args: argparse.Namespace, lang: str) -> int:
         return "\n".join(
             i18n.translate("cli.operator.linked", lang, name=one.name) for one in agents
         )
-
-    return _run(args, lang, step)
-
-
-def _connection(args: argparse.Namespace, lang: str) -> int:
-    def step(core: Any, admin: Any) -> str:
-        one = _agent(core, args.agent, lang)
-        head = _agent(core, args.of, lang).id if args.of else None
-        _perform(
-            core,
-            admin,
-            lang,
-            "core.principal.manage",
-            lambda: core.identities.set_connection_of(one.id, head),
-            scope=f"principal:{one.id}",
-            detail=f"connection_of={head} {VIA}",
-        )
-        return i18n.translate("cli.operator.linked", lang, name=one.name)
 
     return _run(args, lang, step)
 

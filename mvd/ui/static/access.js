@@ -4,7 +4,7 @@
 import { refusalReason } from "/static/refusals.js";
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
-import { agentShown, loadDisplayNames, roleShown } from "/static/actor.js";
+import { loadDisplayNames, roleShown } from "/static/actor.js";
 import { needsSignIn } from "/static/oauth.js";
 
 export const API = "/api/core";
@@ -103,16 +103,6 @@ export const seenText = (ctx, who) =>
 
 export const rolesText = (ctx, who) =>
   !who.roles ? "" : who.roles.length ? who.roles.map((r) => roleShown(r.name)).join(", ") : ctx.t("access.no_role");
-
-// Which agent a connection belongs to (ADR 0003 decision 19): people see and choose the agent.
-export const agentChoice = (ctx, people, { but = "", chosen = "" } = {}) => {
-  const agents = people.filter((p) => p.kind === "agent" && p.active && !p.connection_of && p.id !== but && !p.name.startsWith("machine."));
-  if (!agents.length) return "";
-  return `<label class="ds-field"><span class="ds-label">${esc(ctx.t("agents.connection_of"))}</span>
-    <select class="ds-select" name="agent">${[["", ctx.t("agents.connection_of.none")], ...agents.map((a) => [a.id, agentShown(a.name)])]
-      .map(([value, text]) => `<option value="${esc(value)}"${value === chosen ? " selected" : ""}>${esc(text)}</option>`).join("")}</select>
-    <span class="ds-hint">${esc(ctx.t("agents.connection_of.hint"))}</span></label>`;
-};
 
 // The technical name under a display name: what keys, scopes and the record use.
 export const technicalName = (ctx, thing) =>

@@ -43,7 +43,7 @@ from mvd.core.identity import (
     principal_groups,
     same_name,
 )
-from mvd.core.permissions import Holder, Mode, Permissions
+from mvd.core.permissions import Holder, Permissions
 from mvd.core.storage import Store, utc_now
 
 DESCRIPTION_LENGTH = 500
@@ -548,7 +548,6 @@ class Roles:
         by: Principal,
         days: int,
         via: str | None = "bearer",
-        agent: str | None = None,
         sort: Sort | None = None,
     ) -> tuple[Principal, Assignment, str | None]:
         """Connect an AI service as a role (ADR 0003 decision 9): a new agent entity, its
@@ -560,8 +559,6 @@ class Roles:
         role can make itself helpers. The person must hold every grant of the role and
         not fill it. Returns ``(entity, assignment, token)``; the token is shown once. With
         ``via=None`` no token is made: an OAuth grant is the credential (:mod:`mvd.core.oauth`).
-        ``agent`` is the id of the agent this is one more connection of (decision 19): tasks
-        for that agent then reach this one too, so the person must be able to manage it.
         ``sort``: whether it is an AI or a program; an app that signs in is an AI.
         """
         role = self.role(role_id)
@@ -578,10 +575,6 @@ class Roles:
         if self._permissions.touches_stand_in(by, role.holder):
             raise RoleError("a standing order never hands out a role its agent fills")
         self._check_holder(by, role.holder)
-        if agent is not None and self._permissions.mode(
-            by, "core.principal.manage", f"principal:{agent}"
-        ) not in (Mode.FREE, Mode.REPORT):
-            raise RoleError("you cannot add a connection to that agent")
         with self._store.unit() as conn:
             try:
                 entity = self._identities.add(
@@ -590,8 +583,6 @@ class Roles:
                     created_by=by.id,
                     sort=Sort.AI if via is None else sort,
                 )
-                if agent is not None:
-                    self._identities.set_connection_of(entity.id, agent)
             except NameTakenError as exc:
                 raise RoleError(str(exc), exc.code, exc.about) from None
             except IdentityError as exc:

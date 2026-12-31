@@ -218,8 +218,6 @@ const field = (label, input, hint = "") =>
 export const ownerOptions = (ctx, owners, chosen, nobody = ctx.t("tasks.unowned")) =>
   options([["", nobody], ...owners.map((o) => [o.owner, o.kind === "role" || o.kind === "group" ? ctx.t(`tasks.owner.${o.kind}`, { name: shownOwner(o.kind, o.name) }) : shownOwner(o.kind, o.name)])], chosen);
 
-// A connection is in the list as its agent.
-const listed = (owners, ref) => owners.find((o) => o.connections?.includes(ref))?.owner || ref;
 
 const ownerRef = (owner) => (!owner ? "" : owner.kind === "principal" ? owner.id : `${owner.kind}:${owner.name}`);
 
@@ -637,7 +635,7 @@ function bindTask(ctx, task) {
     const select = event.target.querySelector("select");
     try {
       const owners = await loadOwners(ctx, task.board);
-      const chosen = listed(owners, ownerRef(task.owner));
+      const chosen = ownerRef(task.owner);
       // A role or a group that owns the task already stays a choice here.
       if (chosen && !owners.some((o) => o.owner === chosen)) owners.unshift({ kind: task.owner.kind, name: task.owner.name, owner: chosen });
       select.innerHTML = ownerOptions(ctx, owners, chosen);
