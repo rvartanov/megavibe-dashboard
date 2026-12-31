@@ -7,6 +7,7 @@ import base64
 import hashlib
 import json
 import os
+import sqlite3
 import stat
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -26,11 +27,13 @@ from strong import strong_headers
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
+from mvd.core.events import Event
 from mvd.core.identity import Kind, Principal, Restriction
 from mvd.core.permissions import Mode
 from mvd.system import orders as orders_module
 from mvd.system.errors import StateError
 from mvd.system.orders import KEY_FILE, MAX_OWN, Orders, Outputs
+from mvd.system.store import SCHEMA
 from mvd.system.watch import watch
 
 BASE = "/api/system"
@@ -414,7 +417,8 @@ def test_an_order_nobody_confirmed_is_not_offered_for_ever(world: World) -> None
     held.claim("server-a")
     clock[0] += timedelta(minutes=8)
     assert held.claim("server-a") == (None, [])
-    assert [lost["id"] for lost in held.tidy()] == [order]
+    held.tidy()
+    assert [lost["id"] for lost in held.lost_untold()] == [order]
     assert (world.follow(order)["status"], world.follow(order)["code"]) == ("lost", "not_confirmed")
 
 
@@ -643,6 +647,85 @@ def test_a_result_that_never_comes_is_told_once_and_old_orders_go(world: World) 
     watch(world.core, now + timedelta(days=366))
     with pytest.raises(StateError):
         Orders(world.core).numbered("server-a", number)
+
+
+def test_a_lost_order_is_told_after_all_when_the_watch_stopped_halfway(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order = world.ask().json()["id"]
+    world.claimed()
+    told: list[str] = []
+    late = datetime.now(UTC) + timedelta(minutes=4)
+    publish = world.core.events.publish
+
+    def stops(name: str, *rest: Any) -> Event:
+        if name == "system.order.lost":
+            raise KeyboardInterrupt  # the process ends between the mark and the notice
+        return publish(name, *rest)
+
+    monkeypatch.setattr(world.core.events, "publish", stops)
+    with pytest.raises(KeyboardInterrupt):
+        watch(world.core, late)
+    monkeypatch.setattr(world.core.events, "publish", publish)
+    broken = [True]
+
+    def hears(event: Event) -> None:
+        if broken:
+            broken.clear()
+            raise RuntimeError("the database is busy")
+        told.append(event.data["id"])
+
+    world.core.events.subscribe("system.order.lost", hears)
+    # Whoever had to hear it failed: that is not told either.
+    assert watch(world.core, late + timedelta(minutes=5))["orders_lost"] == 0
+    assert told == []
+    assert watch(world.core, late + timedelta(minutes=10))["orders_lost"] == 1
+    assert watch(world.core, late + timedelta(minutes=15))["orders_lost"] == 0
+    assert told == [order]
+    (case,) = [
+        c
+        for c in world.client.get("/api/concierge/cases", headers=world.admin).json()["cases"]
+        if c["kind"] == "system.order_lost"
+    ]
+    assert case["subject"] == "machine:server-a"
+
+
+def test_a_late_result_ends_the_notice_that_was_not_given_yet(world: World) -> None:
+    world.ask()
+    number = world.claimed()["number"]
+    late = datetime.now(UTC) + timedelta(minutes=4)
+    orders = Orders(world.core, now=lambda: late)
+    orders.tidy()
+    assert len(orders.lost_untold()) == 1
+    world.finish(number)
+    assert orders.lost_untold() == []
+
+
+def test_an_old_lost_order_is_told_before_it_is_forgotten(world: World) -> None:
+    order = world.ask().json()["id"]
+    world.claimed()
+    late = Orders(world.core, now=lambda: datetime.now(UTC) + timedelta(days=366))
+    late.tidy()
+    assert [lost["id"] for lost in late.lost_untold()] == [order]
+    late.lost_told(order)
+    late.tidy()
+    with world.core.store.reading() as conn:
+        assert conn.execute("SELECT count(*) FROM system_order").fetchone()[0] == 0
+
+
+def test_orders_lost_before_the_upgrade_are_not_told_again(tmp_path: Path) -> None:
+    conn = sqlite3.connect(tmp_path / "old.db")
+    for step in SCHEMA.migrations:
+        if step.version == 14:
+            conn.execute(
+                "INSERT INTO system_order (id, machine, number, status, principal, assignment,"
+                " roles, actor, role, right, mode, reason, action, action_digest, policy_digest,"
+                " parameters, seconds, created_at) VALUES ('mo_1', 'server-a', 1, 'lost', 'p', 'a',"
+                " '[]', 'x', 'r', 'y', 'free', 'z', 'restart', 'd', 'd', '{}', 60, '2026-01-01')"
+            )
+        for statement in step.statements:
+            conn.execute(statement)
+    assert conn.execute("SELECT lost_told_at IS NOT NULL FROM system_order").fetchone()[0] == 1
 
 
 def test_output_is_forgotten_after_ten_minutes_and_bounded() -> None:

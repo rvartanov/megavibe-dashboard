@@ -280,6 +280,16 @@ SCHEMA = Schema(
             # The days without a report before it is told; 0: a machine that is always on.
             ("ALTER TABLE system_machine ADD COLUMN away_days INTEGER NOT NULL DEFAULT 0",),
         ),
+        Migration(
+            14,
+            "whether it was told that an order never came back",
+            (
+                "ALTER TABLE system_order ADD COLUMN lost_told_at TEXT",
+                # Those of before were told then, so a case someone closed stays closed.
+                "UPDATE system_order SET lost_told_at ="
+                " strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now') WHERE status = 'lost'",
+            ),
+        ),
     ),
 )
 

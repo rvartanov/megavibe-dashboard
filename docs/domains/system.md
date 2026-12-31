@@ -695,7 +695,8 @@ stopped at the agent's next contact.
 - For a role over MCP: `machine_session_open`, `machine_run` and `machine_stop` with the session.
 - `mvd system watch` ends orders nobody fetched, publishes `system.order.lost` for an order without a
   result two minutes after its time limit, and removes log entries older than a year. A lost order gives a
-  Concierge case for that machine.
+  Concierge case for that machine. MVD keeps whether that was told, so a watch that stops halfway tells
+  it the next time.
 - **Once a day the machine's own journal is compared with the log.** systemd writes down every unit it
   starts. `mvd-agent-logs` collects the numbers of the last two weeks (`orders.json`, numbers only) and
   `mvd-agent orders` brings them to MVD (`POST /agent/journal`). An order that ran but that MVD does not
