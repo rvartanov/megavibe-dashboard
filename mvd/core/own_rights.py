@@ -4,8 +4,7 @@ Only the caller's own. A right counts as decided by a person (``decided_by_perso
 decided the grant and, for a right that comes with a role, also that this caller has the role:
 in a decision of its own, in the yes that showed who fills the role, or because the caller filled
 the role already when it got that right, before MVD recorded how. Anything MVD cannot show reads
-as not decided: a right through a group (who joins a group is not recorded this way) or one from
-before this was recorded.
+as not decided: a right from before this was recorded.
 """
 
 from __future__ import annotations
@@ -14,7 +13,7 @@ import sqlite3
 from typing import Any
 
 from mvd.core import given
-from mvd.core.identity import Principal, direct_roles, live_assignment, principal_groups
+from mvd.core.identity import Principal, direct_roles, live_assignment
 from mvd.core.permissions import Grant, Holder, HolderGrant, Permissions
 
 
@@ -33,7 +32,7 @@ def _told(conn: sqlite3.Connection, found: given.Given | None, by: str, at: str)
 
 def _assignment(conn: sqlite3.Connection, assignment: str) -> tuple[Any, ...]:
     row = conn.execute(
-        "SELECT created_by, created_at, principal IS NOT NULL FROM assignment WHERE id = ?",
+        "SELECT created_by, created_at FROM assignment WHERE id = ?",
         (assignment,),
     ).fetchone()
     return tuple(row)
@@ -41,9 +40,7 @@ def _assignment(conn: sqlite3.Connection, assignment: str) -> tuple[Any, ...]:
 
 def _role_decided(conn: sqlite3.Connection, assignment: str, grant: given.Given) -> bool:
     """Whether a person also decided that this caller has the role, for a grant a person decided."""
-    _, since, direct = _assignment(conn, assignment)
-    if not direct:
-        return False  # through a group
+    _, since = _assignment(conn, assignment)
     found = given.of(conn, assignment)
     if found is not None and found.decided_at is not None:
         return True
@@ -87,15 +84,6 @@ def rights(permissions: Permissions, who: Principal) -> dict[str, Any]:
     if who.assignment is None or who.adds:
         singles = permissions.grants_of(who.id, adding=who.assignment is not None)
         held += [(own, {}, None) for own in singles]
-    if who.assignment is None:
-        with permissions.store.reading() as conn:
-            groups = [
-                (g, str(conn.execute(_GROUP_NAME, (g,)).fetchone()[0]))
-                for g in principal_groups(conn, who.id)
-            ]
-        for group, name in groups:
-            for grant in permissions.holder_grants(Holder("group", group)):
-                held.append((grant, {"group": name}, None))
     limit = who.restriction
     if limit is not None:
         held = [h for h in held if permissions.reaches_limit(h[0], limit)]
@@ -107,9 +95,6 @@ def rights(permissions: Permissions, who: Principal) -> dict[str, Any]:
         if limit is None
         else {"patterns": list(limit.patterns), "scope": limit.scope, "also": list(limit.also)},
     }
-
-
-_GROUP_NAME = "SELECT name FROM principal_group WHERE id = ?"
 
 
 def _one(
@@ -133,12 +118,10 @@ def _one(
         one is not None
         and one.decided_at is not None
         and one.first_at is not None
-        and "group" not in through
         and (assignments is None or any(_role_decided(conn, a, one) for a in assignments))
     )
     return {
         "role": through.get("role"),
-        "group": through.get("group"),
         "template": grant.role,
         "patterns": list(permissions.patterns(grant)),
         "scope": row[3],
@@ -154,6 +137,6 @@ def filled(permissions: Permissions, who: Principal) -> dict[str, dict[str, Any]
     with permissions.store.reading() as conn:
         found = {}
         for name, assignments in _roles(conn, who).values():
-            by, at, _ = _assignment(conn, assignments[0])
+            by, at = _assignment(conn, assignments[0])
             found[name] = _told(conn, given.of(conn, assignments[0]), str(by), str(at))
         return found

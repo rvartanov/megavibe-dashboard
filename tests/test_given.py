@@ -264,13 +264,13 @@ def test_what_mvd_cannot_show_is_nobodys_decision(core: Core, client: TestClient
     agent = core.identities.add("agent-a", Kind.AGENT)
     reads = {"Authorization": f"Bearer {core.identities.issue_token(agent.id, 't')[1]}"}
     core.permissions.grant(agent, by=who, pattern=READ)
-    group = core.roles.create_group("team", by=who)
-    core.roles.add_member(group.id, agent, by=who)
+    role = core.roles.create_role("team", by=who)
+    core.roles.assign(role.id, by=who, principal=agent)
     with given.giving(given.Way.SESSION, who.id):
-        core.permissions.grant_holder(Holder("group", group.id), by=who, pattern="core.audit.read")
+        core.permissions.grant_holder(role.holder, by=who, pattern="core.audit.read")
     old, through = rights(client, reads)
     assert (old["how"], old["decided_by_person"]) == ("not_recorded", False)
-    assert (through["group"], through["decided_by_person"]) == ("team", False)
+    assert (through["role"], through["decided_by_person"]) == ("team", False)
     # Nobody reads another one's rights as their own.
     narrowed = Principal(agent.id, agent.name, agent.kind, True, Restriction((READ,), "check:a"))
     assert own_rights.rights(core.permissions, narrowed)["limit"]["scope"] == "check:a"

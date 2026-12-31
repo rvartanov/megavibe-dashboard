@@ -342,26 +342,20 @@ def test_a_failed_reminder_is_tried_again_as_a_reminder(core: Core) -> None:
     assert core.wakes.deliver_due(inbox, now=T0 + timedelta(hours=4)) == 0  # one reminder
 
 
-def test_wake_role_wakes_group_and_umbrella_members(core: Core) -> None:
+def test_wake_role_wakes_everybody_who_fills_it(core: Core) -> None:
     person = _person(core)
     role = core.roles.create_role("concierge", by=person)
-    direct = core.roles.create_group("keepers", by=person)
-    inner = core.roles.create_group("night-shift", by=person)
-    umbrella = core.roles.create_group("all-keepers", by=person, umbrella=True)
-    in_group = core.identities.add("agent-a", Kind.AGENT)
-    in_umbrella = core.identities.add("agent-b", Kind.AGENT)
+    one = core.identities.add("agent-a", Kind.AGENT)
+    two = core.identities.add("agent-b", Kind.AGENT)
     outside = core.identities.add("agent-c", Kind.AGENT)
-    core.roles.add_member(direct.id, in_group, by=person)
-    core.roles.add_member(inner.id, in_umbrella, by=person)
-    core.roles.add_to_umbrella(umbrella.id, inner.id, by=person)
-    core.roles.assign(role.id, by=person, group_id=direct.id)
-    core.roles.assign(role.id, by=person, group_id=umbrella.id)
-    for who in (in_group, in_umbrella, outside):
+    core.roles.assign(role.id, by=person, principal=one)
+    core.roles.assign(role.id, by=person, principal=two)
+    for who in (one, two, outside):
         core.wakes.set_webhook(who.id, HOOK, person)
     core.wakes.wake_role("concierge")
     inbox = Inbox()
     assert core.wakes.deliver_due(inbox, now=T0) == 2
-    assert {json.loads(c[2])["entity"] for c in inbox.calls} == {in_group.id, in_umbrella.id}
+    assert {json.loads(c[2])["entity"] for c in inbox.calls} == {one.id, two.id}
 
 
 def test_a_wake_that_comes_in_while_sending_is_not_lost(core: Core) -> None:

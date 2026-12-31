@@ -68,7 +68,6 @@ def test_no_risky_right_reaches_who_has_an_address(core: Core, admin: Principal)
     agent, role = _by_address(core, admin)
     keeper = _role(core, admin, "keeper", RISKY)
     before = core.permissions.effective_grants(agent), core.roles.live_roles_direct(agent)
-    plain = core.roles.create_group("group-a", by=admin)
     with pytest.raises(AddressError):
         core.permissions.grant(agent, by=admin, pattern=RISKY)
     with pytest.raises(AddressError):
@@ -80,16 +79,6 @@ def test_no_risky_right_reaches_who_has_an_address(core: Core, admin: Principal)
     with pytest.raises(AddressError):
         core.roles.assign(keeper.id, by=admin, principal=agent)
     core.roles.set_role_active(keeper.id, True, by=admin)
-    # Through a group: the right first, then the member; and the member first.
-    core.permissions.grant_holder(plain.holder, by=admin, pattern=RISKY)
-    with pytest.raises(AddressError):
-        core.roles.add_member(plain.id, agent, by=admin)
-    other = core.roles.create_group("group-b", by=admin)
-    core.roles.add_member(other.id, agent, by=admin)
-    with pytest.raises(AddressError):
-        core.roles.assign(keeper.id, by=admin, group_id=other.id)
-    with pytest.raises(AddressError):
-        core.permissions.grant_holder(other.holder, by=admin, pattern=RISKY)
     after = core.permissions.effective_grants(agent), core.roles.live_roles_direct(agent)
     assert after == before
     # What is not risky, and somebody without an address, go on as they did.

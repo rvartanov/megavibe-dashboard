@@ -3,7 +3,7 @@ AI and gives its key has a Concierge that works, and nothing else to set up.
 
 The role is made when the server starts, with the rights below; the agent when an AI is chosen. Each
 right is given once, so what the maintainer takes away at Roles stays away. While someone else fills
-the role (a person, a group, an agent that ever had a key), it gets no rights here: nobody else's
+the role (a person, an agent that ever had a key), it gets no rights here: nobody else's
 reach grows by an update.
 """
 

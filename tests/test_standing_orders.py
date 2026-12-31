@@ -433,16 +433,6 @@ def test_what_the_person_may_only_do_after_approval_is_outside_the_order(core: C
     assert core.permissions.mode(acting, "core.role.manage", scope) is None
 
 
-def test_an_order_never_takes_members_out_of_groups(core: Core) -> None:
-    estate = Estate(core)
-    _order(core, estate)
-    group = core.roles.create_group("crew", by=estate.maker)
-    with pytest.raises(RoleError, match="standing order"):
-        core.roles.remove_member(group.id, estate.person.id, by=_acting(core, estate))
-    with pytest.raises(RoleError, match="standing order"):
-        core.roles.remove_from_umbrella(group.id, group.id, by=_acting(core, estate))
-
-
 def test_an_order_names_an_agent_that_fills_a_role_now(core: Core) -> None:
     estate = Estate(core)
     with pytest.raises(StandingError, match="agent"):

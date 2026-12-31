@@ -15,9 +15,9 @@ the API, the MCP tools, the page, pings, and the tasks from conversations and fr
 - **Status** is `todo`, `doing`, `waiting` (with what it waits on) or `done` (with an outcome
   `done`, `refused` or `dropped` and an optional note). A closed task is reopened before it
   moves again. Tasks closed more than 30 days ago are left out of lists unless asked for.
-- An **owner** is a person or agent (name or id), `role:<name>`, `group:<name>`, `me`, or
-  nobody. The page offers people and agents, each once; a task that a role or a group already
-  owns keeps that owner. MVD refuses an owner who cannot read the board: by its own or its groups' rights, or
+- An **owner** is a person or agent (name or id), `role:<name>`, `me`, or
+  nobody. The page offers people and agents, each once; a task that a role already
+  owns keeps that owner. MVD refuses an owner who cannot read the board: by its own rights, or
   through a role it fills. An owner who loses that right stays, shown with `can_read: false`.
 - A **link** is a kind (`conversation`, `message`, `case`, `incident` (a problem of monitoring), `page`,
   `resource`, `approval`, `url`) and a reference, never a copy of what it points at. `GET /tasks/{id}` and `task_get`
@@ -63,7 +63,7 @@ Under `/api/tasks`:
 - `GET /boards`, `POST /boards` `{"name", "title", "labels"?}`,
   `PATCH /boards/{name}` `{"title"?, "labels"?, "archived"?}`
 - `GET /tasks?board=&owner=&status=&label=&due_before=&query=&link=&old=&limit=` (`owner=me`
-  includes your groups and roles, `owner=nobody` finds unowned tasks, `link=incident` finds
+  includes your roles, `owner=nobody` finds unowned tasks, `link=incident` finds
   every task with a link of that kind and `link=incident:7` those about one thing), `POST /tasks`
   `{"title", "board"?, "text"?, "owner"?, "due"?, "priority"?, "labels"?, "links"?}`
 - `GET /boards/{name}/owners`: the people and agents who can own a task there, for who may set
@@ -92,7 +92,7 @@ task links to the case. Closing the case does not close the task; the link then 
 ## Pings
 
 A new owner is told once, by someone else's change only: a person as they chose for
-tasks on Notifications (push, mail, both or none), an agent by its wake, a role through everyone who fills it, a group not at all. At
+tasks on Notifications (push, mail, both or none), an agent by its wake, a role through everyone who fills it. At
 08:00 in the server's time zone the owner of an open task that is due that day is told once
 per due date; the server's loop does it, or `mvd wake send` from a timer. The message says
 "A task for you" or "A task for today" and "T-42", with a link, never what the task says. Moving, commenting and closing send nothing.
@@ -126,7 +126,7 @@ owns ([concierge](concierge.md)).
 
 ## MCP tools
 
-`board_list`, `task_list` (`owner` is `me` by default: you, your roles and your groups;
+`board_list`, `task_list` (`owner` is `me` by default: you and your roles;
 `anyone` for all you may read; at most `limit` tasks, `more` says there are others),
 `task_get`, `task_create`, `task_update` (with the `version` you read), `task_move`,
 `task_close`, `task_reopen`, `task_comment`, `task_undo`, `board_create` and `board_change`. Same rights, modes and audit as

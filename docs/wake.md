@@ -42,8 +42,7 @@ sign-in, and a redirect is not followed.
 
 - One wake per change and at most one a minute per agent.
 - When the agent has not called MVD an hour after a wake, it is reminded once.
-- A proposal filed for the concierge (ADR 0003 decision 15) wakes whoever fills `concierge`:
-  the agent it is assigned to and the members of an assigned group or umbrella group.
+- A proposal filed for the concierge (ADR 0003 decision 15) wakes whoever fills `concierge`.
 - A failed delivery (anything but 2xx, or no status within 5 seconds in all) is tried again,
   as the same wake or reminder, after a growing pause, at most an hour; the option shows the
   failures and the last error.

@@ -60,9 +60,7 @@ export function levelText(ctx, line) {
 function throughText(ctx, line) {
   const singles = line.through.filter((w) => w.kind === "single").length;
   const others = line.through.filter((w) => w.kind !== "single").map((w) =>
-    w.kind === "role"
-      ? `<a href="#/roles/${esc(w.id)}">${esc(roleShown(w.name || w.id))}</a>`
-      : esc(ctx.t("rights.through.group", { name: w.name || w.id })));
+    `<a href="#/roles/${esc(w.id)}">${esc(roleShown(w.name || w.id))}</a>`);
   if (line.everyone) others.push(esc(ctx.t("rights.through.everyone")));
   if (singles) others.push(esc(ctx.t(singles > 1 ? "rights.through.singles" : "rights.through.single")));
   return others.length ? `<span class="ds-muted">${esc(ctx.t("rights.through"))} ${others.join(", ")}</span>` : "";

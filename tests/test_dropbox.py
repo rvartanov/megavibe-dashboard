@@ -237,7 +237,7 @@ def test_the_receivers_are_told_without_the_note(
 def test_a_receiver_must_be_able_to_read(core: Core, client: TestClient, box: str) -> None:
     someone(core, "blind")
     keeper = someone(core, "keeper4", MANAGE)
-    for receivers in (["blind"], ["nobody-here"], []):
+    for receivers in (["blind"], ["nobody-here"], ["group:crew"], []):
         answer = client.patch(f"{API}/{box}", json={"receivers": receivers}, headers=keeper[1])
         assert answer.status_code == 400, receivers
 

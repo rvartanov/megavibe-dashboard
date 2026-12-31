@@ -396,13 +396,13 @@ class Approvals:
         )
 
     def _is_object(self, decider: Principal, scope: str | None) -> bool:
-        """Whether the request changes the decider, or a role or group they are part of."""
+        """Whether the request changes the decider, or a role they are part of."""
         if scope is None:
             return False
         if scope == f"principal:{decider.id}":
             return True
         kind, _, rest = scope.partition(":")
-        if kind in ("role", "group") and rest:
+        if kind == "role" and rest:
             return self._permissions.part_of(decider, Holder(kind, rest.split("/", 1)[0]))
         return False
 

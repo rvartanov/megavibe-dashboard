@@ -1,6 +1,6 @@
 """Who reaches what in the vault, and moving an item (ADR 0012), under ``/api/security``.
 
-- ``GET /reach`` says which roles, groups, people and agents reach a folder or an item;
+- ``GET /reach`` says which roles, people and agents reach a folder or an item;
   ``GET /roles/<id>`` what one role reaches; ``GET /places`` the scopes to give a grant on.
 - ``POST /secrets/move/plan`` shows what a move would change and changes nothing;
   ``POST /secrets/move`` moves. Whoever would get more is kept out or accepted by name, and
@@ -68,9 +68,6 @@ def describe(core: Core, key: str) -> dict[str, Any]:
     if kind == "role":
         role = core.roles.role(target)
         return {"id": key, "kind": kind, "name": role.name if role else target}
-    if kind == "group":
-        group = core.roles.group(target)
-        return {"id": key, "kind": kind, "name": group.name if group else target}
     if kind == "token":
         info = core.identities.token_info(target)
         owner = core.identities.get(core.identities.token_owner(target) or "")
@@ -296,8 +293,8 @@ def _ids(changes: Iterable[Change]) -> dict[str, str]:
 
 
 def who_reaches(core: Core, who: Principal, scope: str) -> dict[str, Any]:
-    """The holders that reach a place, roles first. A role comes with who fills it. People,
-    agents and groups that hold it themselves are counted only for a caller who may not see
+    """The holders that reach a place, roles first. A role comes with who fills it. People
+    and agents that hold it themselves are counted only for a caller who may not see
     them."""
     see_all = core.permissions.allowed(who, PRINCIPAL_READ, None)
     rows, hidden = [], 0
@@ -310,11 +307,11 @@ def who_reaches(core: Core, who: Principal, scope: str) -> dict[str, Any]:
             role = core.roles.role(key.partition(":")[2])
             one["active"] = role is None or role.active
             one["filled_by"] = _filled_by(core, key.partition(":")[2]) if see_all else []
-        elif one["kind"] != "group":
+        else:
             found = core.identities.get(key.partition(":")[2])
             one["active"] = found is None or found.active
         rows.append(one | {"can": _can(held), "mode": _mode(held), "modes": _modes(held)})
-    order: dict[str, int] = {"role": 0, "group": 1, "person": 2, "agent": 3}
+    order: dict[str, int] = {"role": 0, "person": 1, "agent": 2}
     rows.sort(key=lambda r: (order.get(str(r["kind"]), 9), r["name"]))
     return {"holders": rows, "hidden": hidden}
 
@@ -340,13 +337,9 @@ def _filled_by(core: Core, role_id: str) -> list[str]:
     for a in core.roles.assignments(role_id):
         if a.ended_at is not None or (a.ends_at and datetime.fromisoformat(a.ends_at) <= now):
             continue
-        if a.principal is not None:
-            found = core.identities.get(a.principal)
-            if found is None or found.active:
-                names.append(found.name if found else a.principal)
-        elif a.group is not None:
-            group = core.roles.group(a.group)
-            names.append(group.name if group else a.group)
+        found = core.identities.get(a.principal)
+        if found is None or found.active:
+            names.append(found.name if found else a.principal)
     return sorted(set(names))
 
 

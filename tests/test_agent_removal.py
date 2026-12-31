@@ -67,8 +67,6 @@ def _busy_agent(core: Core, admin: Principal, name: str = "agent-a") -> tuple[Pr
     role = core.roles.create_role(f"role-{name}", by=admin)
     assignment = core.roles.assign(role.id, by=admin, principal=agent)
     _, key = core.identities.issue_token(agent.id, "key", assignment=assignment.id)
-    group = core.roles.create_group(f"group-{name}", by=admin)
-    core.roles.add_member(group.id, agent, by=admin)
     core.permissions.grant(agent, by=admin, pattern="communication.conversation.read")
     core.wakes.set_schedule(agent.id, 30, admin)
     now = utc_now()
@@ -129,7 +127,6 @@ def test_what_goes_goes_and_what_it_wrote_stays(core: Core, client: TestClient) 
         "oauth": 1,
         "roles": 1,
         "rights": 1,
-        "groups": 1,
         "wake": 1,
         "asked": 1,
         "conversations": 1,

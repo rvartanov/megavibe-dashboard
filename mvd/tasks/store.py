@@ -1,7 +1,7 @@
 """Tasks and boards: storage (ADR 0015 sections A and B).
 
 A task has a number (shown as ``T-42``), a board, a title, a text, one of four fixed
-statuses, an owner (a principal, a role or a group, or nobody), and a version number. Every
+statuses, an owner (a principal or a role, or nobody), and a version number. Every
 change is a new version that is kept for ever; undo puts an earlier one back as a new
 version. A task is never deleted. The order within a column is not part of a version.
 
@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from mvd.core.identity import Principal
+from mvd.core.identity import GROUPS_LEFT, Principal
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
 ESTATE = "estate"
@@ -32,7 +32,7 @@ STATUSES = ("todo", "doing", "waiting", "done")
 OPEN = STATUSES[:3]
 OUTCOMES = ("done", "refused", "dropped")
 PRIORITIES = ("normal", "high")
-OWNER_KINDS = ("principal", "role", "group")
+OWNER_KINDS = ("principal", "role")
 LINK_KINDS = (
     "conversation",
     "message",
@@ -174,6 +174,14 @@ SCHEMA = Schema(
                     owner TEXT NOT NULL REFERENCES principal(id)
                 ) STRICT""",
             ),
+        ),
+        Migration(
+            4,
+            "no task of a group",
+            # The table stays as it is: tasks are never deleted, so it is not made again.
+            (),
+            without=(("task", "owner_kind = 'group'"),),
+            way_out=GROUPS_LEFT,
         ),
     ),
 )

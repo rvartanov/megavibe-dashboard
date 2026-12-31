@@ -39,6 +39,10 @@ class Way(StrEnum):
 
 NOT_RECORDED = "not_recorded"  # from before this was recorded, or by another path
 
+HOLDER_GRANT_GONE = (
+    "CREATE TRIGGER given_holder_grant_gone AFTER DELETE ON holder_grant"
+    " BEGIN DELETE FROM given WHERE subject = OLD.id; END"
+)
 # The table of migration 9 of the permissions schema. The triggers keep it to what exists,
 # whichever code takes a grant away.
 TABLES = (
@@ -56,8 +60,7 @@ TABLES = (
     " AND confirmed_at IS NULL",
     "CREATE TRIGGER given_grant_gone AFTER DELETE ON grant_entry"
     " BEGIN DELETE FROM given WHERE subject = OLD.id; END",
-    "CREATE TRIGGER given_holder_grant_gone AFTER DELETE ON holder_grant"
-    " BEGIN DELETE FROM given WHERE subject = OLD.id; END",
+    HOLDER_GRANT_GONE,
 )
 
 
@@ -131,7 +134,7 @@ _WAITING = """
       WHERE w.way = 'server' AND w.confirmed_at IS NULL AND w.person = :person
       AND (g.ends_at IS NULL OR g.ends_at > :now)
     UNION ALL
-    SELECT CASE WHEN g.role IS NULL THEN 'group:' || g.grp ELSE 'role:' || g.role END, g.id, w.at
+    SELECT 'role:' || g.role, g.id, w.at
       FROM given w JOIN holder_grant g ON g.id = w.subject
       WHERE w.way = 'server' AND w.confirmed_at IS NULL AND w.person = :person
     UNION ALL
@@ -143,7 +146,7 @@ _WAITING = """
 
 def waiting(conn: sqlite3.Connection, person: str) -> list[dict[str, Any]]:
     """What was given on the server under this person's name and has no yes yet: one item per
-    role, group or agent, with everything the yes covers. ``state`` marks exactly that."""
+    role, person or agent, with everything the yes covers. ``state`` marks exactly that."""
     held: dict[str, dict[str, str]] = {}
     for holder, subject, at in conn.execute(
         _WAITING, {"person": person, "now": utc_now()}
@@ -152,9 +155,8 @@ def waiting(conn: sqlite3.Connection, person: str) -> list[dict[str, Any]]:
     found = []
     for holder, subjects in held.items():
         kind, _, holder_id = holder.partition(":")
-        table = {"principal": "principal", "role": "role", "group": "principal_group"}[kind]
         name = conn.execute(
-            f"SELECT name FROM {table} WHERE id = ?",  # noqa: S608 (fixed table names)
+            f"SELECT name FROM {kind} WHERE id = ?",  # noqa: S608 (principal or role)
             (holder_id,),
         ).fetchone()
         filled = _filled(conn, holder_id) if kind == "role" else []
@@ -175,9 +177,7 @@ def waiting(conn: sqlite3.Connection, person: str) -> list[dict[str, Any]]:
 
 def _filled(conn: sqlite3.Connection, role: str) -> list[tuple[str, str]]:
     rows = conn.execute(
-        "SELECT a.id, COALESCE(p.name, g.name) FROM assignment a"
-        " LEFT JOIN principal p ON p.id = a.principal"
-        " LEFT JOIN principal_group g ON g.id = a.grp"
+        "SELECT a.id, p.name FROM assignment a JOIN principal p ON p.id = a.principal"
         " WHERE a.role = ? AND a.ended_at IS NULL ORDER BY a.created_at, a.id",
         (role,),
     ).fetchall()

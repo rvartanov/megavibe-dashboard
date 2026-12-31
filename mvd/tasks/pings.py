@@ -3,7 +3,7 @@ at 08:00 on the day it is due.
 
 A person is told as they chose for tasks (:meth:`mvd.core.push.Push.event`); an agent is
 woken (:mod:`mvd.core.wake`); a role reaches everyone who fills
-it; a group gets nothing, its members see the task under Mine. The message holds the task's
+it. The message holds the task's
 number and a link only: what the task says shows after sign-in.
 """
 
@@ -30,8 +30,8 @@ def local_now(core: Core, now: datetime | None = None) -> datetime:
 
 
 def reads(core: Core, who: Principal, scope: str) -> bool:
-    """Whether someone reads a board: with their own or their groups' rights, or through a
-    role they fill right now."""
+    """Whether someone reads a board: with their own rights, or through a role they fill
+    right now."""
     return core.permissions.allowed(who, READ, scope) or any(
         core.permissions.holder_allowed(role.holder, READ, scope)
         for _, role in core.roles.live_roles(who)

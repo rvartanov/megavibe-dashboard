@@ -1,7 +1,7 @@
 # ADR 0003: Een rol staat los van de AI-dienst of persoon die hem invult
 
 - Status: voorgesteld, 13-12-2026; besluiten 1 tot 7, 9, 15, 19 en 20 gebouwd in de kern (rollen, groepen, toewijzingen, standen, goedkeuringen, de MCP-server met roltokens, geheime URL's en OAuth, voorstellen); besluit 10 voor OAuth-koppelingen (toegangstokens van 15 minuten, wisselende verversingstokens). Uitvoeringsnoot bij besluit 3: een dienst koppelen (besluit 9) maakt de entiteit, haar toewijzing en haar sleutel in één stap door een persoon in een verse browsersessie; dat is het enige geval waarin wie een entiteit maakt haar ook toewijst, omdat geen rol of agent het kan
-- Gewijzigd door: [ADR 0028](0028-who-roles-connections.nl.md), besluit 1, 2, 3, 4, 9, 15 en 19; nog niet gebouwd
+- Gewijzigd door: [ADR 0028](0028-who-roles-connections.nl.md), besluit 1, 2, 3, 4, 9, 15 en 19; groepen en koepelgroepen zijn sindsdien weg (besluit 6 en 20 daar)
 - Bouwt op: [ADR 0001](0001-mvd-monorepo.nl.md) besluiten 4, 5 en 8 en de migratiepoort,
   [ADR 0002](0002-connections.nl.md)
 - English: [0003-roles-and-entities.md](0003-roles-and-entities.md) (bij verschil geldt de Engelse tekst)

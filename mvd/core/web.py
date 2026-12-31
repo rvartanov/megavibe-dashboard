@@ -601,8 +601,8 @@ def require(
         perform(core, who, action, lambda: None, scope=scope, detail=detail, at_least=at_least)
 
 
-# A principal, a role or a group in an audit target.
-_NAMED_ID = re.compile(r"\b(?:p|r|grp)_[0-9a-f]{16}\b")
+# A principal or a role in an audit target.
+_NAMED_ID = re.compile(r"\b(?:p|r)_[0-9a-f]{16}\b")
 
 
 def bad_request(exc: Exception) -> HTTPException:
@@ -956,7 +956,7 @@ class NewInPackage(BaseModel):
 class GivenYes(BaseModel):
     """What the person confirms: a holder of :func:`mvd.core.given.waiting` as they saw it."""
 
-    holder: str = Field(pattern=r"^(principal:p|role:r|group:grp)_[0-9a-f]{16}$")
+    holder: str = Field(pattern=r"^(principal:p|role:r)_[0-9a-f]{16}$")
     state: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
@@ -2189,7 +2189,7 @@ def router(core: Core) -> APIRouter:
     def actions(who: CallerDep) -> list[dict[str, Any]]:
         """Every registered action with its risk and label, for picking separate rights;
         ``held`` says whether the caller may hand it on unscoped, the way the picker gives it
-        (own grants only: rights through a group, a role or a scope are not handed on)."""
+        (own grants only: rights through a role or a scope are not handed on)."""
 
         def run() -> list[dict[str, Any]]:
             return [
@@ -2243,11 +2243,11 @@ def router(core: Core) -> APIRouter:
     web_oidc.api_routes(api, core)
 
     def naming() -> Callable[[str], dict[str, str]]:
-        """For one answer: gives the names of the people, agents, roles and groups whose ids are
+        """For one answer: gives the names of the people, agents and roles whose ids are
         in a target, for a page to say it in words. For who may read the whole log; the record
         keeps the ids."""
         known: dict[str, str | None] = {}
-        get = {"p": core.identities.get, "r": core.roles.role, "grp": core.roles.group}
+        get = {"p": core.identities.get, "r": core.roles.role}
 
         def names(target: str) -> dict[str, str]:
             found: dict[str, str] = {}
@@ -2624,7 +2624,7 @@ def tools(core: Core) -> list[Tool]:
 PACKAGES = (
     Part(
         "mvd",
-        places=("group", "principal", "role", "service"),
+        places=("principal", "role", "service"),
         look=("core.principal.read", "core.role.read", "core.service.read", "core.wake.read"),
         by_name=(
             "core.audit.read",

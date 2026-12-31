@@ -901,15 +901,15 @@ def test_the_action_list_offers_only_what_the_caller_may_hand_on(
     core.permissions.grant(admin_id, by=admin_id, bootstrap=True, role="admin")
     for action in ("core.grant.manage", "core.role.manage", "monitoring.status.read"):
         core.permissions.grant(admin_id, by=admin_id, bootstrap=True, pattern=action)
-    group = core.roles.create_group("watchers", by=admin_id)
-    core.permissions.grant_holder(group.holder, by=admin_id, pattern="monitoring.status.read")
+    role = core.roles.create_role("watchers", by=admin_id)
+    core.permissions.grant_holder(role.holder, by=admin_id, pattern="monitoring.status.read")
     who = core.identities.add("member", Kind.PERSON)
     core.permissions.grant(who, by=who, bootstrap=True, pattern="core.role.read")
-    core.roles.add_member(group.id, who, by=admin_id)
+    core.roles.assign(role.id, by=admin_id, principal=who)
     token = core.identities.issue_token(who.id, "test")[1]
     _signed_in(client, token)
     by_name = {a["name"]: a for a in client.get("/api/core/actions").json()}
-    # Used through the group, never handed on by its members.
+    # Used through the role, never handed on by who fills it.
     assert by_name["monitoring.status.read"]["held"] is False
     assert by_name["core.role.read"]["held"] is True
 

@@ -432,7 +432,7 @@ reports, the desired routes per machine and the agent's apply step are in.
 - **Removing** a machine switches off its principal and revokes its tokens. Its name stays
   taken; a principal that already has the agent's name is never taken over.
 - The agent principal records the person who made the machine as its creator, so core's
-  separation of duties applies: that person cannot give it roles or group membership.
+  separation of duties applies: that person cannot give it roles.
 
 ### What runs on a machine
 

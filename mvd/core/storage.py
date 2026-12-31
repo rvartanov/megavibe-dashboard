@@ -43,6 +43,10 @@ class SchemaMismatchError(StorageError):
     """A recorded migration differs from the migration the code holds."""
 
 
+class InTheWayError(StorageError):
+    """The database holds something that a migration would lose; nothing was changed."""
+
+
 class SnapshotError(StorageError):
     """A snapshot could not be taken."""
 
@@ -54,6 +58,10 @@ class Migration:
     version: int
     name: str
     statements: tuple[str, ...]
+    # What must not be there: ``(table, condition)``. With a row like that nothing is migrated,
+    # in no schema (:class:`InTheWayError`), and ``way_out`` says what to do.
+    without: tuple[tuple[str, str], ...] = ()
+    way_out: str = ""
 
 
 @dataclass(frozen=True)
@@ -170,6 +178,31 @@ def check_not_newer(conn: sqlite3.Connection, schemas: Sequence[Schema]) -> None
                 f"schema {schema.name} is at version {found[schema.name]}, "
                 f"this code knows up to {schema.version}"
             )
+
+
+def _check_way(conn: sqlite3.Connection, migrations: Sequence[Migration]) -> None:
+    """Raise when something is there that one of these migrations would lose. A table or column
+    that an older database does not have yet holds nothing."""
+    found: dict[str, dict[str, int]] = {}
+    for migration in migrations:
+        for table, condition in migration.without:
+            try:
+                (count,) = conn.execute(
+                    f"SELECT COUNT(*) FROM {table} WHERE {condition}"  # noqa: S608 (from the code)
+                ).fetchone()
+            except sqlite3.OperationalError as exc:
+                if not str(exc).startswith(("no such table", "no such column")):
+                    raise
+                continue
+            if count:
+                found.setdefault(migration.way_out, {})[table] = int(count)
+    if found:
+        raise InTheWayError(
+            " ".join(
+                way_out.format(found=", ".join(f"{t}: {n}" for t, n in rows.items()))
+                for way_out, rows in found.items()
+            )
+        )
 
 
 class Store:
@@ -309,6 +342,12 @@ class Store:
             for statement in _SYSTEM_STATEMENTS:
                 conn.execute(statement)
             check_not_newer(conn, self.schemas)
+            # Before the first step of any schema: after a refusal the version that wrote the
+            # database still opens it.
+            applied = recorded_versions(conn)
+            _check_way(
+                conn, [m for s in self.schemas for m in s.migrations[applied.get(s.name, 0) :]]
+            )
         for schema in self.schemas:
             for migration in schema.migrations:
                 self._apply(schema, migration)
@@ -328,6 +367,7 @@ class Store:
                         f"{row[0]!r}, the code calls it {migration.name!r}"
                     )
                 return
+            _check_way(conn, [migration])
             for statement in migration.statements:
                 conn.execute(statement)
             conn.execute(

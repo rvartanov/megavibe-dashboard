@@ -117,7 +117,7 @@ class Service:
     def _reads(self, kind: str, ref: str, scope: str) -> bool:
         core = self._core
         holds = core.permissions.holder_allowed
-        if kind != "principal":
+        if kind == "role":
             return holds(Holder(kind, ref), READ, scope)
         person = core.identities.get(ref)
         if person is None or not person.active:
@@ -127,7 +127,7 @@ class Service:
         )
 
     def _receivers(self, names: object, scope: str) -> list[tuple[str, str]]:
-        """``name``, ``role:<name>`` or ``group:<name>``; each must be able to read."""
+        """``name`` or ``role:<name>``; each must be able to read."""
         if not isinstance(names, Sequence) or isinstance(names, str) or not names:
             raise BoxError("name at least one receiver")
         if len(names) > MAX_RECEIVERS:
@@ -140,9 +140,6 @@ class Service:
             if kind == "role" and name:
                 role = core.roles.role_by_name(name)
                 holder = ("role", role.id) if role and role.active else None
-            elif kind == "group" and name:
-                group = next((g for g in core.roles.groups() if g.name == name), None)
-                holder = ("group", group.id) if group else None
             else:
                 person = core.identities.by_name(str(given)) or core.identities.get(str(given))
                 holder = ("principal", person.id) if person else None
@@ -159,8 +156,8 @@ class Service:
                 person = core.identities.get(ref)
                 names.append(person.name if person else ref)
             else:
-                named = core.roles.role(ref) if kind == "role" else core.roles.group(ref)
-                names.append(f"{kind}:{named.name if named else ref}")
+                role = core.roles.role(ref)
+                names.append(f"role:{role.name if role else ref}")
         return names
 
     def _tell(self, who: Principal, box: Box) -> None:
@@ -174,7 +171,6 @@ class Service:
                 continue
             is_now = {
                 ("principal", person.id),
-                *(("group", g.id) for g in core.roles.groups_of(person)),
                 *(("role", r.id) for _, r in core.roles.live_roles(person)),
             }
             if not wanted & is_now or not self._reads("principal", person.id, box.scope):

@@ -87,7 +87,7 @@ Under `/api/security`, JSON:
   addresses. `POST /secrets/remove` `{"folder","name"}`: `{"id","erase_at"}`; `GET /bin`,
   `POST /bin/<id>/restore`, `DELETE /bin/<id>` and `DELETE /folders/<folder>` ([below](#removing-an-item)).
 - `POST /export` `{"passphrase"}`: the vault as an encrypted file ([below](#exporting-the-vault)).
-- `GET /reach?folder=&name=`: which roles, groups, people and agents reach a folder or an item, and
+- `GET /reach?folder=&name=`: which roles, people and agents reach a folder or an item, and
   how (`mode` is the strictest, `modes` says it per thing). It needs `core.role.read`; without `core.principal.read` it only counts those that are not a role.
 - `GET /roles/<id>`: what one role reaches. `GET /places?folder=`: the scopes of a folder and its items.
 - `GET /readers/<id>`: of one person or agent, by the id under Who, the items whose value it read in the last 30 days (`last`, to the hour,
@@ -267,7 +267,7 @@ vault and the database together before the update, and leave both changes until 
 The vault can be arranged by role ([ADR 0012](../adr/0012-vault-by-role.md)): `roles/<role>/`,
 `shared/<topic>/`, `people/<name>/`. A move changes where an item is and nothing about who reaches it:
 
-- **Whoever reaches it keeps it.** A role, group, person or agent that reached the item through its
+- **Whoever reaches it keeps it.** A role, person or agent that reached the item through its
   old folder gets the same right, in the same mode, on this one item at the new place; a token that
   was limited to the old folder gets the item added to its limit. Never the whole new folder.
 - **Whoever would get it is shown first.** Somebody with a right on the new folder would reach the

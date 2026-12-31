@@ -18,7 +18,7 @@ from mvd.core import rights_list
 from mvd.core.actions import ActionRegistry, Risk
 from mvd.core.identity import MACHINE, Identities, Kind, Principal, Sort, same_name
 from mvd.core.oauth import OAuth
-from mvd.core.permissions import Answer, Grant, Holder, HolderGrant, Mode, Permissions
+from mvd.core.permissions import Answer, Grant, HolderGrant, Mode, Permissions
 from mvd.core.proposals import CONCIERGE
 from mvd.core.roles import Roles
 from mvd.core.storage import Store
@@ -100,7 +100,6 @@ def everything(
         *_addresses(all_),
         *_renews(all_),
         *_asleep(all_),
-        *_groups(all_),
         *_talking(all_, talks),
     ]
     return sorted(found, key=lambda i: i.step)  # stable: each kind stays together
@@ -116,24 +115,23 @@ def _label(all_: _All, way: Way) -> dict[str, Any]:
     return {"way": way[1], "label": label, "ends": all_.ends.get(way[0], "")[:10]}
 
 
-def _given(all_: _All) -> list[tuple[str | None, str | None, str, bool]]:
-    """``(who, group, role, whether the role is on)`` of every role that is given and not past."""
+def _given(all_: _All) -> list[tuple[str, str, bool]]:
+    """``(who, role, whether the role is on)`` of every role that is given and not past."""
     with all_.store.reading() as conn:
         rows = conn.execute(
-            "SELECT a.principal, a.grp, r.name, r.active FROM assignment a"
+            "SELECT a.principal, r.name, r.active FROM assignment a"
             " JOIN role r ON r.id = a.role WHERE a.ended_at IS NULL"
             " AND (a.ends_at IS NULL OR datetime(a.ends_at) > datetime('now')) ORDER BY r.name"
         ).fetchall()
-    return [(r[0], r[1], str(r[2]), bool(r[3])) for r in rows]
+    return [(str(r[0]), str(r[1]), bool(r[2])) for r in rows]
 
 
 def _off(all_: _All) -> dict[str, list[str]]:
-    """The roles that somebody has, also through a group, and that are switched off."""
-    given = [(who, group, role) for who, group, role, on in _given(all_) if not on]
+    """The roles that somebody has and that are switched off."""
+    given = [(who, role) for who, role, on in _given(all_) if not on]
     found: dict[str, list[str]] = {}
     for one in all_.everyone if given else []:
-        groups = {group.id for group in all_.roles.groups_of(one)}
-        roles = {role for who, group, role in given if who == one.id or group in groups}
+        roles = {role for who, role in given if who == one.id}
         if roles:
             found[one.id] = sorted(roles)
     return found
@@ -290,11 +288,9 @@ def _renews(all_: _All) -> Iterator[Item]:
 def _sources(all_: _All, who: Principal) -> dict[str, list[Grant | HolderGrant]]:
     """Every grant of somebody, by where it comes from, whether it counts or not."""
     itself = replace(who, assignment=None, role=None, roles=(), restriction=None)
-    holders = [group.holder for group in all_.roles.groups_of(itself)]
     roles = {role.id: role.holder for _, role in all_.roles.live_roles(itself)}
     return {
         "rights": list(all_.permissions.grants(itself)),
-        "groups": [g for h in holders for g in all_.permissions.holder_grants(h)],
         "roles": [g for h in roles.values() for g in all_.permissions.holder_grants(h)],
     }
 
@@ -347,18 +343,6 @@ def _together(
 
     limits = [] if limit is None else [limit.scope, *limit.also]
     return rights_list.places_of(all_.permissions, all_.actions, held, answer, limits)
-
-
-def _groups(all_: _All) -> Iterator[Item]:
-    groups = {group.id: group.name for group in all_.roles.groups()}
-    given = _given(all_)
-    for id_, name in groups.items():
-        inside = sorted(all_.names.get(m) or groups.get(m, m) for m in all_.roles.members(id_))
-        lines: list[dict[str, Any]] = [{"member": m} for m in inside]
-        lines += [{"role": role} for _, group, role, _ in given if group == id_]
-        for grant in all_.permissions.holder_grants(Holder("group", id_)):
-            lines.append({"gives": grant.pattern or grant.role, "place": grant.scope or ""})
-        yield Item(5, "group", name, {"count": len(inside)}, tuple(lines), asks=True)
 
 
 def _talking(all_: _All, talks: Collection[str]) -> Iterator[Item]:

@@ -1,17 +1,15 @@
-"""Roles, groups and assignments (ADR 0003).
+"""Roles and assignments (ADR 0003).
 
 - A **role** is a named job in the estate. It holds grants (``Permissions.grant_holder``)
   but has no credentials and never signs in.
-- A **group** is a set of principals; an **umbrella group** is a set of groups and is
-  never itself a member, so nesting stays one level deep. Groups hold grants too.
-- An **assignment** links one principal or one group to one role, optionally until a
+- An **assignment** links one principal to one role, optionally until a
   stated time, always with all of the role's grants. A token bound to an assignment
   acts as that role only (``Identities.issue_token(assignment=...)``).
 
-Assigning a role or adding a member counts as granting the role's or group's rights:
+Assigning a role counts as granting the role's rights:
 the one who does it must hold every one of those grants as their own (rights that come
-through a group or an assignment never count), may not be the assignee or part of the
-group, and never gives one to a principal they created. Every check runs in the same
+through an assignment never count), may not be the assignee, and never gives one to a
+principal they created. Every check runs in the same
 transaction as the change it guards. Delegation rules (ADR 0003 decision 16) that lift
 parts of this come later.
 
@@ -40,7 +38,6 @@ from mvd.core.identity import (
     clean_display_name,
     direct_roles,
     live_assignment,
-    principal_groups,
     same_name,
 )
 from mvd.core.permissions import Grant, Holder, HolderGrant, Mode, Permissions
@@ -51,7 +48,7 @@ BRIEFING_LENGTH = 8000
 
 
 class RoleError(ValueError):
-    """A role, group or assignment request is not acceptable. With a ``code`` the pages say it
+    """A role or assignment request is not acceptable. With a ``code`` the pages say it
     in the reader's language, filled in with ``about``."""
 
     def __init__(
@@ -82,22 +79,10 @@ class Role:
 
 
 @dataclass(frozen=True)
-class Group:
-    id: str
-    name: str
-    umbrella: bool
-
-    @property
-    def holder(self) -> Holder:
-        return Holder("group", self.id)
-
-
-@dataclass(frozen=True)
 class Assignment:
     id: str
     role: str
-    principal: str | None
-    group: str | None
+    principal: str
     ends_at: str | None
     ended_at: str | None
 
@@ -124,10 +109,6 @@ def _role(row: sqlite3.Row | tuple[object, ...]) -> Role:
     return Role(str(row[0]), str(row[1]), str(row[2]), bool(row[3]), alias, shown, str(row[6]))
 
 
-def _group(row: sqlite3.Row | tuple[object, ...]) -> Group:
-    return Group(str(row[0]), str(row[1]), str(row[2]) == "umbrella")
-
-
 def _end(moment: datetime | None) -> str | None:
     try:
         return ends.stored(moment)
@@ -139,19 +120,17 @@ def _assignment(row: sqlite3.Row | tuple[object, ...]) -> Assignment:
     def text(value: object) -> str | None:
         return None if value is None else str(value)
 
-    return Assignment(
-        str(row[0]), str(row[1]), text(row[2]), text(row[3]), text(row[4]), text(row[5])
-    )
+    return Assignment(str(row[0]), str(row[1]), str(row[2]), text(row[3]), text(row[4]))
 
 
 _ROLE_COLUMNS = "id, name, description, active, alias, display_name, briefing"
 # MVD finds this role by its name (``mvd.core.proposals``), so that name stays put.
 FIXED = "concierge"
-_ASSIGNMENT_COLUMNS = "id, role, principal, grp, ends_at, ended_at"
+_ASSIGNMENT_COLUMNS = "id, role, principal, ends_at, ended_at"
 
 
 class Roles:
-    """Roles, groups and assignments in one store."""
+    """Roles and assignments in one store."""
 
     def __init__(self, store: Store, identities: Identities, permissions: Permissions) -> None:
         self._store = store
@@ -395,127 +374,6 @@ class Roles:
                     self._check_loosens(conn, by, one, role)
             conn.execute("UPDATE role SET active = ? WHERE id = ?", (int(active), role_id))
 
-    # -- groups -----------------------------------------------------------
-
-    def create_group(self, name: str, *, by: Principal, umbrella: bool = False) -> Group:
-        _check_name(name)
-        group = Group("grp_" + secrets.token_hex(8), name, umbrella)
-        try:
-            with self._store.transaction() as conn:
-                conn.execute(
-                    "INSERT INTO principal_group (id, name, kind, created_by, created_at)"
-                    " VALUES (?, ?, ?, ?, ?)",
-                    (group.id, name, "umbrella" if umbrella else "group", by.actor, utc_now()),
-                )
-        except sqlite3.IntegrityError:
-            raise _name_used("group name already in use", name) from None
-        return group
-
-    def group(self, group_id: str) -> Group | None:
-        with self._store.reading() as conn:
-            row = conn.execute(
-                "SELECT id, name, kind FROM principal_group WHERE id = ?", (group_id,)
-            ).fetchone()
-        return _group(row) if row else None
-
-    def groups(self) -> list[Group]:
-        with self._store.reading() as conn:
-            rows = conn.execute("SELECT id, name, kind FROM principal_group ORDER BY name")
-            return [_group(r) for r in rows]
-
-    def groups_of(self, principal: Principal) -> list[Group]:
-        """The groups a principal is in, with the umbrella groups over them."""
-        with self._store.reading() as conn:
-            ids = principal_groups(conn, principal.id)
-        return [g for g in (self.group(i) for i in ids) if g is not None]
-
-    def members(self, group_id: str) -> list[str]:
-        """Principal ids of a group, or group ids of an umbrella group."""
-        with self._store.reading() as conn:
-            rows = conn.execute(
-                "SELECT principal FROM group_member WHERE grp = ?"
-                " UNION SELECT grp FROM umbrella_member WHERE umbrella = ? ORDER BY 1",
-                (group_id, group_id),
-            ).fetchall()
-        return [str(r[0]) for r in rows]
-
-    def add_member(self, group_id: str, member: Principal, *, by: Principal) -> None:
-        """Add a principal to a group: a grant of the group's rights to the member."""
-        try:
-            with self._store.unit() as conn:
-                group = self._existing_group(group_id)
-                if group.umbrella:
-                    raise RoleError("an umbrella group holds groups, not principals")
-                self._check_giver(by, member)
-                umbrellas = self._umbrellas_over(group.id)
-                if {group.id, *umbrellas} & set(self._groups_of(by)):
-                    raise RoleError("nobody widens a group they are in")
-                self._check_covers(by, [group.id, *umbrellas])
-                guard = self._permissions.guard(conn)
-                conn.execute(
-                    "INSERT INTO group_member (grp, principal, added_by, added_at)"
-                    " VALUES (?, ?, ?, ?)",
-                    (group.id, member.id, by.actor, utc_now()),
-                )
-                guard()
-        except sqlite3.IntegrityError:
-            raise RoleError("already a member, or unknown principal") from None
-
-    def remove_member(self, group_id: str, member_id: str, *, by: Principal) -> bool:
-        self._check_authority(by)
-        if by.standing is not None:
-            # Taking someone out of a group can loosen what they may do (an approve-mode
-            # grant of the group): never under a standing order.
-            raise RoleError("a standing order never takes members out of a group")
-        with self._store.transaction() as conn:
-            return (
-                conn.execute(
-                    "DELETE FROM group_member WHERE grp = ? AND principal = ?",
-                    (group_id, member_id),
-                ).rowcount
-                > 0
-            )
-
-    def add_to_umbrella(self, umbrella_id: str, group_id: str, *, by: Principal) -> None:
-        """Put a group under an umbrella group: a grant of the umbrella's rights to it."""
-        self._check_authority(by)
-        try:
-            with self._store.unit() as conn:
-                umbrella = self._existing_group(umbrella_id)
-                group = self._existing_group(group_id)
-                if not umbrella.umbrella or group.umbrella:
-                    raise RoleError("an umbrella group holds plain groups only")
-                if group.id in self._groups_of(by) or umbrella.id in self._groups_of(by):
-                    raise RoleError("nobody widens a group they are in")
-                # Every member of the group gets the umbrella's rights and roles.
-                for member_id in self.members(group.id):
-                    found = self._identities.get(member_id)
-                    if found is not None:
-                        self._check_giver(by, found)
-                self._check_covers(by, [umbrella.id])
-                guard = self._permissions.guard(conn)
-                conn.execute(
-                    "INSERT INTO umbrella_member (umbrella, grp, added_by, added_at)"
-                    " VALUES (?, ?, ?, ?)",
-                    (umbrella.id, group.id, by.actor, utc_now()),
-                )
-                guard()
-        except sqlite3.IntegrityError:
-            raise RoleError("the group is already under this umbrella") from None
-
-    def remove_from_umbrella(self, umbrella_id: str, group_id: str, *, by: Principal) -> bool:
-        self._check_authority(by)
-        if by.standing is not None:
-            raise RoleError("a standing order never takes groups out of an umbrella")
-        with self._store.transaction() as conn:
-            return (
-                conn.execute(
-                    "DELETE FROM umbrella_member WHERE umbrella = ? AND grp = ?",
-                    (umbrella_id, group_id),
-                ).rowcount
-                > 0
-            )
-
     # -- assignments ------------------------------------------------------
 
     def assign(
@@ -523,19 +381,16 @@ class Roles:
         role_id: str,
         *,
         by: Principal,
-        principal: Principal | None = None,
-        group_id: str | None = None,
+        principal: Principal,
         ends_at: datetime | None = None,
         unused_days: int | None = None,
     ) -> Assignment:
-        """Give a principal or a group a role, with all of the role's grants. ``unused_days``: it
-        also stops after that many days without use, for a principal only."""
-        if (principal is None) == (group_id is None):
-            raise RoleError("assign a role to either a principal or a group")
+        """Give a principal a role, with all of the role's grants. ``unused_days``: it also stops
+        after that many days without use."""
         with self._store.unit() as conn:
             guard = self._permissions.guard(conn)
-            made = self._assign(role_id, by, principal, group_id, ends_at, conn)
-            if principal is None or unused_days is None:
+            made = self._assign(role_id, by, principal, ends_at, conn)
+            if unused_days is None:
                 return made
             until = self._stops_unused(conn, made.id, principal, made.ends_at, unused_days)
             guard()
@@ -545,8 +400,7 @@ class Roles:
         self,
         role_id: str,
         by: Principal,
-        principal: Principal | None,
-        group_id: str | None,
+        principal: Principal,
         ends_at: datetime | None,
         conn: sqlite3.Connection,
     ) -> Assignment:
@@ -554,36 +408,17 @@ class Roles:
         if role is None:
             raise RoleError("unknown role")
         until = _end(ends_at)
-        if principal is not None:
-            self._check_giver(by, principal, role=True)
-        else:
-            group = self._existing_group(group_id or "")
-            self._check_authority(by)
-            if group.id in self._groups_of(by):
-                raise RoleError("nobody assigns a role to a group they are in")
-            # Everyone in the group gets the role: the giver must be able to give it to each.
-            for member in self._principals_under(group):
-                found = self._identities.get(member)
-                if found is not None:
-                    self._check_giver(by, found)
+        self._check_giver(by, principal, role=True)
         self._check_hands_out(by, role, until)
-        assignment = Assignment(
-            "a_" + secrets.token_hex(8),
-            role.id,
-            principal.id if principal is not None else None,
-            group_id,
-            until,
-            None,
-        )
+        assignment = Assignment("a_" + secrets.token_hex(8), role.id, principal.id, until, None)
         guard = self._permissions.guard(conn)
         conn.execute(
-            "INSERT INTO assignment (id, role, principal, grp, created_by, created_at,"
-            " ends_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO assignment (id, role, principal, created_by, created_at, ends_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
             (
                 assignment.id,
                 role.id,
                 assignment.principal,
-                assignment.group,
                 by.actor,
                 utc_now(),
                 assignment.ends_at,
@@ -631,7 +466,7 @@ class Roles:
         with self._store.unit() as conn:
             found = self.assignment(assignment_id)
             role = self.role(found.role) if found else None
-            who = self._identities.get(found.principal) if found and found.principal else None
+            who = self._identities.get(found.principal) if found else None
             if found is None or role is None or who is None or found.ended_at is not None:
                 return None
             self._check_authority(by)
@@ -669,7 +504,7 @@ class Roles:
         has it by this assignment any more."""
         with self._store.unit() as conn:
             found = self.assignment(assignment_id)
-            who = self._identities.get(found.principal) if found and found.principal else None
+            who = self._identities.get(found.principal) if found else None
             role = self.role(found.role) if found else None
             if role is None or who is None or live_assignment(conn, assignment_id, who.id) is None:
                 return False
@@ -727,12 +562,10 @@ class Roles:
         with self._store.unit() as conn:
             entity = self._new_agent(name, by, Sort.AI if via is None else sort)
             guard = self._permissions.guard(conn)
-            assignment = Assignment(
-                "a_" + secrets.token_hex(8), role.id, entity.id, None, until, None
-            )
+            assignment = Assignment("a_" + secrets.token_hex(8), role.id, entity.id, until, None)
             conn.execute(
-                "INSERT INTO assignment (id, role, principal, grp, created_by, created_at,"
-                " ends_at) VALUES (?, ?, ?, NULL, ?, ?, ?)",
+                "INSERT INTO assignment (id, role, principal, created_by, created_at, ends_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
                 (assignment.id, role.id, entity.id, by.actor, utc_now(), until),
             )
             given.record(conn, assignment.id)
@@ -832,27 +665,18 @@ class Roles:
     def live_roles(self, principal: Principal) -> list[tuple[Assignment, Role]]:
         """The assignments that give a principal a role right now, with the role."""
         with self._store.reading() as conn:
-            groups = principal_groups(conn, principal.id)
-            marks = ",".join("?" * len(groups))
             rows = conn.execute(
-                f"SELECT {_ASSIGNMENT_COLUMNS} FROM assignment WHERE ended_at IS NULL"  # noqa: S608 (placeholders only)
-                f" AND (principal = ? OR grp IN ({marks})) ORDER BY created_at, id",
-                (principal.id, *groups),
+                f"SELECT {_ASSIGNMENT_COLUMNS} FROM assignment WHERE ended_at IS NULL"  # noqa: S608 (constant)
+                " AND principal = ? ORDER BY created_at, id",
+                (principal.id,),
             ).fetchall()
             live = [_assignment(r) for r in rows if live_assignment(conn, str(r[0]), principal.id)]
         return [(a, r) for a in live if (r := self.role(a.role)) is not None]
 
     def live_assignment_of(self, role_id: str, principal: Principal) -> Assignment | None:
-        """The direct assignment (not through a group) that gives ``principal`` the role
-        right now, if any: not ended, not past its end, the role active."""
-        return next(
-            (
-                a
-                for a, r in self.live_roles(principal)
-                if r.id == role_id and a.principal == principal.id
-            ),
-            None,
-        )
+        """The assignment that gives ``principal`` the role right now, if any: not ended, not
+        past its end, the role active."""
+        return next((a for a, r in self.live_roles(principal) if r.id == role_id), None)
 
     def check_credential(
         self, role_id: str, *, by: Principal, assignment_id: str | None = None
@@ -888,7 +712,7 @@ class Roles:
     def check_way_in(self, agent: Principal, *, by: Principal, whole: bool = False) -> None:
         """Raise unless ``by`` may give this agent another way in: :meth:`check_credential` for
         one with a role; the same rule over everything it has for one without. ``whole``: the way
-        in is bound to no role, so it does whatever the agent may, also by a group."""
+        in is bound to no role, so it does whatever the agent may."""
         roles = self.live_roles_direct(agent)
         if roles:
             self.check_credential(roles[0][1], by=by, assignment_id=roles[0][0])
@@ -900,7 +724,7 @@ class Roles:
         self._check_rights(by, agent)
         for role_id in self.paused_roles(agent):  # counts again once it is resumed
             self._check_holder(by, Holder("role", role_id))
-        if not self._permissions.covers_all(by, agent):  # what a group gives
+        if not self._permissions.covers_all(by, agent):
             raise RoleError("you cannot hand out what you do not hold")
 
     def paused_roles(self, principal: Principal) -> list[str]:
@@ -926,37 +750,30 @@ class Roles:
         ]
         if not strict:
             return
-        if gone.principal is not None:
-            touched = [gone.principal]
-        else:
-            touched = sorted(self._principals_under(self._existing_group(gone.group or "")))
-        for member in touched:
-            who = self._identities.get(member)
-            if who is None or live_assignment(conn, gone.id, who.id) is None:
-                continue
-            if gone.principal is not None and _sleeps(conn, gone.id, who):
-                continue  # it holds nothing back: nobody acts with it
-            left: list[Grant | HolderGrant] = list(self._permissions.grants_of(who.id))
-            for group in principal_groups(conn, who.id):
-                left += self._permissions.holder_grants(Holder("group", group))
-            for _, other in self.live_roles(who):
-                if other.id != role.id:
-                    left += self._permissions.holder_grants(other.holder)
-            left += self._permissions.of_everybody(who.id)
-            opened = self._permissions.loosened(strict, left)
-            if not opened:
-                continue
-            if by.standing is not None:
-                raise RoleError("a standing order never ends a role that holds somebody back")
-            if who.id == by.id:
-                raise RoleError("nobody loosens their own grant")
-            if not self._permissions.holds_all(by, opened):
-                raise RoleError("you cannot loosen what you do not hold freely")
+        who = self._identities.get(gone.principal)
+        if who is None or live_assignment(conn, gone.id, who.id) is None:
+            return
+        if _sleeps(conn, gone.id, who):
+            return  # it holds nothing back: nobody acts with it
+        left: list[Grant | HolderGrant] = list(self._permissions.grants_of(who.id))
+        for _, other in self.live_roles(who):
+            if other.id != role.id:
+                left += self._permissions.holder_grants(other.holder)
+        left += self._permissions.of_everybody(who.id)
+        opened = self._permissions.loosened(strict, left)
+        if not opened:
+            return
+        if by.standing is not None:
+            raise RoleError("a standing order never ends a role that holds somebody back")
+        if who.id == by.id:
+            raise RoleError("nobody loosens their own grant")
+        if not self._permissions.holds_all(by, opened):
+            raise RoleError("you cannot loosen what you do not hold freely")
 
     def _check_authority(self, by: Principal) -> None:
         if not by.active or by.assignment is not None or by.restriction is not None:
             # Rights held through a role or a narrowed token are never handed on.
-            raise RoleError("only a principal acting as itself hands out roles and groups")
+            raise RoleError("only a principal acting as itself hands out roles")
 
     def _check_giver(
         self, by: Principal, receiver: Principal, *, role: bool = False, again: bool = False
@@ -967,13 +784,13 @@ class Roles:
         if self._identities.present(receiver.id) is None:
             raise RoleError("unknown principal")
         if by.id == receiver.id:
-            raise RoleError("nobody gives themselves a role or a group")
+            raise RoleError("nobody gives themselves a role")
         if by.standing is not None and by.standing.agent == receiver.id:
-            raise RoleError("a standing order never gives its own agent a role or a group")
+            raise RoleError("a standing order never gives its own agent a role")
         if self._identities.created_by(receiver.id) == by.id and not (
             role and self._adds_to_connection(by, receiver, again)
         ):
-            raise RoleError("nobody gives a role or a group to a principal they created")
+            raise RoleError("nobody gives a role to a principal they created")
         if by.standing is not None and self._identities.created_by(receiver.id) == (
             by.standing.agent
         ):
@@ -985,7 +802,7 @@ class Roles:
         agent that already fills a role or was given single rights), so one connection can
         carry several roles.
         Under a standing order the person's connections count too (the order is for this);
-        the acting agent and what it made are refused before this. Groups stay out."""
+        the acting agent and what it made are refused before this."""
         return (
             by.kind is Kind.PERSON
             and by.assignment is None
@@ -1023,7 +840,7 @@ class Roles:
             row = conn.execute(
                 "SELECT principal FROM assignment WHERE id = ?", (assignment_id,)
             ).fetchone()
-        if row and row[0]:
+        if row is not None:
             self._check_maker(by, str(row[0]))
 
     def _check_maker(self, by: Principal, agent_id: str) -> None:
@@ -1041,7 +858,7 @@ class Roles:
         """The single rights that this key acts with (ADR 0028 decision 3): whoever sees it can
         use them, so they hold those as well."""
         given = self.assignment(assignment_id)
-        agent = self._identities.get(given.principal) if given and given.principal else None
+        agent = self._identities.get(given.principal) if given else None
         if agent is not None:
             self._check_rights(by, agent)
 
@@ -1068,28 +885,12 @@ class Roles:
             ).fetchall()
         return [Holder("role", str(r[0])) for r in rows]
 
-    def _check_covers(self, by: Principal, group_ids: list[str]) -> None:
-        """``by`` holds every grant of these groups and of the roles assigned to them."""
-        for group_id in group_ids:
-            self._check_holder(by, Holder("group", group_id))
-            with self._store.reading() as conn:
-                roles = conn.execute(
-                    "SELECT DISTINCT role FROM assignment WHERE grp = ? AND ended_at IS NULL",
-                    (group_id,),
-                ).fetchall()
-            for (role_id,) in roles:
-                if self._permissions.part_of(by, Holder("role", str(role_id))):
-                    raise RoleError("nobody hands out a role they fill")
-                if self._permissions.touches_stand_in(by, Holder("role", str(role_id))):
-                    raise RoleError("a standing order never hands out a role its agent fills")
-                self._check_holder(by, Holder("role", str(role_id)))
-
     def _check_holder(self, by: Principal, holder: Holder, until: str | None = None) -> None:
         lacking = self._permissions.lacking(
             by, self._permissions.holder_grants(holder), until=until
         )
         if lacking:
-            of = self.role(holder.id) if holder.kind == "role" else self.group(holder.id)
+            of = self.role(holder.id)
             name = of.name if of is not None else holder.id
             raise RoleError(
                 f"you cannot hand out what you do not hold ({holder.kind} {name}:"
@@ -1097,28 +898,6 @@ class Roles:
                 "not_held",
                 {"kind": holder.kind, "name": name, "rights": lacking},
             )
-
-    def _existing_group(self, group_id: str) -> Group:
-        group = self.group(group_id)
-        if group is None:
-            raise RoleError("unknown group")
-        return group
-
-    def _groups_of(self, principal: Principal) -> list[str]:
-        with self._store.reading() as conn:
-            return principal_groups(conn, principal.id)
-
-    def _umbrellas_over(self, group_id: str) -> list[str]:
-        with self._store.reading() as conn:
-            rows = conn.execute(
-                "SELECT umbrella FROM umbrella_member WHERE grp = ?", (group_id,)
-            ).fetchall()
-        return [str(r[0]) for r in rows]
-
-    def _principals_under(self, group: Group) -> list[str]:
-        if not group.umbrella:
-            return self.members(group.id)
-        return sorted({p for g in self.members(group.id) for p in self.members(g)})
 
 
 def _name_used(text: str, name: str) -> RoleError:

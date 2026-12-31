@@ -20,8 +20,8 @@ already be allowed to the granter at the same or a wider scope, and nobody
 grants to themselves. Only ``bootstrap`` (the first administrator, created by
 ``mvd init``) skips that check.
 
-Roles and groups (ADR 0003) get grants too. Acting as itself, a principal has
-its own grants plus those of its groups and their umbrella groups; acting as a
+Roles (ADR 0003) get grants too. Acting as itself, a principal has
+its own grants and those of its roles; acting as a
 role (a token bound to an assignment), it has only that role's grants. Rights
 held through an assignment are used, never granted onward.
 
@@ -53,13 +53,13 @@ from mvd.core.actions import (
     pattern_matches,
 )
 from mvd.core.identity import (
+    GROUPS_LEFT,
     MACHINE,
     Kind,
     Principal,
     Restriction,
     direct_roles,
     live_assignment,
-    principal_groups,
 )
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
@@ -279,6 +279,37 @@ SCHEMA = Schema(
                 "ALTER TABLE holder_grant ADD COLUMN actions TEXT",
             ),
         ),
+        Migration(
+            14,
+            "no rights of a group",
+            (
+                # Identity migration 15 took the groups; only a role holds rights beside
+                # somebody (ADR 0028 decisions 6 and 20). Nothing refers to this table.
+                """CREATE TABLE holder_grant_new (
+                    id         TEXT PRIMARY KEY,
+                    role       TEXT NOT NULL REFERENCES role(id),
+                    template   TEXT,
+                    pattern    TEXT,
+                    scope      TEXT,
+                    granted_by TEXT NOT NULL,
+                    granted_at TEXT NOT NULL,
+                    mode       TEXT NOT NULL DEFAULT 'free'
+                               CHECK (mode IN ('free', 'report', 'approve')),
+                    excluded   TEXT,
+                    actions    TEXT,
+                    CHECK ((template IS NULL) <> (pattern IS NULL))
+                ) STRICT""",
+                "INSERT INTO holder_grant_new (id, role, template, pattern, scope, granted_by,"
+                " granted_at, mode, excluded, actions) SELECT id, role, template, pattern, scope,"
+                " granted_by, granted_at, mode, excluded, actions FROM holder_grant ORDER BY rowid",
+                "DROP TABLE holder_grant",
+                "ALTER TABLE holder_grant_new RENAME TO holder_grant",
+                "CREATE INDEX holder_grant_by_role ON holder_grant (role)",
+                given.HOLDER_GRANT_GONE,
+            ),
+            without=(("holder_grant", "grp IS NOT NULL"),),
+            way_out=GROUPS_LEFT,
+        ),
     ),
 )
 
@@ -339,13 +370,13 @@ class Grant:
 
 @dataclass(frozen=True)
 class Holder:
-    """A role or a group that holds grants: ``kind`` is ``role`` or ``group``."""
+    """A role that holds grants: ``kind`` is ``role``."""
 
     kind: str
     id: str
 
     def __post_init__(self) -> None:
-        if self.kind not in ("role", "group"):
+        if self.kind != "role":
             raise ValueError(f"unknown holder kind: {self.kind}")
 
 
@@ -374,7 +405,7 @@ NO = Answer(None)
 
 # Raise this with every change to how rights are counted (what :meth:`Permissions.answers` says for
 # the same grants): ``mvd rights compare`` then knows that two lists were made by other rules.
-COUNTING = 3
+COUNTING = 4
 
 
 class GrantError(ValueError):
@@ -760,7 +791,7 @@ class Permissions:
             if found is None:
                 return None
             if not isinstance(found, Grant):
-                raise GrantError("a right of a role or group has no end of its own")
+                raise GrantError("a right of a role has no end of its own")
             if found.principal == by.id:
                 raise GrantError("nobody changes how long they have a right themselves")
             if self._from_the_start(conn, found):
@@ -793,11 +824,11 @@ class Permissions:
         )
 
     def set_mode(self, grant_id: str, mode: Mode | str, *, by: Principal) -> bool:
-        """Change the mode of a grant to a principal (``g_``) or a role or group (``hg_``).
+        """Change the mode of a grant to a principal (``g_``) or a role (``hg_``).
 
         Only someone acting as themselves who holds the grant (in that mode or looser)
-        changes its mode, and never on a grant of their own, a role they fill or a group
-        they are in. An agent's change waits for a person's approval (``person_decides``).
+        changes its mode, and never on a grant of their own or a role they fill.
+        An agent's change waits for a person's approval (``person_decides``).
         """
         mode = Mode(mode)
         with self._store.unit() as conn:
@@ -818,7 +849,7 @@ class Permissions:
         return True
 
     def revoke(self, grant_id: str, *, by: Principal | None = None) -> bool:
-        """Remove a grant to a principal (``g_``) or a role or group (``hg_``).
+        """Remove a grant to a principal (``g_``) or a role (``hg_``).
 
         Removing a grant only takes rights away, except when the grant made an action
         stricter (``report`` or ``approve``): then removing it is checked like changing
@@ -848,14 +879,14 @@ class Permissions:
         with self._store.reading() as conn:
             if grant_id.startswith("hg_"):
                 row = conn.execute(
-                    "SELECT role, grp, template, pattern, scope, mode, excluded, actions"
+                    "SELECT role, template, pattern, scope, mode, excluded, actions"
                     " FROM holder_grant"
                     " WHERE id = ?",
                     (grant_id,),
                 ).fetchone()
                 if row is None:
                     return None
-                holder = Holder("role", str(row[0])) if row[0] else Holder("group", str(row[1]))
+                holder = Holder("role", str(row[0]))
                 if self.part_of(by, holder):
                     raise GrantError(f"nobody changes a {holder.kind} they are part of")
                 if self.touches_stand_in(by, holder):
@@ -863,12 +894,12 @@ class Permissions:
                 return HolderGrant(
                     grant_id,
                     holder,
+                    row[1],
                     row[2],
                     row[3],
-                    row[4],
-                    Mode(str(row[5])),
+                    Mode(str(row[4])),
+                    _decode_excluded(row[5]),
                     _decode_excluded(row[6]),
-                    _decode_excluded(row[7]),
                 )
             row = conn.execute(
                 "SELECT principal, role, pattern, scope, mode, excluded, ends_at, note, actions"
@@ -902,16 +933,14 @@ class Permissions:
         )
 
     def affected(self, grant_id: str) -> str | None:
-        """Whose grant this is, as a scope: ``principal:<id>``, ``role:<id>`` or
-        ``group:<id>``; None when there is no such grant."""
+        """Whose grant this is, as a scope: ``principal:<id>`` or ``role:<id>``; None when
+        there is no such grant."""
         with self._store.reading() as conn:
             if grant_id.startswith("hg_"):
                 row = conn.execute(
-                    "SELECT role, grp FROM holder_grant WHERE id = ?", (grant_id,)
+                    "SELECT role FROM holder_grant WHERE id = ?", (grant_id,)
                 ).fetchone()
-                if row is None:
-                    return None
-                return f"role:{row[0]}" if row[0] else f"group:{row[1]}"
+                return f"role:{row[0]}" if row else None
             row = conn.execute(
                 "SELECT principal FROM grant_entry WHERE id = ?", (grant_id,)
             ).fetchone()
@@ -999,7 +1028,7 @@ class Permissions:
             if a.risk is not Risk.READ and _covers(pattern, a.name, a.risk)
         }
         modes = []
-        # Group grants count too: a stricter mode that comes with a group binds the holder.
+        # What a role gives counts too: a stricter mode that comes with it binds the holder.
         for grant in self.effective_grants(holder):
             if not (_scope_covers(grant.scope, scope) or _scope_covers(scope, grant.scope)):
                 continue
@@ -1023,23 +1052,19 @@ class Permissions:
         mode: Mode | str = Mode.FREE,
         excluded: Iterable[str] = (),
     ) -> HolderGrant:
-        """Give a role or a group a role template or an action pattern.
+        """Give a role a role template or an action pattern.
 
         The granter must hold it at the same or a wider scope, and may not fill
-        the role or be in the group: nobody widens a role or group they are part of.
+        the role: nobody widens a role they are part of.
         """
         patterns = self._check_request(role, pattern, scope)
         cut = self._check_excluded(scope, excluded)
-        # The checks and the insert share one transaction, so a membership or
+        # The checks and the insert share one transaction, so an assignment or
         # grant change in between cannot slip past them.
         with self._store.unit() as conn:
-            table = "role" if holder.kind == "role" else "principal_group"
-            exists = conn.execute(
-                f"SELECT 1 FROM {table} WHERE id = ?",  # noqa: S608 (fixed table name)
-                (holder.id,),
-            ).fetchone()
+            exists = conn.execute("SELECT 1 FROM role WHERE id = ?", (holder.id,)).fetchone()
             if exists is None:
-                raise GrantError(f"unknown {holder.kind}")
+                raise GrantError("unknown role")
             if self.part_of(by, holder):
                 raise GrantError(f"nobody grants rights to a {holder.kind} they are part of")
             if self.touches_stand_in(by, holder):
@@ -1058,13 +1083,12 @@ class Permissions:
             )
             guard = self.guard(conn)
             conn.execute(
-                "INSERT INTO holder_grant (id, role, grp, template, pattern, scope, mode,"
+                "INSERT INTO holder_grant (id, role, template, pattern, scope, mode,"
                 " granted_by, granted_at, excluded, actions)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     grant.id,
-                    holder.id if holder.kind == "role" else None,
-                    holder.id if holder.kind == "group" else None,
+                    holder.id,
                     role,
                     pattern,
                     scope,
@@ -1084,11 +1108,10 @@ class Permissions:
             return conn.execute("DELETE FROM holder_grant WHERE id = ?", (grant_id,)).rowcount > 0
 
     def holder_grants(self, holder: Holder) -> list[HolderGrant]:
-        column = "role" if holder.kind == "role" else "grp"
         with self._store.reading() as conn:
             rows = conn.execute(
-                "SELECT id, template, pattern, scope, mode, excluded, actions FROM holder_grant"  # noqa: S608 (fixed column name)
-                f" WHERE {column} = ? ORDER BY granted_at, id",
+                "SELECT id, template, pattern, scope, mode, excluded, actions FROM holder_grant"
+                " WHERE role = ? ORDER BY granted_at, id",
                 (holder.id,),
             ).fetchall()
         return [
@@ -1107,28 +1130,23 @@ class Permissions:
 
     def touches_stand_in(self, by: Principal, holder: Holder) -> bool:
         """Whether ``by`` acts under a standing order and ``holder`` is a role the acting
-        agent fills or a group it is in: an agent never widens its own rights."""
+        agent fills: an agent never widens its own rights."""
         if by.standing is None:
             return False
         agent = Principal(by.standing.agent, "", Kind.AGENT, True)
         return self.part_of(agent, holder)
 
     def part_of(self, principal: Principal, holder: Holder) -> bool:
-        """Whether ``principal`` fills the role or is in the group (or an umbrella over it).
+        """Whether ``principal`` fills the role.
 
-        Filling a role means an assignment of it that has not been ended, to the
-        principal or to one of its groups (also one past its end or of a disabled
-        role): a role's own members never shape it.
+        Filling a role means an assignment of it to the principal that has not been
+        ended (also one past its end or of a disabled role): who fills a role never
+        shapes it.
         """
         with self._store.reading() as conn:
-            groups = principal_groups(conn, principal.id)
-            if holder.kind == "group":
-                return holder.id in groups
-            marks = ",".join("?" * len(groups))
             row = conn.execute(
-                "SELECT 1 FROM assignment WHERE role = ? AND ended_at IS NULL"  # noqa: S608 (placeholders only)
-                f" AND (principal = ? OR grp IN ({marks}))",
-                (holder.id, principal.id, *groups),
+                "SELECT 1 FROM assignment WHERE role = ? AND ended_at IS NULL AND principal = ?",
+                (holder.id, principal.id),
             ).fetchone()
         return row is not None
 
@@ -1193,8 +1211,8 @@ class Permissions:
             # (ADR 0003 decision 2: rights held through an assignment are never
             # granted onward).
             return False
-        # Only the holder's own grants count: rights that come with a group are
-        # used by its members, never handed on by them.
+        # Only the holder's own grants count: rights that come with a role are
+        # used by whoever fills it, never handed on by them.
         own = [g for g in self.grants(holder) if not ends.outlasts(until, g.ends_at)]
         if not _is_wildcard(pattern):
             try:
@@ -1214,18 +1232,11 @@ class Permissions:
 
     def covers_all(self, holder: Principal, other: Principal) -> bool:
         """Whether ``holder`` holds every grant ``other`` could act with, pattern and scope
-        alike: its own, its groups' and those of every role it fills now."""
+        alike: its own and those of every role it fills now."""
         found = self.effective_grants(other)
         with self._store.reading() as conn:
-            groups = principal_groups(conn, other.id)
-            marks = ",".join("?" * len(groups))
-            rows = conn.execute(
-                "SELECT id FROM assignment WHERE ended_at IS NULL"  # noqa: S608 (placeholders only)
-                f" AND (principal = ? OR grp IN ({marks}))",
-                (other.id, *groups),
-            ).fetchall()
-            roles = [live for (a,) in rows if (live := live_assignment(conn, str(a), other.id))]
-        for role_id, _ in roles:
+            roles = direct_roles(conn, other.id)
+        for role_id in dict.fromkeys(r for _, r, _ in roles):
             found.extend(self.holder_grants(Holder("role", role_id)))
         return self.holds_all(holder, found)
 
@@ -1234,9 +1245,9 @@ class Permissions:
 
         Everything it was given adds up (ADR 0028 decision 3).
         Signed in with a role: that role's grants while the assignment is live, those of every
-        other role the principal fills directly right now (plan step 0c), and its own grants,
-        never its groups'. Narrowed to a role (``adds`` is not set): the role's alone.
-        Acting as itself: its own grants, those of its groups and those of its roles.
+        other role the principal fills right now (plan step 0c), and its own grants.
+        Narrowed to a role (``adds`` is not set): the role's alone.
+        Acting as itself: its own grants and those of its roles.
         What was given before rights added up counts only as it did then (``adds_up``).
         """
         if principal.assignment is not None:
@@ -1259,10 +1270,7 @@ class Permissions:
             return acting
         found: list[Grant | HolderGrant] = list(self.grants(principal))
         with self._store.reading() as conn:
-            groups = principal_groups(conn, principal.id)
             roles = direct_roles(conn, principal.id, adding=True)
-        for group in groups:
-            found.extend(self.holder_grants(Holder("group", group)))
         for role in dict.fromkeys(r for _, r, _ in roles):
             found.extend(self.holder_grants(Holder("role", role)))
         return found
@@ -1400,12 +1408,9 @@ class Permissions:
         now = utc_now()
         some = conn.execute(
             "SELECT principal FROM grant_entry WHERE ends_at > :now AND mode <> 'free'"
-            " UNION SELECT a.principal FROM assignment a WHERE a.principal IS NOT NULL"
-            "  AND a.ended_at IS NULL AND a.ends_at > :now AND EXISTS"
-            "  (SELECT 1 FROM holder_grant h WHERE h.role = a.role AND h.mode <> 'free')"
-            " UNION SELECT m.principal FROM group_member m WHERE EXISTS"
-            "  (SELECT 1 FROM assignment a WHERE a.grp IS NOT NULL AND a.ended_at IS NULL"
-            "   AND a.ends_at > :now)",
+            " UNION SELECT a.principal FROM assignment a WHERE a.ended_at IS NULL"
+            "  AND a.ends_at > :now AND EXISTS"
+            "  (SELECT 1 FROM holder_grant h WHERE h.role = a.role AND h.mode <> 'free')",
             {"now": now},
         ).fetchall()
         found: dict[tuple[str, str, str], str] = {}
@@ -1436,14 +1441,9 @@ class Permissions:
         found: dict[str, tuple[Grant | HolderGrant, str | None]] = {
             g.id: (g, last(g.id, g.ends_at)) for g in self.grants_of(who)
         }
-        groups = principal_groups(conn, who)
-        for group in groups:
-            found |= {g.id: (g, None) for g in self.holder_grants(Holder("group", group))}
-        marks = ",".join("?" * len(groups))
         rows = conn.execute(
-            "SELECT role, ends_at, id FROM assignment WHERE ended_at IS NULL"  # noqa: S608 (placeholders only)
-            f" AND (principal = ? OR grp IN ({marks}))",
-            (who, *groups),
+            "SELECT role, ends_at, id FROM assignment WHERE ended_at IS NULL AND principal = ?",
+            (who,),
         ).fetchall()
         for role, end, given_by in rows:
             if ends.passed(end):
@@ -1557,28 +1557,20 @@ class Permissions:
         return [g for role in others for g in self.holder_grants(Holder("role", role))]
 
     def holder_allowed(self, holder: Holder, action: str, scope: str | None = None) -> bool:
-        """Whether an active role, or a group (with the umbrella groups over it), holds
-        ``action`` on ``scope``: what whoever acts as it may do, also while nobody does."""
+        """Whether an active role holds ``action`` on ``scope``: what whoever acts as it may do,
+        also while nobody does."""
         try:
             registered = self._actions.get(action)
         except UnknownActionError:
             return False
-        holders = [holder]
         with self._store.reading() as conn:
-            if holder.kind == "role":
-                row = conn.execute("SELECT active FROM role WHERE id = ?", (holder.id,)).fetchone()
-                if row is None or not row[0]:
-                    return False
-            else:
-                rows = conn.execute(
-                    "SELECT umbrella FROM umbrella_member WHERE grp = ?", (holder.id,)
-                ).fetchall()
-                holders += [Holder("group", str(r[0])) for r in rows]
+            row = conn.execute("SELECT active FROM role WHERE id = ?", (holder.id,)).fetchone()
+        if row is None or not row[0]:
+            return False
         return any(
             _grant_covers(grant, scope)
             and any(_covers(p, registered.name, registered.risk) for p in self._patterns(grant))
-            for h in holders
-            for grant in self.holder_grants(h)
+            for grant in self.holder_grants(holder)
         )
 
     # -- secret addresses (ADR 0028 decision 9) ----------------------------------
@@ -1588,19 +1580,16 @@ class Permissions:
         return any(a.risk is Risk.RISKY and self.gives(grant, a) for a in self._actions)
 
     def _risky_grants(self, conn: sqlite3.Connection, principal_id: str) -> set[str]:
-        """The ids of every risky grant somebody has, by itself, through a group or through a
-        role. One that does not count now, such as of a role that is off, is there too."""
-        groups = principal_groups(conn, principal_id)
-        marks = ",".join("?" * len(groups))
+        """The ids of every risky grant somebody has, by itself or through a role. One that
+        does not count now, such as of a role that is off, is there too."""
         rows = conn.execute(
-            "SELECT DISTINCT role FROM assignment WHERE ended_at IS NULL"  # noqa: S608 (placeholders only)
-            f" AND (ends_at IS NULL OR ends_at > ?) AND (principal = ? OR grp IN ({marks}))",
-            (utc_now(), principal_id, *groups),
+            "SELECT DISTINCT role FROM assignment WHERE ended_at IS NULL"
+            " AND (ends_at IS NULL OR ends_at > ?) AND principal = ?",
+            (utc_now(), principal_id),
         ).fetchall()
-        holders = [Holder("group", g) for g in groups] + [Holder("role", str(r[0])) for r in rows]
         found: list[Grant | HolderGrant] = [*self.grants_of(principal_id)]
-        for holder in holders:
-            found += self.holder_grants(holder)
+        for (role,) in rows:
+            found += self.holder_grants(Holder("role", str(role)))
         return {g.id for g in found if self.risky(g)}
 
     def check_address(self, principal_id: str) -> None:
@@ -1675,7 +1664,7 @@ class Permissions:
 def by_itself(because: Iterable[Grant | HolderGrant]) -> bool:
     """Whether at least one of these grants is not through a role: what came through a role is
     not decided with or handed on (ADR 0028 decision 5)."""
-    return any(isinstance(g, Grant) or g.holder.kind == "group" for g in because)
+    return any(isinstance(g, Grant) for g in because)
 
 
 def _for_all(name: str, registered: Action) -> bool:

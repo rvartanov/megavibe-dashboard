@@ -10,7 +10,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from mvd.core.identity import Principal
+from mvd.core.identity import GROUPS_LEFT, Principal
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
 BOX_NAME = re.compile(r"[a-z0-9_-]{1,40}")
@@ -60,6 +60,23 @@ SCHEMA = Schema(
                     PRIMARY KEY (delivery, file)
                 ) STRICT, WITHOUT ROWID""",
             ),
+        ),
+        Migration(
+            2,
+            "no receivers that are a group",
+            (
+                """CREATE TABLE dropbox_receiver_new (
+                    box  TEXT NOT NULL REFERENCES dropbox(name),
+                    kind TEXT NOT NULL CHECK (kind IN ('principal', 'role')),
+                    ref  TEXT NOT NULL,
+                    PRIMARY KEY (box, kind, ref)
+                ) STRICT, WITHOUT ROWID""",
+                "INSERT INTO dropbox_receiver_new SELECT box, kind, ref FROM dropbox_receiver",
+                "DROP TABLE dropbox_receiver",
+                "ALTER TABLE dropbox_receiver_new RENAME TO dropbox_receiver",
+            ),
+            without=(("dropbox_receiver", "kind = 'group'"),),
+            way_out=GROUPS_LEFT,
         ),
     ),
 )

@@ -182,22 +182,17 @@ class Service:
     # -- owners ---------------------------------------------------------------
 
     def _owner(self, who: Principal, value: object) -> tuple[str | None, str | None]:
-        """``me``, a principal's name or id, ``role:<name>`` or ``group:<name>``; None or
-        empty for nobody."""
+        """``me``, a principal's name or id, or ``role:<name>``; None or empty for nobody."""
         if value is None or value == "":
             return None, None
         if not isinstance(value, str) or len(value) > 200:
-            raise TaskError("an owner is a name, role:<name> or group:<name>")
+            raise TaskError("an owner is a name or role:<name>")
         core = self._core
         kind, _, name = value.partition(":")
         if kind == "role" and name:
             role = core.roles.role_by_name(name)
             if role is not None and role.active:
                 return "role", role.id
-        elif kind == "group" and name:
-            for group in core.roles.groups():
-                if group.name == name:
-                    return "group", group.id
         else:
             found = (
                 core.identities.get(who.id)
@@ -209,13 +204,15 @@ class Service:
         raise UnknownOwner("no such owner")
 
     def owner_reads(self, kind: str, ref: str, board: str) -> bool:
-        """Whether an owner can read the board: with its own or its groups' rights, or
-        through a role it fills right now."""
+        """Whether an owner can read the board: with its own rights, or through a role
+        it fills right now."""
         core = self._core
         scope = board_scope(board)
         holds = core.permissions.holder_allowed
-        if kind != "principal":
+        if kind == "role":
             return holds(Holder(kind, ref), READ, scope)
+        if kind != "principal":
+            return False  # a group, in a version from when there were any
         owner = core.identities.get(ref)
         return owner is not None and owner.active and reads(core, owner, scope)
 
@@ -224,12 +221,11 @@ class Service:
             raise TaskError("this owner cannot read the board")
 
     def mine(self, who: Principal) -> list[tuple[str, str]]:
-        """What counts as "me": the caller, its groups and the roles it fills. It finds tasks; it
-        gives no right."""
+        """What counts as "me": the caller and the roles it fills. It finds tasks; it gives no
+        right."""
         roles = self._core.roles
         return [
             ("principal", who.id),
-            *(("group", g.id) for g in roles.groups_of(who)),
             *dict.fromkeys(("role", r.id) for _, r in roles.live_roles(who)),
         ]
 
@@ -262,7 +258,7 @@ class Service:
             if kind == "principal":
                 name = principal(ref)
             else:
-                named = core.roles.role(ref) if kind == "role" else core.roles.group(ref)
+                named = core.roles.role(ref) if kind == "role" else None
                 name = named.name if named else ref
             return {
                 "kind": kind,
@@ -326,7 +322,7 @@ class Service:
 
     def owners(self, who: Principal, board: object) -> list[dict[str, Any]]:
         """The people and agents who can own a task on a board, as what to give as
-        ``owner``: for who may set one there. Roles and groups are not in the list,
+        ``owner``: for who may set one there. Roles are not in the list,
         though they can own a task. When each change of the caller first waits for approval,
         only the caller: the list of names is for who works on the board, not for who asks
         to."""
@@ -356,7 +352,7 @@ class Service:
         old: bool = False,
         limit: int = LIST_LIMIT,
     ) -> list[dict[str, Any]]:
-        """``owner``: ``me`` (with my roles and groups), ``nobody``, an owner, or None for
+        """``owner``: ``me`` (with my roles), ``nobody``, an owner, or None for
         everyone's."""
         self._require_some(who)
         if board is None:
@@ -815,7 +811,7 @@ def router(core: Core) -> APIRouter:
         old: bool = False,
         limit: int = Query(default=LIST_LIMIT, ge=1, le=LIST_LIMIT),
     ) -> dict[str, Any]:
-        """The tasks the caller may read; ``owner=me`` includes its roles and groups."""
+        """The tasks the caller may read; ``owner=me`` includes its roles."""
         with _errors():
             found = service.find(
                 who,

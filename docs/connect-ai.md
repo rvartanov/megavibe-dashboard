@@ -38,7 +38,7 @@ same as `GET /api/core/me/rights`) lists the caller's own rights, never someone 
 
 | Field | What it says |
 |---|---|
-| `role`, `group` | what the right comes through; both empty for a right of the agent itself |
+| `role` | what the right comes through; empty for a right of the agent itself |
 | `patterns`, `template` | the actions it covers, and the template they come from |
 | `scope`, `except`, `mode` | on which object (empty: every one), except where, and whether it is free, reported or waits for an approval |
 | `given_at`, `given_by`, `how` | the last recorded decision on this right: when, under whose name, and how. A change of its mode counts only when a person had decided to give it |
@@ -63,11 +63,11 @@ that. Changing the mode of a right decides neither that it was given nor who fil
 that waits for a yes goes on waiting, and one that was not recorded stays so until someone gives it
 again. When a yes also covered an agent that someone else, or MVD itself, put in the role, a later
 change of mode ends that part of it: the right then reads as not decided until it is given again.
-A right through a group never counts. A narrowed key sees only the rights it reaches; `limit` says what it allows. The
+A narrowed key sees only the rights it reaches; `limit` says what it allows. The
 entries under `roles` say in the same way who gave the agent the role.
 
 What was given on the server under someone's name waits in that person's list on the Reception
-("Given on the server"), one item per role, group or agent. **Yes, I gave this** takes a strong sign-in and the
+("Given on the server"), one item per role or agent. **Yes, I gave this** takes a strong sign-in and the
 right to manage rights, and covers exactly what the item shows: when something changed meanwhile, MVD asks to look
 again. The rights work the same before and after. In the API: `GET /api/core/given` and
 `POST /api/core/given/confirm` `{"holder", "state"}`.
@@ -153,7 +153,7 @@ A paused agent can be removed for good, one on its own page or several at once: 
 | Goes | Stays |
 |---|---|
 | its keys and connections, also an old key of the vault or the hub, which is revoked there too | the audit log, untouched |
-| its roles, single rights and groups | its messages, tasks and pages, with its name |
+| its roles and single rights | its messages, tasks and pages, with its name |
 | how it is woken, with the key kept for that | the record of what was asked of it and decided |
 | its place in conversations and as receiver of drop boxes | |
 | its open requests and wiki proposals; none becomes a yes by this | |
@@ -280,8 +280,7 @@ assistant* side by side. Pick them on the consent page, or give the connection a
 later on its page under Who: you may do that for a connection you made yourself (the same exception as
 connecting it), and anyone may who could give that role to any agent. The rights add up; each
 role ends with its own assignment. Ending the role the connection was made with ends the
-connection. A connection's roles never let it hand rights on, and roles through a group do
-not count for a connection: only roles given to it directly.
+connection. A connection's roles never let it hand rights on.
 
 Some things rest on one role alone. A decision as the Concierge uses only the concierge role's
 rights and is recorded as that role. A signed agent token (token exchange) and its
@@ -321,7 +320,6 @@ you choose, or no end. A single right can have a note that says why it is there.
   ([cases](domains/concierge.md)), one per person or agent for everything of it that stops then; it closes when the end moves or has passed.
 - The rights inside a role have no end of their own: the role ends for whoever has it.
 - **Extending a role that ended brings back what hung on it:** its keys and sign-ins of an app, and a standing order for it until the end of the order itself. End an order that should not come back.
-- The end of a role that a group has does not change: end it and give it to the group again.
 - Whoever holds something until a day gives nothing for longer. So a person whose own administrator role has an end gives no roles, rights or keys without an end.
 
 On the API: `hours`, `days` or `ends_at` with `POST /api/core/principals/{id}/grants` (also `note`) and `POST /api/core/estate/roles/{id}/assignments`, none for no end; and the same body with

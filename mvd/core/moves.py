@@ -6,7 +6,7 @@ them out (to whoever holds the new one). :func:`carry` changes the grants along,
 caller's transaction, so that every holder has the same rights in the same mode on the
 object as before:
 
-- a holder is a principal with its own grants, a role or a group. Whoever acts, acts with
+- a holder is a principal with its own grants or a role. Whoever acts, acts with
   the grants of some of these, so what is equal for each is equal for everyone;
 - who loses it at the new place gets the same action and mode there on the object alone,
   never on the place around it. The rule that nobody grants more than they hold does not
@@ -32,7 +32,7 @@ from datetime import UTC, datetime, timedelta
 
 from mvd.core import ends, idle
 from mvd.core.given import Way, giving, record
-from mvd.core.identity import Restriction, principal_groups
+from mvd.core.identity import Restriction
 from mvd.core.permissions import (
     MAX_EXCLUDED,
     Grant,
@@ -46,7 +46,7 @@ from mvd.core.permissions import (
 )
 from mvd.core.storage import Store, utc_now
 
-# action -> mode, per holder: ``principal:<id>``, ``role:<id>``, ``group:<id>``, ``token:<id>``.
+# action -> mode, per holder: ``principal:<id>``, ``role:<id>``, ``token:<id>``.
 Reach = Mapping[str, Mapping[str, Mode]]
 
 
@@ -99,14 +99,12 @@ def _reach(
 def _all_grants(perms: Permissions) -> dict[str, list[Grant | HolderGrant]]:
     with perms.store.reading() as conn:
         people = [r[0] for r in conn.execute("SELECT DISTINCT principal FROM grant_entry")]
-        roles = [r[0] for r in conn.execute("SELECT DISTINCT role FROM holder_grant") if r[0]]
-        groups = [r[0] for r in conn.execute("SELECT DISTINCT grp FROM holder_grant") if r[0]]
+        roles = [r[0] for r in conn.execute("SELECT DISTINCT role FROM holder_grant")]
     found: dict[str, list[Grant | HolderGrant]] = {}
     for p in people:
         found[f"principal:{p}"] = list(perms.grants_of(str(p)))
-    for kind, ids in (("role", roles), ("group", groups)):
-        for i in ids:
-            found[f"{kind}:{i}"] = list(perms.holder_grants(Holder(kind, str(i))))
+    for r in roles:
+        found[f"role:{r}"] = list(perms.holder_grants(Holder("role", str(r))))
     return found
 
 
@@ -137,18 +135,14 @@ def _tokens(conn: sqlite3.Connection) -> dict[str, _Token]:
     ).fetchall()
     found = {}
     for token, principal, patterns, scope, also in rows:
-        groups = principal_groups(conn, str(principal))
-        marks = ",".join("?" * len(groups))
         roles = conn.execute(
-            "SELECT DISTINCT role FROM assignment WHERE ended_at IS NULL"  # noqa: S608
-            f" AND (principal = ? OR grp IN ({marks}))",
-            (principal, *groups),
+            "SELECT DISTINCT role FROM assignment WHERE ended_at IS NULL AND principal = ?",
+            (principal,),
         ).fetchall()
         found[str(token)] = _Token(
             Restriction(tuple(json.loads(patterns)), scope, tuple(json.loads(also or "[]"))),
             (
                 f"principal:{principal}",
-                *(f"group:{g}" for g in groups),
                 *(f"role:{r[0]}" for r in roles),
             ),
         )
@@ -511,10 +505,9 @@ def _give(
         if until.rule is not None:  # it goes on by use there too, from the same day
             idle.keep(conn, "right", grant, target, until.rule.last, until.rule.days)
     else:
-        column = "role" if kind == "role" else "grp"
         conn.execute(
-            "INSERT INTO holder_grant (id, pattern, scope, mode, granted_by, granted_at,"  # noqa: S608
-            f" {column}) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO holder_grant (id, pattern, scope, mode, granted_by, granted_at,"
+            " role) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (grant := "hg_" + secrets.token_hex(8), *values),
         )
     with giving(Way.MVD):
