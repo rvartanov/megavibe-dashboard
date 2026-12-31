@@ -28,6 +28,9 @@ An agent with the right to **oversee** a space (ADR 0021) is a member of every c
 it that is not private: from the start, or from its next look when the conversation is older.
 Everyone in the conversation sees it among the members, marked. Such a membership counts only
 while the right lasts.
+
+A conversation can be **of a group**, which is a space (ADR 0028 decision 14): whoever has the right
+to take part in that group is in it in the same way, without an invitation, and reads and writes.
 """
 
 from __future__ import annotations
@@ -37,7 +40,7 @@ import re
 import secrets
 import sqlite3
 import threading
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -55,6 +58,7 @@ MANAGE = "communication.member.manage"
 INVITE = "communication.member.invite"
 LEAVE = "communication.member.leave"
 OVERSEE = "communication.conversation.oversee"
+GROUP = "communication.group.take_part"
 TASK_ASSIGN = "communication.task.assign"
 TASK_STATUS = "communication.task.status"
 
@@ -197,6 +201,15 @@ SCHEMA = Schema(
                     added_at     TEXT NOT NULL
                 ) STRICT""",
                 "CREATE INDEX comm_left_by_who ON comm_left (added_by, added_at)",
+            ),
+        ),
+        Migration(
+            7,
+            "conversations of a group",
+            (
+                # ADR 0028 decision 14: open to who has the right for its space. Never one of two.
+                "ALTER TABLE comm_conversation ADD COLUMN grouped INTEGER NOT NULL DEFAULT 0"
+                " CHECK (grouped IN (0, 1) AND NOT (grouped = 1 AND private = 1))",
             ),
         ),
     ),
@@ -381,11 +394,15 @@ class Member:
     principal: str
     name: str
     kind: str
-    # A member only through the right to oversee the space (ADR 0021).
+    # In it through a right and not by invitation: to oversee the space (ADR 0021), or, when
+    # ``by_group`` is set as well, as one of the group.
     oversees: bool = False
+    by_group: bool = False
 
     def to_json(self) -> dict[str, object]:
         shown: dict[str, object] = {"id": self.principal, "name": self.name, "kind": self.kind}
+        if self.by_group:
+            return {**shown, "by_group": True}
         return {**shown, "oversees": True} if self.oversees else shown
 
 
@@ -398,6 +415,7 @@ class Conversation:
     created_by: str
     created_at: str
     members: tuple[Member, ...] = ()
+    grouped: bool = False
 
     @property
     def scope(self) -> str:
@@ -412,6 +430,7 @@ class Conversation:
             "visibility": "private" if self.private else "circle",
             "title": self.title,
             "private": self.private,
+            "group": self.grouped,
             "created_by": self.created_by,
             "created_at": self.created_at,
             "members": [m.to_json() for m in self.members],
@@ -486,15 +505,16 @@ class Conversations:
         wakes: Wakes | None = None,
         tell: Callable[..., None] | None = None,
         tasks: TaskBridge | None = None,
-        oversees: Callable[[Principal, str], bool] = lambda _who, _scope: False,
-        overseers: Callable[[str], Iterable[str]] = lambda _scope: (),
+        through: Callable[[Principal, str, bool], str | None] = lambda _who, _scope, _grouped: None,
+        by_right: Callable[[str, bool], Mapping[str, str]] = lambda _scope, _grouped: {},
     ) -> None:
         self._store = store
-        # Whether a caller may oversee the conversation with this scope, asked at every look:
-        # a membership that rests on that right ends with it.
-        self._oversees = oversees
-        # Every agent that oversees a scope now, for what others do in a conversation.
-        self._overseers = overseers
+        # By which right (OVERSEE or GROUP) a caller is in the conversation with this scope, or
+        # None, asked at every look: a membership that rests on that right ends with it. The last
+        # argument is whether the conversation is one of a group.
+        self._through = through
+        # Everybody who is in such a conversation through a right now, and by which.
+        self._by_right = by_right
         # A message of kind ``task`` is a task on a board as well (ADR 0015 decision 12).
         self._tasks = tasks
         # A mention or a task wakes its member when that member has a wake option
@@ -523,12 +543,15 @@ class Conversations:
     def _counts(self, who: Principal, conversation: Conversation) -> bool:
         """Whether ``who`` is a member right now."""
         me = next((m for m in conversation.members if m.principal == who.id), None)
-        return me is not None and (not me.oversees or self._oversees(who, conversation.scope))
+        return me is not None and (
+            not me.oversees
+            or self._through(who, conversation.scope, conversation.grouped) is not None
+        )
 
     def _conversation(self, conn: sqlite3.Connection, conversation_id: str) -> Conversation:
         row = conn.execute(
-            "SELECT id, space, title, private, created_by, created_at FROM comm_conversation"
-            " WHERE id = ?",
+            "SELECT id, space, title, private, created_by, created_at, grouped"
+            " FROM comm_conversation WHERE id = ?",
             (conversation_id,),
         ).fetchone()
         if row is None:
@@ -540,7 +563,12 @@ class Conversations:
             private=bool(row[3]),
             created_by=str(row[4]),
             created_at=str(row[5]),
-            members=self._members(conn, conversation_id),
+            members=tuple(
+                # Which right it is follows in visible(); this is what it is for most.
+                replace(m, by_group=m.oversees and bool(row[6]))
+                for m in self._members(conn, conversation_id)
+            ),
+            grouped=bool(row[6]),
         )
 
     def visible(self, who: Principal, conversation_id: str) -> Conversation:
@@ -555,26 +583,41 @@ class Conversations:
         if any(m.oversees for m in conversation.members):
             # Without who lost the right: a mention, task or request for them is refused, as
             # for anyone who is not a member, and never waits unseen.
-            now = {who.id, *self._overseers(conversation.scope)}
-            members = tuple(m for m in conversation.members if not m.oversees or m.principal in now)
+            grouped = conversation.grouped
+            now = dict(self._by_right(conversation.scope, grouped))
+            # The caller as it acts in this call.
+            mine = self._through(who, conversation.scope, grouped)
+            if mine is not None:
+                now.setdefault(who.id, mine)
+            members = tuple(
+                replace(m, by_group=m.oversees and now[m.principal] == GROUP)
+                for m in conversation.members
+                if not m.oversees or m.principal in now
+            )
             return replace(conversation, members=members)
         return conversation
 
-    def to_oversee(self, who: Principal) -> list[tuple[str, str]]:
-        """``(id, scope)`` of the conversations ``who`` may oversee and is not in yet. A
-        private conversation is never among them."""
+    def to_join(self, who: Principal) -> list[tuple[str, str, str]]:
+        """``(id, scope, right)`` of the conversations ``who`` is in through a right, to oversee
+        or as one of the group, and not yet by name. A private conversation is never among
+        them."""
         with self._store.reading() as conn:
             rows = conn.execute(
-                "SELECT c.id, c.space FROM comm_conversation c WHERE c.private = 0"
+                "SELECT c.id, c.space, c.grouped FROM comm_conversation c WHERE c.private = 0"
                 " AND NOT EXISTS (SELECT 1 FROM comm_member m WHERE m.conversation = c.id"
                 " AND m.principal = ?) ORDER BY c.created_at, c.id",
                 (who.id,),
             ).fetchall()
-        found = [(str(r[0]), scope_of(str(r[1]), str(r[0]))) for r in rows]
-        return [(cid, scope) for cid, scope in found if self._oversees(who, scope)]
+        found = []
+        for cid, space, grouped in rows:
+            scope = scope_of(str(space), str(cid))
+            right = self._through(who, scope, bool(grouped))
+            if right is not None:
+                found.append((str(cid), scope, right))
+        return found
 
-    def oversee(self, who: Principal, conversation_id: str) -> None:
-        """Make ``who`` a member that oversees, above the most a conversation may have, so
+    def join(self, who: Principal, conversation_id: str) -> None:
+        """Make ``who`` a member through a right, above the most a conversation may have, so
         that filling one up keeps nobody out."""
         with self._store.unit() as conn:
             conn.execute(
@@ -935,13 +978,19 @@ class Conversations:
         space: str = DEFAULT_SPACE,
         members: Sequence[object] = (),
         private: bool = False,
+        grouped: bool = False,
     ) -> Conversation:
         """A new conversation of ``who`` and ``members`` (ids or names), with whoever
-        oversees its scope unless it is private."""
+        oversees its scope unless it is private. With ``grouped`` it is one of the group: only who
+        takes part in that group is in it, ``who`` as well."""
         clean_title = clean_text(title, "title", MAX_TITLE)
         space = check_space(space)
         if len(members) > MAX_MEMBERS:
             raise ConversationError(f"at most {MAX_MEMBERS} members")
+        if grouped and (private or members):
+            raise ConversationError("a conversation of a group has nobody by invitation at first")
+        if grouped and self._through(who, scope_of(space), True) != GROUP:
+            raise ConversationError("only who takes part in this group starts a conversation there")
         conversation_id = "cv_" + secrets.token_hex(8)
         now = utc_now()
         with self._store.unit() as conn:
@@ -957,23 +1006,52 @@ class Conversations:
                 raise ConversationError("a private conversation has exactly one other member")
             conn.execute(
                 "INSERT INTO comm_conversation (id, space, title, private, created_by,"
-                " created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                (conversation_id, space, clean_title, int(private), who.id, now),
+                " created_at, grouped) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (conversation_id, space, clean_title, int(private), who.id, now, int(grouped)),
             )
             conn.executemany(
                 "INSERT INTO comm_member (conversation, principal, added_by, added_at)"
                 " VALUES (?, ?, ?, ?)",
-                [(conversation_id, pid, who.id, now) for pid in [who.id, *others]],
+                [(conversation_id, pid, who.id, now) for pid in others if not grouped]
+                + ([] if grouped else [(conversation_id, who.id, who.id, now)]),
             )
             if not private:
-                conn.executemany(
-                    "INSERT OR IGNORE INTO comm_member (conversation, principal, added_by,"
-                    " added_at, oversees) VALUES (?, ?, ?, ?, 1)",
-                    [
-                        (conversation_id, pid, pid, now)
-                        for pid in self._overseers(scope_of(space, conversation_id))
-                    ],
-                )
+                also = [who.id] if grouped else []
+                self._put_in(conn, conversation_id, scope_of(space, conversation_id), grouped, also)
+            return self._conversation(conn, conversation_id)
+
+    def _put_in(
+        self,
+        conn: sqlite3.Connection,
+        conversation_id: str,
+        scope: str,
+        grouped: bool,
+        also: Iterable[str] = (),
+    ) -> None:
+        """Everybody who is in it through a right, so that a message can already name them."""
+        now = utc_now()
+        conn.executemany(
+            "INSERT OR IGNORE INTO comm_member (conversation, principal, added_by,"
+            " added_at, oversees) VALUES (?, ?, ?, ?, 1)",
+            [
+                (conversation_id, pid, pid, now)
+                for pid in dict.fromkeys([*also, *self._by_right(scope, grouped)])
+            ],
+        )
+
+    def mark(self, who: Principal, conversation_id: str, grouped: bool) -> Conversation:
+        """Make a conversation one of its group, with its whole history, or by invitation again:
+        then who was in it only through the group is out at once."""
+        conversation = self.visible(who, conversation_id)
+        if conversation.private:
+            raise ConversationError("a private conversation is never one of a group")
+        with self._store.unit() as conn:
+            conn.execute(
+                "UPDATE comm_conversation SET grouped = ? WHERE id = ? AND private = 0",
+                (int(grouped), conversation_id),
+            )
+            if grouped:
+                self._put_in(conn, conversation_id, conversation.scope, True)
             return self._conversation(conn, conversation_id)
 
     def add_member(self, who: Principal, conversation_id: str, ref: object) -> Member:
@@ -1044,9 +1122,14 @@ class Conversations:
         """``who`` takes part no longer, and reads it no longer. What still waits for them there is
         answered first, or it would wait for nobody."""
         conversation = self.visible(who, conversation_id)
-        # Also who was invited and has that right: the next look would put them back in.
-        if not conversation.private and self._oversees(who, conversation.scope):
-            raise ConversationError("who oversees a conversation leaves it with that right")
+        # Also who was invited and has such a right: the next look would put them back in.
+        if (
+            not conversation.private
+            and self._through(who, conversation.scope, conversation.grouped) is not None
+        ):
+            raise ConversationError(
+                "who is in a conversation through a right leaves it with that right"
+            )
         with self._store.unit() as conn:
             tasks = conn.execute(
                 _MESSAGE_SELECT + " WHERE m.kind = 'task' AND m.assignee = ?"

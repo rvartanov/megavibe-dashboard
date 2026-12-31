@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field, StrictBool, StrictInt
 from mvd.communication import muting
 from mvd.communication.conversations import (
     CREATE,
+    GROUP,
     INVITE,
     LEAVE,
     MANAGE,
@@ -108,7 +109,7 @@ from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain, NavItem
 from mvd.core.files import FileHost, check_ids, in_audit
-from mvd.core.identity import Kind, Principal
+from mvd.core.identity import MACHINE, Kind, Principal
 from mvd.core.language import language_of
 from mvd.core.links import LinkResolver, Target
 from mvd.core.mcp import credential_still_valid
@@ -119,7 +120,7 @@ from mvd.core.search import Source
 from mvd.core.sessions import COOKIE
 from mvd.core.taskport import MESSAGE
 from mvd.core.tools import Tool, ToolError
-from mvd.core.web import CallerDep, person_strong
+from mvd.core.web import BrowserDep, CallerDep, person_strong
 from mvd.core.web import perform as web_perform
 from mvd.core.web_files import attaching, files_schema, tool_errors
 
@@ -138,6 +139,8 @@ ACTIONS = (
     Action(MANAGE, Risk.WRITE, "action.communication.member.manage"),
     # Risky, so only a grant that names it gives it: it shows the holder what others write.
     Action(OVERSEE, Risk.RISKY, "action.communication.conversation.oversee", proposable=False),
+    # By name as well: it opens every conversation of a group, with its whole history.
+    Action(GROUP, Risk.RISKY, "action.communication.group.take_part", proposable=False),
     Action(TASK_ASSIGN, Risk.WRITE, "action.communication.task.assign"),
     Action(TASK_STATUS, Risk.WRITE, "action.communication.task.status", everyone=True),
     Action(ASK, Risk.WRITE, "action.communication.request.create"),
@@ -160,20 +163,26 @@ ROLES = (
 
 Perform = Callable[..., Any]
 FILE_KIND = "message"
+GIVES = "core.grant.manage"  # marking a conversation as one of a group gives access to it
 STOP = "core.principal.manage"  # who may pause an account may also only stop it writing
 log = logging.getLogger(__name__)
 
 
-def may_oversee(core: Core) -> Callable[[Principal, str], bool]:
-    """Whether a caller oversees a scope now: an agent, with a right that waits for nobody."""
+def through_right(core: Core) -> Callable[[Principal, str, bool], str | None]:
+    """By which right a caller is in a conversation without an invitation, or None: an agent that
+    oversees its scope, or, when it is one of a group, whoever takes part in that group. The right
+    waits for nobody."""
 
-    def may(who: Principal, scope: str) -> bool:
-        return who.kind is Kind.AGENT and core.permissions.mode(who, OVERSEE, scope) in (
-            Mode.FREE,
-            Mode.REPORT,
-        )
+    def through(who: Principal, scope: str, grouped: bool) -> str | None:
+        def has(action: str) -> bool:
+            return core.permissions.mode(who, action, scope) in (Mode.FREE, Mode.REPORT)
 
-    return may
+        # The group first: who has both takes part, and so may start one there.
+        if grouped and not who.name.startswith(MACHINE) and has(GROUP):
+            return GROUP
+        return OVERSEE if who.kind is Kind.AGENT and has(OVERSEE) else None
+
+    return through
 
 
 class Service:
@@ -184,7 +193,7 @@ class Service:
         self._core = core
         self._perform = perform
         self.store = Conversations(
-            core.store, core.wakes, self._tell, core.tasks, may_oversee(core), self._overseers
+            core.store, core.wakes, self._tell, core.tasks, through_right(core), self._by_right
         )
         self.requests = Requests(core.store, self.store)
 
@@ -211,47 +220,94 @@ class Service:
         if action not in self._core.permissions.allowed_actions(who):
             self._perform(who, action, lambda: None)
 
-    def _oversee(self, who: Principal) -> None:
-        """Let an agent that oversees a space into its conversations that it is not in yet,
-        each in the audit log (ADR 0021)."""
-        if who.kind is not Kind.AGENT or OVERSEE not in self._core.permissions.allowed_actions(who):
+    def _join(self, who: Principal) -> None:
+        """Let whoever is in conversations through a right, to oversee them (ADR 0021) or as one of
+        a group (ADR 0028 decision 14), into those that it is not in yet, each in the audit log."""
+        if not {OVERSEE, GROUP} & set(self._core.permissions.allowed_actions(who)):
             return
-        for conversation_id, scope in self.store.to_oversee(who):
+        for conversation_id, scope, right in self.store.to_join(who):
+            if right == GROUP:
+                with self._core.store.atomic():
+                    self.store.join(who, conversation_id)
+                    target = f"{scope} conversation={conversation_id}"
+                    self._core.audit.append(who.actor, GROUP, target, "ok")
+                continue
             self._perform(
                 who,
                 OVERSEE,
-                functools.partial(self.store.oversee, who, conversation_id),
+                functools.partial(self.store.join, who, conversation_id),
                 scope=scope,
                 detail=f"conversation={conversation_id}",
             )
 
-    def _overseers(self, scope: str) -> list[str]:
-        """The active agents that oversee ``scope``, by a right of their own or of a role
-        they fill now."""
-        may = may_oversee(self._core)
+    def _by_right(self, scope: str, grouped: bool) -> dict[str, str]:
+        """Everybody active who is in such a conversation through a right, of their own or of a
+        role they fill now, and by which."""
+        through = through_right(self._core)
 
-        def oversees(agent: Principal) -> bool:
-            if may(agent, scope):
-                return True
-            live = self._core.roles.live_roles(agent)
+        def right(who: Principal) -> str | None:
+            found = through(who, scope, grouped)
+            if found is not None:
+                return found
+            live = self._core.roles.live_roles(who)
             # As a token of a role carries them: that role, and every other filled directly.
-            direct = [r.name for a, r in live if a.principal == agent.id]
-            return any(
-                may(
-                    replace(
-                        agent, assignment=a.id, role=r.name, roles=(r.name, *direct), adds=True
-                    ),
-                    scope,
-                )
+            direct = [r.name for a, r in live if a.principal == who.id]
+            ways = (
+                replace(who, assignment=a.id, role=r.name, roles=(r.name, *direct), adds=True)
                 for a, r in live
             )
+            return next((said for way in ways if (said := through(way, scope, grouped))), None)
 
-        agents = (p for p in self._core.identities.all() if p.active and p.kind is Kind.AGENT)
-        return [p.id for p in agents if oversees(p)]
+        # Only an agent oversees, so a person counts only where there is a group.
+        some = (
+            p for p in self._core.identities.all() if p.active and (grouped or p.kind is Kind.AGENT)
+        )
+        return {p.id: said for p in some if (said := right(p)) is not None}
+
+    def groups(self, who: Principal) -> list[str]:
+        """The groups ``who`` can start a conversation in: spaces there are, or that a right
+        names."""
+        through = through_right(self._core)
+        permissions = self._core.permissions
+        named = {
+            g.scope.partition(":")[2]
+            for g in permissions.effective_grants(who)
+            if g.scope is not None and g.scope.startswith("conversation:") and "/" not in g.scope
+        }
+        some = sorted({*self.store.spaces(), *named})
+        return [space for space in some if through(who, scope_of(space), True) == GROUP]
+
+    def mark(self, who: Principal, conversation_id: str, on: bool) -> dict[str, Any]:
+        """Only who may give rights: it opens the whole history to who takes part in the group."""
+        conversation = self.store.visible(who, conversation_id)
+        marked: Conversation = self._perform(
+            who,
+            GIVES,
+            lambda: self.store.mark(who, conversation.id, on),
+            scope=conversation.scope,
+            detail=f"conversation={conversation.id} group={'on' if on else 'off'}",
+        )
+        return marked.to_json()
+
+    def readers(self, who: Principal, conversation_id: str) -> dict[str, Any]:
+        """For who may mark it: who would read it through the group, with its whole history."""
+        conversation = self.store.visible(who, conversation_id)
+        if conversation.private or not self._core.permissions.allowed(
+            who, GIVES, conversation.scope
+        ):
+            return {"may_mark": False, "readers": []}
+        names = {p.id: p.name for p in self._core.identities.all()}
+        by_invitation = {m.principal for m in conversation.members if not m.oversees}
+        found = sorted(
+            names[pid]
+            for pid, right in self._by_right(conversation.scope, True).items()
+            if right == GROUP and pid not in by_invitation
+        )
+        return {"may_mark": True, "readers": found}
 
     def readable(self, who: Principal) -> list[Conversation]:
         """The caller's conversations that a grant lets it read."""
-        self._oversee(who)
+        self._join(who)
         may = self._core.permissions.answers(who)  # its grants are looked up once
         return [c for c in self.store.mine(who) if may(READ, c.scope).mode is not None]
 
@@ -276,14 +332,18 @@ class Service:
         space: object = None,
         members: Sequence[object] = (),
         private: bool = False,
+        grouped: bool = False,
     ) -> Conversation:
         clean = check_space(space)
         result: Conversation = self._perform(
             who,
             CREATE,
-            lambda: self.store.start(who, title, space=clean, members=members, private=private),
+            lambda: self.store.start(
+                who, title, space=clean, members=members, private=private, grouped=grouped
+            ),
             scope=scope_of(clean),
-            detail=f"members={len(members)}{' private' if private else ''}",
+            detail=f"members={len(members)}{' private' if private else ''}"
+            + (" group" if grouped else ""),
             outcome_detail=lambda c: " ".join(
                 [
                     f"conversation={c.id}",
@@ -303,7 +363,7 @@ class Service:
         mark: bool = False,
         before: int = 0,
     ) -> dict[str, Any]:
-        self._oversee(who)
+        self._join(who)
         conversation = self.store.visible(who, conversation_id)
 
         def run() -> dict[str, Any]:
@@ -881,6 +941,7 @@ class Start(BaseModel):
     space: str | None = Field(default=None, max_length=40)
     members: list[str] = Field(default_factory=list, max_length=MAX_MEMBERS)
     private: bool = False
+    group: bool = False
 
 
 class Post(BaseModel):
@@ -1023,7 +1084,12 @@ def router(core: Core) -> APIRouter:
     def start(body: Start, who: CallerDep) -> dict[str, Any]:
         with _errors():
             made = service.start(
-                who, body.title, space=body.space, members=body.members, private=body.private
+                who,
+                body.title,
+                space=body.space,
+                members=body.members,
+                private=body.private,
+                grouped=body.group,
             )
         return {"conversation": made.to_json()}
 
@@ -1058,6 +1124,24 @@ def router(core: Core) -> APIRouter:
     def add_member(conversation_id: str, body: AddMember, who: CallerDep) -> dict[str, Any]:
         with _errors():
             return {"member": service.add_member(who, conversation_id, body.member)}
+
+    @api.get("/groups")
+    def groups(who: CallerDep) -> dict[str, Any]:
+        """Where the caller takes part by a right, and so can start a conversation."""
+        return {"groups": service.groups(who)}
+
+    @api.get("/conversations/{conversation_id}/group")
+    def readers(conversation_id: str, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            return service.readers(who, conversation_id)
+
+    @api.put("/conversations/{conversation_id}/group")
+    def mark(
+        conversation_id: str, body: Switch, who: BrowserDep, request: HttpRequest
+    ) -> dict[str, Any]:
+        with _errors():
+            person_strong(request, who, GIVES, f"conversation={conversation_id}")
+            return {"conversation": service.mark(who, conversation_id, body.on)}
 
     @api.delete("/conversations/{conversation_id}/members/me", status_code=204)
     def leave(conversation_id: str, who: CallerDep) -> None:
@@ -1295,7 +1379,12 @@ def tools(core: Core) -> list[Tool]:
         members = _strings(args, "members", MAX_MEMBERS)
         made = call(
             lambda: service.start(
-                who, title, space=space, members=members, private=visibility == "private"
+                who,
+                title,
+                space=space,
+                members=members,
+                private=visibility == "private",
+                grouped=args.get("group") is True,
             )
         )
         return {"conversation": made.to_json()}
@@ -1449,7 +1538,9 @@ def tools(core: Core) -> list[Tool]:
         Tool(
             "hub_start",
             "Start a conversation in a space (domain, default general): a circle of members,"
-            " or private with exactly one other member.",
+            " or private with exactly one other member. group=true: one of the group (domain) you"
+            " take part in by a right; then everybody with that right is in it, and members stays"
+            " empty.",
             start,
             action=CREATE,
             read_only=False,
@@ -1459,6 +1550,7 @@ def tools(core: Core) -> list[Tool]:
                     "visibility": {"type": "string", "enum": ["circle", "private"]},
                     "title": {"type": "string", "minLength": 1, "maxLength": MAX_TITLE},
                     "members": names,
+                    "group": {"type": "boolean"},
                 },
                 ["title"],
             ),
@@ -1703,7 +1795,7 @@ def tools(core: Core) -> list[Tool]:
 def links(core: Core) -> dict[str, LinkResolver]:
     """What a reference to a conversation or a message shows: only to a member who may read
     it. The first words of a message are its title."""
-    store = Conversations(core.store, oversees=may_oversee(core))
+    store = Conversations(core.store, through=through_right(core))
 
     def conversation(who: Principal, ref: str) -> Target | None:
         try:
@@ -1764,6 +1856,7 @@ PACKAGES = (
         ),
         by_name=(
             "communication.conversation.oversee",
+            "communication.group.take_part",
             "communication.member.manage",
             "communication.request.decide",
         ),

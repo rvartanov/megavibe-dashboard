@@ -343,13 +343,13 @@ def test_the_comparison_knows_that_this_was_chosen() -> None:
 
 
 def test_who_only_reads_along_does_not_leave(core: Core, admin: Principal) -> None:  # noqa: F811
-    from mvd.communication import Service, may_oversee
+    from mvd.communication import Service, through_right
     from mvd.communication.conversations import OVERSEE
 
     a, _ = _someone(core, admin, "agent-a", ())
     reader, _ = _someone(core, admin, "agent-r", ())
     core.permissions.grant(reader, by=admin, bootstrap=True, pattern=OVERSEE)
-    assert may_oversee(core)(reader, "conversation:general")
+    assert through_right(core)(reader, "conversation:general", False) == OVERSEE
     service = Service(core, core.perform)
     talk = service.start(a, "Planning")
     with pytest.raises(ConversationError, match="with that right"):

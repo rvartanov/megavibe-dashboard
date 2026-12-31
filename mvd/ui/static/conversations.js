@@ -57,7 +57,22 @@ const quietIcon = (ctx, name, label) =>
 
 // Who is in a conversation; one that is there because it oversees the space says so.
 const memberNames = (ctx, members) =>
-  members.map((m) => (m.oversees ? ctx.t("communication.member.oversees", { name: m.name }) : m.name)).join(", ");
+  members.map((m) => (m.by_group ? ctx.t("communication.member.by_group", { name: m.name })
+    : m.oversees ? ctx.t("communication.member.oversees", { name: m.name }) : m.name)).join(", ");
+
+// For who may give rights: make a conversation one of its group, after seeing who then reads it.
+function groupPart(ctx, conversation, group) {
+  const { t } = ctx;
+  if (!group.may_mark) return "";
+  const on = conversation.group;
+  const who = group.readers.length
+    ? t("communication.of_group.readers", { names: group.readers.join(", ") })
+    : t("communication.of_group.nobody", { group: conversation.space });
+  return `<details class="mvd-mon-more"><summary>${esc(t("communication.of_group.title"))}</summary>
+    <p>${esc(t(on ? "communication.of_group.is" : "communication.of_group.text", { group: conversation.space }))}</p>
+    <p data-readers>${esc(who)}</p>
+    <div class="mvd-form-actions"><button class="ds-btn" type="button" data-group="${!on}">${esc(t(on ? "communication.of_group.off" : "communication.of_group.on"))}</button></div></details>`;
+}
 
 // Whom I do not want to hear, and for who may pause an account, whom nobody hears.
 function quietPart(ctx, members, me, quiet) {
@@ -81,7 +96,8 @@ function conversationRow(ctx, c) {
     : c.unread > 0
       ? quietIcon(ctx, "bell", ctx.t("communication.unread", { count: c.unread }))
       : quietIcon(ctx, "circle-check", ctx.t("communication.all_read"));
-  const lock = c.private ? ` · ${esc(ctx.t("communication.private"))}` : "";
+  const lock = c.private ? ` · ${esc(ctx.t("communication.private"))}`
+    : c.group ? ` · ${esc(ctx.t("communication.of_group"))}` : "";
   const names = memberNames(ctx, c.members);
   return `<li class="mvd-route">${state}<span class="mvd-route__body"><a href="#/conversations?c=${esc(c.id)}">${esc(c.title)}</a>
     <span class="ds-muted">${c.space === "general" ? "" : `${esc(c.space)} · `}${esc(names)}${lock}</span></span></li>`;
@@ -136,7 +152,7 @@ async function oneAtATime(el, work) {
 
 async function showList(ctx) {
   const { main, t, json } = ctx;
-  const [{ conversations }, items] = await Promise.all([json(`${API}/conversations`), attentionItems(json)]);
+  const [{ conversations }, items, { groups }] = await Promise.all([json(`${API}/conversations`), attentionItems(json), json(`${API}/groups`)]);
   if (!onView("")) return;
   // Starting a conversation is a button on top; the rule about what a message is stays one tap away.
   main.innerHTML = `<h1>${esc(t("communication.title"))}</h1><p>${esc(t("communication.intro"))}</p>
@@ -148,6 +164,9 @@ async function showList(ctx) {
       <input class="ds-input" name="members" maxlength="2000" autocapitalize="none" autocomplete="off" spellcheck="false" aria-describedby="conv-members-hint">
       <span class="ds-hint" id="conv-members-hint">${esc(t("communication.new.members_hint"))}</span></label>
       <label class="ds-check"><input type="checkbox" name="private"> ${esc(t("communication.new.private"))}</label>
+      ${groups.length ? `<label class="ds-field"><span class="ds-label">${esc(t("communication.new.group"))}</span>
+      <select class="ds-select" name="group" aria-describedby="conv-group-hint"><option value="">${esc(t("communication.new.group_none"))}</option>${groups.map((g) => `<option>${esc(g)}</option>`).join("")}</select>
+      <span class="ds-hint" id="conv-group-hint">${esc(t("communication.new.group_hint"))}</span></label>` : ""}
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("communication.new.start"))}</button></div>
     </form>` })}
     ${conversations.length ? listGroups(ctx, groupConversations(conversations, items)) : figurePage(`<p class="ds-muted">${esc(t("communication.empty"))}</p>`)}
@@ -159,6 +178,8 @@ async function showList(ctx) {
     const form = new FormData(event.target);
     const members = String(form.get("members") || "").split(/[\s,]+/).filter(Boolean);
     const body = { title: String(form.get("title") || "").trim(), members, private: form.get("private") === "on" };
+    const inGroup = String(form.get("group") || "");
+    if (inGroup) Object.assign(body, { space: inGroup, group: true });
     try {
       await oneAtATime(event.target, async () => {
         const made = await json(`${API}/conversations`, { method: "POST", body: JSON.stringify(body) });
@@ -180,12 +201,13 @@ let open = null;
 async function showConversation(ctx, id, again = false) {
   const { main, t, json } = ctx;
   const before = beforeFromHash();
-  const [me, read, items, limits, quiet] = await Promise.all([
+  const [me, read, items, limits, quiet, group] = await Promise.all([
     json("/api/core/me"),
     json(`${API}/conversations/${encodeURIComponent(id)}?limit=${PAGE}&before=${before || NEWEST}`),
     attentionItems(json),
     loadLimits(ctx),
     json(`${API}/muted`),
+    json(`${API}/conversations/${encodeURIComponent(id)}/group`),
   ]);
   if (!onView(id)) return;
   const { conversation, messages } = read;
@@ -210,7 +232,10 @@ async function showConversation(ctx, id, again = false) {
     html: folded ? runRow(ctx, part, me.id, members) : messageRow(ctx, part[0], me.id, members, requests.get(part[0].id), focus),
   }));
   const rows = rowsOf(messages, conversation, names);
-  const addForm = conversation.private ? "" : `<form class="mvd-route-form ds-card mvd-conv-member">
+  // Who is in it through a right invites nobody, and is out when that right ends.
+  const mine = conversation.members.find((m) => m.id === me.id);
+  const byRight = Boolean(mine?.oversees || mine?.by_group);
+  const addForm = conversation.private || byRight ? "" : `<form class="mvd-route-form ds-card mvd-conv-member">
       <label class="ds-field"><span class="ds-label">${esc(t("communication.member.name"))}</span>
       <input class="ds-input" name="member" maxlength="60" required autocapitalize="none" autocomplete="off" spellcheck="false"><span class="ds-hint">${esc(t("communication.member.hint"))}</span></label>
       <div class="mvd-form-actions"><button class="ds-btn" type="submit">${esc(t("communication.member.add_button"))}</button></div></form>`;
@@ -231,8 +256,9 @@ async function showConversation(ctx, id, again = false) {
       ${filePicker(ctx, limits)}
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("communication.send"))}</button></div>
     </form>${addForm ? addPanel({ id: "conv-member", label: t("communication.member.add"), quiet: true, body: addForm }) : ""}${quietPart(ctx, conversation.members, me.id, quiet)}
-    <div class="mvd-form-actions"><button class="ds-btn" type="button" data-leave>${esc(t("communication.leave"))}</button></div>
-    <p class="ds-muted">${esc(t(conversation.private ? "communication.leave.hint_private" : "communication.leave.hint"))}</p>`;
+    ${groupPart(ctx, conversation, group)}
+    ${byRight ? "" : `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-leave>${esc(t("communication.leave"))}</button></div>
+    <p class="ds-muted">${esc(t(conversation.private ? "communication.leave.hint_private" : "communication.leave.hint"))}</p>`}`;
   bindAddPanels(main);
   for (const run of main.querySelectorAll("[data-run]")) run.open = opened.has(run.dataset.run);
   // Open on what waits on me, so it is in view without scrolling.
@@ -283,8 +309,13 @@ async function showConversation(ctx, id, again = false) {
     if (!member) return;
     act(event.target, () => json(`${API}/conversations/${encodeURIComponent(id)}/members`, { method: "POST", body: JSON.stringify({ member }) }), t("communication.member.added"));
   });
+  const groupButton = main.querySelector("[data-group]");
+  groupButton?.addEventListener("click", () => {
+    const on = groupButton.dataset.group === "true";
+    act(groupButton, () => json(`${API}/conversations/${encodeURIComponent(id)}/group`, { method: "PUT", body: JSON.stringify({ on }) }), t(on ? "communication.of_group.on_done" : "communication.of_group.off_done"));
+  });
   const leave = main.querySelector("[data-leave]");
-  leave.addEventListener("click", async () => {
+  leave?.addEventListener("click", async () => {
     // Coming back takes an invitation, so it asks once more.
     if (!leave.dataset.sure) {
       leave.dataset.sure = "1";
