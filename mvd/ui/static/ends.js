@@ -24,6 +24,10 @@ export function bindDates(root) {
   }
 }
 
+// When a key was last used, or since when it was not: what came before MVD kept it, nobody knows.
+export const keyUsed = (ctx, k) => (k.last_used_at
+  ? ctx.t("ends.key_used", { when: formatDateTime(k.last_used_at) }) : ctx.t("ends.key_not_used", { when: formatDateTime(k.uses_since) }));
+
 // What `endField` says, for the server: through the end of the chosen day here.
 export function endOf(data, name = "end") {
   const days = Number(data.get(`${name}_unused`));

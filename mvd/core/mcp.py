@@ -418,7 +418,8 @@ class McpServer:
                     return self._core.identities.authenticate(presented)
 
         if again is not None:
-            who = again()
+            # In a thread: it writes when the key was used, and may wait for another writer.
+            who = await anyio.to_thread.run_sync(again)
         if who is None:
             # As on the API: a valid token always works; only failing clients slow down.
             try:

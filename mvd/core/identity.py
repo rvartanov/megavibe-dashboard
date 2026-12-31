@@ -282,6 +282,12 @@ SCHEMA = Schema(
             ),
         ),
         Migration(13, "what stops after days without use", idle.TABLES),
+        Migration(
+            14,
+            "when a key was last used",
+            # NULL: no use seen since MVD keeps it, not that there was none.
+            ("ALTER TABLE token ADD COLUMN last_used_at TEXT",),
+        ),
     ),
 )
 
@@ -724,22 +730,40 @@ class Identities:
     def seen(self, principal_id: str) -> None:
         """The principal made an authenticated call or visit; written once a minute. Best
         effort: a database busy with another writer never fails the call itself."""
+        self._stamp("principal", "last_seen_at", principal_id)
+
+    def used(self, token_id: str) -> None:
+        """Somebody came in with this key, or with a browser session it started; kept as
+        :meth:`seen` keeps a visit, for any key, whoever it is of and whatever its end."""
+        self._stamp("token", "last_used_at", token_id)
+
+    def uses_since(self) -> str:
+        """When MVD began to keep the use of keys (migration 14)."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT applied_at FROM mvd_schema WHERE schema_name = ? AND version = 14",
+                (SCHEMA.name,),
+            ).fetchone()
+        return str(row[0]) if row else ""
+
+    def _stamp(self, table: str, column: str, ident: str) -> None:
         now = datetime.now(UTC)
         cutoff = (now - timedelta(seconds=SEEN_SECONDS)).isoformat(timespec="microseconds")
         with self._store.reading() as conn:
             row = conn.execute(
-                "SELECT last_seen_at FROM principal WHERE id = ?", (principal_id,)
+                f"SELECT {column} FROM {table} WHERE id = ?",  # noqa: S608 (constants)
+                (ident,),
             ).fetchone()
         if row is None or (row[0] is not None and str(row[0]) > cutoff):
             return
         try:
             with self._store.quiet() as conn:
                 conn.execute(
-                    "UPDATE principal SET last_seen_at = ? WHERE id = ?",
-                    (now.isoformat(timespec="microseconds"), principal_id),
+                    f"UPDATE {table} SET {column} = ? WHERE id = ?",  # noqa: S608 (constants)
+                    (now.isoformat(timespec="microseconds"), ident),
                 )
         except sqlite3.OperationalError as exc:
-            log.warning("last seen not written: %s", exc)
+            log.warning("%s not written: %s", column, exc)
 
     def times(self) -> dict[str, tuple[str, str | None]]:
         """``{principal id: (created_at, last_seen_at)}`` of every principal."""
@@ -871,7 +895,7 @@ class Identities:
         with self._store.reading() as conn:
             rows = conn.execute(
                 "SELECT id, label, created_at, expires_at, revoked_at, via, assignment,"
-                " replaced_by FROM token WHERE principal = ? ORDER BY created_at",
+                " replaced_by, last_used_at FROM token WHERE principal = ? ORDER BY created_at",
                 (principal_id,),
             ).fetchall()
         keys = (
@@ -883,6 +907,7 @@ class Identities:
             "via",
             "assignment",
             "replaced_by",
+            "last_used_at",
         )
         return [dict(zip(keys, row, strict=True)) for row in rows]
 
@@ -1111,7 +1136,10 @@ class Identities:
         """The active principal a token belongs to, or None. ``via`` is how it was
         presented; a token only works the way it was issued for."""
         found = self.lookup(token, via=via)
-        return found[1] if found else None
+        if found is None:
+            return None
+        self.used(found[0])
+        return found[1]
 
     def lookup(self, token: str, *, via: str = "bearer") -> tuple[str, Principal] | None:
         """``(token_id, principal)`` for a valid token of an active principal, or None."""

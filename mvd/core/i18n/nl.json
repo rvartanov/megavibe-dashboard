@@ -1486,6 +1486,8 @@
   "ends.how_long": "Hoelang",
   "ends.if_unused": "stopt na {days} dagen zonder gebruik, nu op {date}",
   "ends.key": "Hoelang de sleutel of het adres werkt",
+  "ends.key_not_used": "geen gebruik gezien sinds {when}",
+  "ends.key_used": "laatst gebruikt {when}",
   "ends.last_day": "Laatste dag",
   "ends.month": "30 dagen",
   "ends.never": "Geen einde",

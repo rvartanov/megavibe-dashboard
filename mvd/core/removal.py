@@ -176,6 +176,7 @@ def _clear(conn: sqlite3.Connection, agent: str, by: Principal) -> None:
     grants = "(SELECT id FROM oauth_grant WHERE principal = :id)"
     for sql in (
         "UPDATE token SET revoked_at = :now WHERE principal = :id AND revoked_at IS NULL",
+        "UPDATE token SET last_used_at = NULL WHERE principal = :id",
         "UPDATE web_session SET ended_at = :now WHERE principal = :id AND ended_at IS NULL",
         "DELETE FROM signin_link WHERE principal = :id",
         "UPDATE oauth_grant SET revoked_at = COALESCE(revoked_at, :now), refresh_hash = NULL"
