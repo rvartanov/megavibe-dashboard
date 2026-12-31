@@ -216,6 +216,7 @@ def test_connections_names_groups_deciding_and_addresses(core: Core) -> None:
     assert connections.values == {"count": 1, "tasks": 0}
     assert connections.lines == ({"name": "agent-b"},)
     assert plan["double", "agent-a"].asks
+    assert ("decides_nothing", "agent-a") in plan
     assert plan["address_risky", "agent-a"].lines == ({"action": "security.secret.read"},)
     assert plan["group", "group-a"].step == 5
 

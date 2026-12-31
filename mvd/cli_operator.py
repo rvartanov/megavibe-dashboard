@@ -442,10 +442,12 @@ def _agent(core: Any, name: str, lang: str) -> Any:
 
 def _sort(args: argparse.Namespace, lang: str) -> int:
     def step(core: Any, admin: Any) -> str:
-        from mvd.core.identity import IdentityError, Sort
+        from mvd.core.identity import MACHINE, IdentityError, Sort
 
-        # All of them are looked up first: one that is not there stops the others too.
+        # All of them are looked at first: one that is not there or is a machine stops the others.
         agents = [_agent(core, name, lang) for name in dict.fromkeys(args.agent)]
+        if any(one.name.startswith(MACHINE) for one in agents):
+            raise Refused("only an AI or a program changes sort")
         for one in agents:
             try:
                 _perform(

@@ -49,7 +49,7 @@ def test_everybody_is_in_the_list_once(tmp_path: Path) -> None:
         one("agent-b", connection_of="agent-off"),
         one("own", connects=["builtin"], sort="ai"),
         one("script", sort="program"),
-        one("machine.server-a"),
+        one("machine.server-a", sort="machine", roles=["role-a"]),
         one("machine.server-b", active=False),
     ]
     names = "(list) => list.map((p) => p.name)"

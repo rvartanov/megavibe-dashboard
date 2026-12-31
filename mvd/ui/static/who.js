@@ -12,7 +12,7 @@ const PAGE = "#/who";
 const UNUSED_DAYS = 90;
 
 // A machine's own agent signs in as machine.<name>; it belongs with its machine.
-const isMachine = (a) => a.name.startsWith("machine.") && !(a.roles || []).length;
+const isMachine = (a) => a.name.startsWith("machine.");
 
 // Who was not seen for a long time, or never since they were made. Only for who can get in: the
 // others are folded away or are told how to get in.

@@ -184,6 +184,10 @@ def test_the_command_line_renames_and_links(
     assert main(say) == 0
     assert list(core.identities.sorts().values()) == ["program"]
     assert main([*say, "--agent", "nobody"]) == 1
+    core.identities.add("machine.server-a", Kind.AGENT)
+    say[-1] = "ai"
+    assert main([*say, "--agent", "machine.server-a"]) == 1
+    assert list(core.identities.sorts().values()) == ["program"]
     link = ["operator", "connection", *base, "--agent", "agent-x-one"]
     assert main([*link, "--of", "agent-x"]) == 0
     assert len(core.identities.connected()) == 1

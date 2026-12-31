@@ -19,8 +19,11 @@ from mvd.core.actions import ActionRegistry, Risk
 from mvd.core.identity import MACHINE, Identities, Kind, Principal, Sort, same_name
 from mvd.core.oauth import OAuth
 from mvd.core.permissions import Answer, Grant, Holder, HolderGrant, Mode, Permissions
+from mvd.core.proposals import CONCIERGE
 from mvd.core.roles import Roles
 from mvd.core.storage import Store
+
+DECIDES = ("core.proposal.decide", "core.approval.decide")
 
 Way = tuple[str, str, str, Principal]  # as in rights_list
 
@@ -93,6 +96,7 @@ def everything(
         *_several(all_),
         *_connections(all_, open_tasks),
         *_double(all_),
+        *_decides(all_),
         *_addresses(all_),
         *_renews(all_),
         *_asleep(all_),
@@ -241,6 +245,18 @@ def _double(all_: _All) -> Iterator[Item]:
         )
         if same:
             yield Item(3, "double", who.name, {"count": len(same)}, same, asks=True)
+
+
+def _decides(all_: _All) -> Iterator[Item]:
+    """Decision 10: the right to decide on what another one asked does nothing today for who is
+    not a person or the Concierge. It would count once it is a right by itself."""
+    for who in all_.everyone:
+        ways = all_.ways.get(who.id, [])
+        concierge = any(way[1] == "role" and way[3].role == CONCIERGE for way in ways)
+        if who.kind is Kind.PERSON or concierge:
+            continue
+        if any(a in all_.rights[way[0]] for way in ways for a in DECIDES):
+            yield Item(3, "decides_nothing", who.name)
 
 
 def _addresses(all_: _All) -> Iterator[Item]:

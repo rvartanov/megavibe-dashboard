@@ -62,6 +62,7 @@ const SENTENCES = [
   ["a display name has Latin letters, digits, spaces and . & -", "display_letters"],
   ["the pages use {name} for something else", "display_reserved"],
   ["only an agent has a display name", "display_agent_only"],
+  ["only an AI or a program changes sort", "sort_agent_only"],
   ["name two different agents", "two_agents"],
   ["only an agent has connections", "connections_agent_only"],
   ["a machine is no connection and has none", "connections_no_machine"],
