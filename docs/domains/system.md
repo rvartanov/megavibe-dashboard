@@ -638,7 +638,7 @@ own. On a new revision the agent writes the file in one step (never over a file 
 header: `managed_foreign`), runs `caddy validate`, `caddy reload --address <admin>`, and checks
 that the running configuration serves every host and that every changed route answers through the local Caddy (a 502, 503 or 504, or no answer, counts as broken; for a new `local_https` name it waits up to five seconds for the local certificate). When a step fails it puts the previous file
 back, reloads, and reports the failure (`caddy_invalid`, `reload_failed`, `check_failed`,
-`file_invalid`, or `apply_failed` when the file cannot be written, for example on a full disk, and `restore_failed` when the previous file could not be put back; the agent then tries that again every round); MVD then pauses changes to the machine until a person resumes them. The agent sends a result again on every poll until MVD has it, and a file it finds on disk with the desired revision (an earlier run may have stopped halfway) is validated, reloaded and checked before it counts as applied. The agent
+`file_invalid`, or `apply_failed` when the file cannot be written, for example on a full disk, and `restore_failed` when the previous file could not be put back; the agent then tries that again every round); MVD then pauses changes to the machine until a person resumes them. The agent sends a result again on every poll until MVD has it, and a file it finds on disk with the desired revision (an earlier run may have stopped halfway) is validated, reloaded and checked before it counts as applied. When only a site in that file does not answer, the revision is reported as failed, but its routes count as already in place for the next change. The agent
 user needs write access to the managed file's folder and must be able to run `caddy validate`
 on the Caddyfile (for example through the `caddy` group; not where [visitors are
 counted](#visitors-from-the-access-logs) with logs that this group can read).
@@ -739,7 +739,7 @@ an order, hands it over and brings the result back; it cannot make or change an 
   under the account of the action, with its time limit, 80% of the memory at most and, except for root,
   without a way to more rights (`NoNewPrivileges`). No shell reads it and nothing in it is expanded. This
   needs systemd 254 or newer; with an older one nothing runs and every order ends with exit code 1.
-- A command of a session goes to `/bin/bash --noprofile --norc -c`, in the home folder of its account
+- A command of a session goes to `/bin/bash --noprofile --norc -c --`, in the home folder of its account
   (root: in `/`), without a terminal or input. While it runs, other accounts of the machine can see its
   text, as with any program. The account of a role (`account` in the policy) is made at its first
   use: no password, no login shell, always locked, never removed by MVD. A name that exists and that the
@@ -747,12 +747,20 @@ an order, hands it over and brings the result back; it cannot make or change an 
 - At most eight commands at once; further orders wait in MVD, at most five minutes. A result waits on the
   machine until MVD has it. The first 64 MiB of the output stays in `/var/lib/mvd-agent-runner/output`
   for 30 days, 1 GiB of all together, and MVD gets the last 256 KiB of that.
-- When the runner restarts, commands of before are stopped and told as `runner_restarted`.
+- When the runner stops or dies, systemd stops the commands (`ExecStopPost=` in the example unit); at
+  its next start they are told as `runner_restarted`. Without that line, as in a unit installed
+  earlier, they go on until that start or their own time limit.
+- A result that cannot be written (a full disk) stays in the runner's memory: MVD gets it from there, and
+  the runner tries to write it every second.
+- An order that comes again while it runs, or before MVD has its result, is answered with
+  `order_repeated`, also when the machine is stopped or busy; MVD then keeps waiting for the result.
 - `still_running` with a result means that systemd did not stop the command: look on the machine at
   `systemctl status mvd-order-<number>.service`. Its own time limit still ends it.
 - Before the first use on a machine, run one harmless action and stop one long one: the runner has no
   capabilities of its own (`CapabilityBoundingSet=`), so systemd has to accept it as root by its user.
-- `mvd-agent-runner stop` stops everything here without MVD, `start-again` undoes it, and `check` says of
+- `mvd-agent-runner stop` stops everything here without MVD, also when the runner itself is not
+  there. It waits for systemd and ends with exit code 1 when that did not say that every command
+  ended; look then at `systemctl status mvd-orders.slice`. `start-again` takes orders again, and `check` says of
   the key, the policy and every action whether they can be used.
 
 To install it, on purpose and per machine: put `mvd-agent[runner]` where only root can write, write the

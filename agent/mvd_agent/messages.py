@@ -104,7 +104,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "runner.check.bad": "NOT usable: {name} ({code})",
         "runner.serve.help": "take orders over the socket that systemd hands over",
         "runner.stop.help": "stop every order on this machine and take no new ones",
-        "runner.stop.done": "stopped: running orders end now and no new ones start",
+        "runner.stop.done": "stopped: no order runs any more and no new ones start",
+        "runner.stop.left": "no new orders start, but systemd did not say that every running one"
+        " ended: look at systemctl status mvd-orders.slice",
         "runner.start-again.help": "take orders again after a stop",
         "runner.start.done": "this machine takes orders again",
         "runner.agent.help": "the user mvd-agent runs as",
@@ -215,7 +217,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "runner.check.bad": "NIET bruikbaar: {name} ({code})",
         "runner.serve.help": "neem opdrachten aan over de socket die systemd aanreikt",
         "runner.stop.help": "stop elke opdracht op deze machine en neem geen nieuwe aan",
-        "runner.stop.done": "gestopt: lopende opdrachten eindigen nu en er start niets nieuws",
+        "runner.stop.done": "gestopt: er loopt geen opdracht meer en er start niets nieuws",
+        "runner.stop.left": "er start niets nieuws, maar systemd zei niet dat elke lopende opdracht"
+        " eindigde: kijk met systemctl status mvd-orders.slice",
         "runner.start-again.help": "neem na een stop weer opdrachten aan",
         "runner.start.done": "deze machine neemt weer opdrachten aan",
         "runner.agent.help": "de gebruiker waaronder mvd-agent draait",

@@ -13,6 +13,8 @@ StateDirectory=mvd-agent-runner
 StateDirectoryMode=0700
 UMask=0077
 Restart=on-failure
+# The commands run in units of their own: without this they go on when the runner stops or dies.
+ExecStopPost=-/usr/bin/systemctl stop mvd-orders.slice
 
 # No network at all; a local socket for the agent and for systemd.
 PrivateNetwork=yes

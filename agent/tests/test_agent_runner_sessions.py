@@ -6,6 +6,7 @@ import base64
 import json
 import os
 import pwd
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -58,9 +59,19 @@ def test_a_command_runs_as_the_roles_account_or_as_root(machine: Machine) -> Non
     mine = ask(machine)
     assert (mine.account, mine.own_account, mine.seconds) == (NAME, True, 300)
     assert mine.argv[0] == "/bin/bash"
-    assert mine.argv[-2:] == ("-c", "echo $((1 + 1)); echo ~")
+    assert mine.argv[-3:] == ("-c", "--", "echo $((1 + 1)); echo ~")
     root = ask(machine, "root")
     assert (root.account, root.own_account) == ("root", False)
+
+
+def test_a_command_that_starts_with_a_dash_is_no_option(machine: Machine) -> None:
+    done = subprocess.run(
+        ask(machine, command="-x 2>/dev/null; echo ran").argv,
+        capture_output=True,
+        timeout=10,
+        check=False,
+    )
+    assert done.stdout == b"ran\n"
 
 
 def test_a_command_ends_with_its_session(machine: Machine) -> None:

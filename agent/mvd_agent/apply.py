@@ -206,6 +206,8 @@ class Applier:
             # On disk from an earlier run that may have stopped halfway: check that it runs
             # before saying so. There is no earlier file left to go back to.
             code = self._activate(routes)
+            if code == "check_failed":  # they run all the same: in place before the next change
+                self.last_routes = routes
             return self._done(revision, routes, code)
         if revision == 0 and old is None:
             return None  # nothing managed yet, nothing to write

@@ -41,10 +41,9 @@ from mvd_agent.runner import Refused, actions, orders, policy, trusted
 from mvd_agent.runner.accounts import Accounts
 from mvd_agent.runner.folders import Folders
 from mvd_agent.runner.gate import FOLDER, NUMBERS, Gate
-from mvd_agent.runner.work import Work
+from mvd_agent.runner.work import STOPPED, Work, stop_every
 
 STATE = NUMBERS.parent
-STOPPED = "stopped"
 MAX_LINE = 256 * 1024
 MAX_WAIT = 20.0
 MAX_TALKING = 16
@@ -151,13 +150,18 @@ class Runner:
         raise Refused("question_unknown")
 
     def _order(self, message: object) -> int:
+        raw = json.dumps(message).encode("utf-8")
         with self._one:  # so that there still is room when the command starts
+            # First: MVD offers an order again when it did not hear that it arrived. Any other
+            # refusal would become its result, while it runs or has one.
+            if self._work.known(self._gate.verified(raw).number):
+                raise Refused("order_repeated")
             if self.stopped():
                 raise Refused("stopped_here")
             if self._work.full():
                 raise Refused("busy")
             try:
-                command = self._gate.decide(json.dumps(message).encode("utf-8"))
+                command = self._gate.decide(raw)
             except Refused as refused:
                 number = refused.number
                 if number is not None and self._work.refuse(number, refused.code):
@@ -182,12 +186,14 @@ class Runner:
         return command.number
 
     def watch(self) -> None:
-        """Forever: a stop on this machine reaches what runs, and old output goes."""
+        """Forever: a stop on this machine reaches what runs, a result the disk did not take is
+        written after all, and old output goes."""
         forgotten = time.monotonic()
         while True:
             time.sleep(1)
             if self.stopped():
                 self._work.stop()
+            self._work.save()
             if time.monotonic() - forgotten >= FORGET_EVERY:
                 forgotten = time.monotonic()
                 with contextlib.suppress(OSError):
@@ -304,7 +310,13 @@ def _serve(args: argparse.Namespace) -> int:
 
 
 def _stop(args: argparse.Namespace) -> int:
-    (args.state / STOPPED).touch(mode=0o600)
+    try:
+        (args.state / STOPPED).touch(mode=0o600)
+    finally:  # also when the disk is full; and the runner may not be there to do it
+        ended = stop_every()
+    if not ended:
+        print(text("runner.stop.left"), file=sys.stderr)
+        return 1
     print(text("runner.stop.done"))
     return 0
 

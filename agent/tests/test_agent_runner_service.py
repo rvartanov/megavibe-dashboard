@@ -68,6 +68,16 @@ class Place:
         return made
 
 
+@pytest.fixture(autouse=True)
+def _no_real_systemctl(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``mvd-agent-runner stop`` asks systemd itself: never that of the machine of the tests."""
+    monkeypatch.setattr(work, "SYSTEMCTL", "/bin/true")
+
+
+def full_disk(_: object) -> None:
+    raise OSError("no space")
+
+
 def command(number: int, *argv: str, seconds: int = 20, account: str = ME) -> Command:
     return Command(number, "director", "test", argv, account, seconds)
 
@@ -199,6 +209,38 @@ def test_a_restart_stops_and_reports_what_ran(place: Place) -> None:
     assert (found["status"], found["code"]) == ("failed", "runner_restarted")
     assert (found["output_size"], found["truncated"]) == (4, False)
     assert "mvd-order-15.service" in (place.tools / "stopped-units").read_text()
+
+
+def test_a_result_the_disk_does_not_take_is_kept_and_written_later(
+    place: Place, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = place.state / "records" / "15.json"
+    place.work.start(command(15, "/bin/sleep", "1"))
+    with monkeypatch.context() as patched:
+        patched.setattr(place.work, "_write", full_disk)
+        (found,) = place.work.results(10)
+        assert (found["status"], found["exit_code"]) == ("done", 0)
+        place.work.save()
+        assert json.loads(path.read_text())["status"] == "running"
+    place.work.save()
+    assert result(place.again())["status"] == "done"  # also after a restart
+    place.work.delivered(15)
+    place.work.save()
+    assert not path.exists()
+
+
+def test_a_start_with_a_full_disk_still_tells_what_ran(
+    place: Place, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for number in (15, 16):
+        record = place.state / "records" / f"{number}.json"
+        record.write_text(json.dumps({"number": number, "status": "running", "at": 1}))
+    with monkeypatch.context() as patched:
+        patched.setattr(Work, "_write", lambda self, record: full_disk(record))
+        again = place.again()
+        assert [result(again)["code"] for _ in range(2)] == ["runner_restarted"] * 2
+    stopped = (place.tools / "stopped-units").read_text().split()
+    assert stopped == ["mvd-order-15.service", "mvd-order-16.service"]
 
 
 def test_a_command_of_before_that_does_not_stop_is_told_as_such(place: Place) -> None:
@@ -356,6 +398,69 @@ def test_a_stop_on_the_machine_itself(running: tuple[Machine, Place, Path]) -> N
     assert "taken" in courier.ask(path, {"do": "order", "message": signed(machine)})
 
 
+def test_a_stop_on_the_machine_ends_the_commands_itself(
+    place: Place, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The runner may be gone, so systemd is asked, and what it says is told."""
+    monkeypatch.setattr(work, "SYSTEMCTL", place.stop)
+    stop = ["--state", str(place.state), "stop"]
+    assert service.main(stop) == 0
+    assert (place.tools / "stopped-units").read_text() == "mvd-orders.slice\n"
+    tool(place.tools / "systemctl", "#!/bin/sh\nexit 1\n")
+    capsys.readouterr()
+    assert service.main(stop) == 1
+    told = capsys.readouterr()
+    assert (told.out, "mvd-orders.slice" in told.err) == ("", True)
+
+
+def test_a_stop_that_cannot_be_kept_still_ends_the_commands(
+    place: Place, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(work, "SYSTEMCTL", place.stop)
+    monkeypatch.setattr(Path, "touch", lambda *_, **__: full_disk(None))
+    assert service.main(["--state", str(place.state), "stop"]) == 1
+    assert (place.tools / "stopped-units").read_text() == "mvd-orders.slice\n"
+
+
+def test_a_command_that_systemd_stopped_is_not_told_as_done(place: Place) -> None:
+    """systemd calls the end of a unit that was asked to stop a success."""
+    place.work.start(command(15, "/bin/sleep", "1"))
+    (place.state / service.STOPPED).touch()
+    found = result(place.work)
+    assert (found["status"], found["exit_code"]) == ("stopped", None)
+
+
+def test_the_commands_end_with_the_service() -> None:
+    unit = Path(__file__).parents[2] / "examples/systemd/mvd-agent-runner.service"
+    line = f"ExecStopPost=-/usr/bin/systemctl stop {work.SLICE}"
+    assert line in unit.read_text(encoding="utf-8").splitlines()
+
+
+def test_an_order_that_comes_again_is_known_also_when_nothing_is_taken(
+    running: tuple[Machine, Place, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Any other refusal would become its result in MVD, while it runs or has one."""
+    machine, place, path = running
+    tool(machine.program, "#!/bin/sh\nsleep 1\n")
+    assert "taken" in courier.ask(path, {"do": "order", "message": signed(machine)})
+    again = {"do": "order", "message": signed_again(machine)}
+    monkeypatch.setattr(work, "MAX_AT_ONCE", 1)
+    assert courier.ask(path, again) == {"refused": "order_repeated"}
+    new = {"do": "order", "message": signed(machine)}
+    assert courier.ask(path, new) == {"refused": "busy"}
+    assert place.work.results(10)  # done, and MVD does not have it yet
+    (place.state / service.STOPPED).touch()
+    assert courier.ask(path, again) == {"refused": "order_repeated"}
+    assert courier.ask(path, new) == {"refused": "stopped_here"}
+    # Only an order that MVD signed for this machine says which number it is.
+    forged = {**again["message"], "signature": "AA"}
+    asked = {"do": "order", "message": forged}
+    assert courier.ask(path, asked) == {"refused": "signature_invalid"}
+    machine.number -= 1
+    other = signed(machine, machine="server-b")
+    assert courier.ask(path, {"do": "order", "message": other}) == {"refused": "other_machine"}
+
+
 def test_what_it_tells_about_the_machine(running: tuple[Machine, Place, Path]) -> None:
     machine, _, path = running
     machine.write("actions.d/broken.toml", "right = 1\n")
@@ -472,9 +577,6 @@ def test_a_refusal_that_cannot_be_kept_is_answered_at_once(
     running: tuple[Machine, Place, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     machine, place, path = running
-
-    def full_disk(_: object) -> None:
-        raise OSError("no space")
 
     monkeypatch.setattr(place.work, "_write", full_disk)
     asked = {"do": "order", "message": signed(machine)}
