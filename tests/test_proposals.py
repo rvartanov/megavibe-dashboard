@@ -415,3 +415,38 @@ def test_without_an_ai_as_concierge_people_hear_of_every_proposal(
     _, token = _agent(core)
     assert _propose(_client(core), token).status_code == 202
     assert _told(core, admin) == {"admin": 1}
+
+
+def test_people_hear_of_what_the_concierge_may_not_decide(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(type(core.push), "ways", lambda *_a, **_k: (True, False))
+    admin, _ = _admin(core)
+    _concierge(core, admin)
+    filler = core.identities.by_name("concierge-ai")
+    assert filler is not None
+    # Its own proposal, over a key of its own without the role.
+    own = core.identities.issue_token(filler.id, "own")[1]
+    assert _propose(_client(core), own).status_code == 202
+    assert _told(core, admin) == {"admin": 1}
+
+
+def test_an_action_that_is_gone_stops_no_other_notice(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(type(core.push), "ways", lambda *_a, **_k: (True, False))
+    admin, _ = _admin(core)
+    agent, token = _agent(core)
+    context = RequestContext("a" * 64, "PUT /made-up", body=b"{}")
+    assert core.proposals.file(agent, "made-up.gone", None, context)
+    assert _propose(_client(core), token).status_code == 202
+    assert _told(core, admin) == {"admin": 1}
+
+
+def test_nobody_hears_of_a_proposal_that_was_decided_meanwhile(core: Core) -> None:
+    admin, _ = _admin(core)
+    _, token = _agent(core)
+    proposal = _propose(_client(core), token).json()["detail"]["proposal"]
+    assert [p.id for p in core.proposals.to_notify([])] == [proposal]
+    core.proposals.decide(proposal, admin, "reject", reason="no")
+    assert core.proposals.notices.claim(proposal) is None

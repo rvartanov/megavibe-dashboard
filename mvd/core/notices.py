@@ -34,12 +34,13 @@ class Notices:
         self._table = table
 
     def claim(self, request_id: str, now: datetime | None = None) -> set[str] | None:
-        """Take one request for a round of notices, unless another round holds it: the ids
-        already told, or None when not taken."""
+        """Take one request for a round of notices, unless another round holds it or it was
+        decided meanwhile: the ids already told, or None when not taken."""
         at = now or datetime.now(UTC)
         with self._store.transaction() as conn:
             changed = conn.execute(
-                f"UPDATE {self._table} SET notice_claimed_at = ? WHERE id = ? AND {UNTOLD}",  # noqa: S608 (constants)
+                f"UPDATE {self._table} SET notice_claimed_at = ? WHERE id = ? AND {UNTOLD}"  # noqa: S608 (constants)
+                " AND status IN ('pending', 'escalated')",
                 (at.isoformat(timespec="seconds"), request_id, cutoff(at)),
             ).rowcount
             if changed != 1:

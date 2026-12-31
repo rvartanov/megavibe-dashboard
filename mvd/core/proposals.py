@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import secrets
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
@@ -203,23 +204,30 @@ class Proposals:
             ).fetchall()
         return [_proposal(r) for r in rows]
 
-    def to_notify(self, *, triaged: bool, now: datetime | None = None) -> list[Proposal]:
+    def to_notify(
+        self, fillers: Iterable[Principal], now: datetime | None = None
+    ) -> list[Proposal]:
         """Open proposals that wait for a person of whom not everybody was told yet, oldest
-        first: what was passed on, what is risky (nobody else can say yes to it), and without an
-        AI in the concierge role (``triaged`` false) every one."""
+        first: what was passed on, what is risky (nobody else can say yes to it), and what none
+        of ``fillers``, who fill the concierge role, may decide on. An action that MVD no longer
+        has is left out: nobody can approve it."""
+        there = [
+            replace(f, assignment=f.assignment or f.id, role=CONCIERGE, roles=(CONCIERGE,))
+            for f in fillers
+        ]
         with self._store.reading() as conn:
             rows = conn.execute(
                 f"SELECT {_COLUMNS} FROM proposal WHERE status IN ('pending', 'escalated')"  # noqa: S608 (constants)
                 f" AND {UNTOLD} ORDER BY created_at",
                 (cutoff(now),),
             ).fetchall()
-        found = [_proposal(r) for r in rows if _live(r[10])]
+        found = [_proposal(r) for r in rows if _live(r[10]) and str(r[4]) in self._actions]
         return [
             p
             for p in found
-            if not triaged
-            or p.status == "escalated"
+            if p.status == "escalated"
             or self._actions.get(p.action).risk is Risk.RISKY
+            or not any(self._may_see(f, p) for f in there)
         ]
 
     # -- deciding ---------------------------------------------------------

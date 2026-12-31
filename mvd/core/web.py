@@ -905,8 +905,8 @@ def notify_approvals(core: Core) -> int:
         deciders = [p for p in people if core.approvals.may_decide(p, request)]
         sent += _tell(core, core.approvals.notices, request, deciders)
     holders = map(core.identities.get, core.wakes.role_holders(CONCIERGE))
-    triaged = any(h is not None and h.active and h.kind is Kind.AGENT for h in holders)
-    for proposal in core.proposals.to_notify(triaged=triaged):
+    ais = [h for h in holders if h is not None and h.active and h.kind is Kind.AGENT]
+    for proposal in core.proposals.to_notify(ais):
         able = [p for p in people if core.proposals.authority(p, proposal) is not None]
         sent += _tell(core, core.proposals.notices, proposal, able)
     return sent
