@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from older import as_before
 
 from mvd.app import build_core, create_app
 from mvd.communication.conversations import CREATE, MANAGE, OVERSEE, READ, WRITE
@@ -170,7 +171,11 @@ def test_the_right_of_a_role_counts_and_ends_with_it(
     _, asks = add(core, admin, "agent-a", READ, WRITE, CREATE)
     assert overseers(start(client, asks, "work")) == ["keeper"]
     assert titles(client, as_role) == {"work"}
-    # As itself it does not hold the right, so the role's membership does not count.
+    # The role adds up with what it is itself, so its own key counts it as well.
+    assert titles(client, own) == {"work"}
+    # A role from before that counts only for the key of that role.
+    as_before(core.store)
+    assert titles(client, as_role) == {"work"}
     assert titles(client, own) == set()
 
 
