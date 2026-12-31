@@ -603,9 +603,10 @@ class Roles:
                 return True
             self._check_giver(by, who, role=True)
             self._check_hands_out(by, role)
-            guard = self._permissions.address_guard(conn)
+            self._permissions.check_wakes(
+                conn, who.id, self._permissions.holder_grants(role.holder)
+            )
             conn.execute("UPDATE assignment SET adds_up = 1 WHERE id = ?", (assignment_id,))
-            guard()
             given.record(conn, assignment_id)
         return True
 

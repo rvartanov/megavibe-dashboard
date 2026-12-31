@@ -568,9 +568,10 @@ class Permissions:
             cut = _decode_excluded(row[5])
             asked = self._check_request(row[1], row[2], row[3])
             self._check_holds(by, asked, row[3], Mode(str(row[4])), cut)
-            guard = self.address_guard(conn)
+            self.check_wakes(
+                conn, str(row[0]), [g for g in self.grants_of(str(row[0])) if g.id == grant_id]
+            )
             conn.execute("UPDATE grant_entry SET adds_up = 1 WHERE id = ?", (grant_id,))
-            guard()
             given.record(conn, grant_id)
         return True
 
@@ -1233,6 +1234,14 @@ class Permissions:
             if self._risky_grants(conn, principal_id):
                 raise AddressError(_names(conn, [principal_id]))
 
+    def check_wakes(
+        self, conn: sqlite3.Connection, principal_id: str, grants: Iterable[Grant | HolderGrant]
+    ) -> None:
+        """Raise when what slept until now is risky and its agent has a secret address.
+        :meth:`address_guard` does not see it: what sleeps is there for it already."""
+        if (principal_id in _addressed(conn)) and any(self.risky(g) for g in grants):
+            raise AddressError(_names(conn, [principal_id]))
+
     def address_guard(self, conn: sqlite3.Connection) -> Callable[[], None]:
         """Call it before a change that gives somebody something, and what it returns after it, in
         the same transaction: that raises when anybody with a secret address has a risky right
@@ -1240,15 +1249,7 @@ class Permissions:
         role was off for a while."""
 
         def now() -> set[tuple[str, str]]:
-            rows = conn.execute(
-                "SELECT DISTINCT principal FROM token WHERE via = 'url' AND revoked_at IS NULL"
-                " AND (expires_at IS NULL OR expires_at > ?)"
-                # The address of a role that was ended for good never works again.
-                " AND NOT EXISTS (SELECT 1 FROM assignment a WHERE a.id = token.assignment"
-                " AND a.ended_at IS NOT NULL)",
-                (utc_now(),),
-            ).fetchall()
-            return {(str(r[0]), g) for r in rows for g in self._risky_grants(conn, str(r[0]))}
+            return {(who, g) for who in _addressed(conn) for g in self._risky_grants(conn, who)}
 
         before = now()
 
@@ -1331,6 +1332,19 @@ def _mode(
         # On a person's instruction, a risky change still waits for that person.
         return Mode.APPROVE
     return found
+
+
+def _addressed(conn: sqlite3.Connection) -> set[str]:
+    """Who has a secret address that works."""
+    rows = conn.execute(
+        "SELECT DISTINCT principal FROM token WHERE via = 'url' AND revoked_at IS NULL"
+        " AND (expires_at IS NULL OR expires_at > ?)"
+        # The address of a role that was ended for good never works again.
+        " AND NOT EXISTS (SELECT 1 FROM assignment a WHERE a.id = token.assignment"
+        " AND a.ended_at IS NOT NULL)",
+        (utc_now(),),
+    ).fetchall()
+    return {str(r[0]) for r in rows}
 
 
 def _names(conn: sqlite3.Connection, ids: Iterable[str]) -> list[str]:

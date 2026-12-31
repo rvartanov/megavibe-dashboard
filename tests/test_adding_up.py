@@ -368,8 +368,12 @@ def test_a_risky_right_that_sleeps_stays_asleep_beside_a_secret_address(
     role = _role(core, admin, "keeps-the-wiki", WIKI)
     agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
     grant = core.permissions.grant(agent, by=admin, pattern=RISKY)
+    risky = _role(core, admin, "does-risky-things", RISKY)
+    given = core.roles.assign(risky.id, by=admin, principal=agent)
     as_before(core.store)
     with core.store.transaction() as conn:  # an address from before the two were kept apart
         conn.execute("UPDATE token SET via = 'url' WHERE principal = ?", (agent.id,))
     with pytest.raises(GrantError, match="secret address"):
         core.permissions.count(grant.id, by=admin)
+    with pytest.raises(GrantError, match="secret address"):
+        core.roles.count(given.id, by=admin)
