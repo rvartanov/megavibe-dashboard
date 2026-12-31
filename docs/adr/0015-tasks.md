@@ -34,8 +34,8 @@ list in MVD. The risk is a fifth place that copies the other four.
    on (a principal or a short text). A board shows these four as its columns; a board may
    rename a column's label, never add or remove one, so every agent, tool and import speaks
    the same four words.
-3. **The owner is one principal**: a person, an agent entity, a role (`role:director`) or a
-   group (ADR 0003), or nobody ("unowned"). A role as owner means "whoever fills it"; a new
+3. **The owner is one principal**: a person, an agent entity, a role (`role:director`,
+   ADR 0003), or nobody ("unowned"). A role as owner means "whoever fills it"; a new
    entity on that role finds the task without a hand-over. The owner must be able to read the
    board; MVD refuses an owner who cannot (a conversation task is the exception, decision 12).
    An owner who loses that right later stays on the task, marked "cannot read this board".
@@ -132,7 +132,7 @@ list in MVD. The risk is a fifth place that copies the other four.
 16. **One API for everyone**: REST under `/api/tasks/` and these MCP tools, each checked
     per action:
     - `task_list(board?, owner? = "me", status?, label?, due_before?, query?)`: "me" includes
-      my roles and groups;
+      my roles;
     - `task_get(id)`: the task, its comments and the last 20 versions;
     - `task_create(title, board? = "estate", text?, owner?, due?, priority?, labels?, links?)`;
     - `task_update(id, version, fields...)`: refused with the current task when `version` is
@@ -146,14 +146,14 @@ list in MVD. The risk is a fifth place that copies the other four.
 17. **Assignment wakes or pings the new owner**, once per change, never for one's own change:
     an agent entity through core wake (ADR 0009 decision 5), a role through `wake_role` and a
     push to each person filling it, a person through core push (ADR 0014) within its limits
-    and quiet hours; a group gets no ping (its members see it under "Mine"). A due date sends
+    and quiet hours. A due date sends
     one ping to the owner at 08:00 on that day. The ping says only "task T-42 for you" with a
     link; the text is shown after sign-in.
 
 ### F. The page
 
-18. **Nav "Tasks" in the AI group.** By default, on phone width: **Mine** (owned by me, my
-    roles and my groups), overdue and due first, then by status; each row a status icon with
+18. **Nav "Tasks" in the AI group.** By default, on phone width: **Mine** (owned by me or my
+    roles), overdue and due first, then by status; each row a status icon with
     its accessible name, title, due date, owner. One "Add task" button opens a sheet with only
     the title; owner, due date, board and the rest sit behind "More". A switch shows **Board**
     (the four columns; on phone one column at a time with the column names as tabs) and

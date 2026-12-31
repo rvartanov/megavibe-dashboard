@@ -318,8 +318,8 @@ def test_mvd_does_not_take_over_a_removed_agent(core: Core, filled: bool) -> Non
         assert role is not None
         with core.store.transaction() as conn:
             conn.execute(
-                "INSERT INTO assignment (id, role, principal, grp, created_by, created_at)"
-                " VALUES ('a_old', ?, ?, NULL, ?, ?)",
+                "INSERT INTO assignment (id, role, principal, created_by, created_at)"
+                " VALUES ('a_old', ?, ?, ?, ?)",
                 (role.id, old.id, admin.actor, utc_now()),
             )
     core.identities.set_active(old.id, False)

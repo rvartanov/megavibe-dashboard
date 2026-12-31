@@ -907,6 +907,8 @@ def test_a_version_of_when_a_group_owned_the_task_is_shown_and_not_put_back(
     a.add(owner="me")
     a("PATCH", "/tasks/T-1", version=1, owner=None)
     with core.store.transaction() as conn:
+        # A version never changes: only a made-up old one, here.
+        conn.execute("DROP TRIGGER task_version_no_update")
         done = conn.execute(
             "UPDATE task_version SET snapshot = json_set(snapshot, '$.owner_kind', 'group',"
             " '$.owner', 'grp_a') WHERE version = 1"

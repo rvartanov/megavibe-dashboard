@@ -36,7 +36,7 @@ takenlijst in MVD. Het risico is een vijfde plek die de andere vier naspeelt.
    een bord mag het label van een kolom hernoemen, nooit een kolom toevoegen of weghalen, zodat
    elke agent, tool en import dezelfde vier woorden spreekt.
 3. **De eigenaar is één principal**: een persoon, een agent-entiteit, een rol
-   (`role:director`) of een groep (ADR 0003), of niemand ("zonder eigenaar"). Een rol als
+   (`role:director`, ADR 0003), of niemand ("zonder eigenaar"). Een rol als
    eigenaar betekent "wie hem vervult"; een nieuwe entiteit op die rol vindt de taak zonder
    overdracht. De eigenaar moet het bord kunnen lezen; MVD weigert een eigenaar die dat niet kan
    (een gesprekstaak is de uitzondering, besluit 12). Een eigenaar die dat recht later verliest,
@@ -141,7 +141,7 @@ takenlijst in MVD. Het risico is een vijfde plek die de andere vier naspeelt.
 16. **Eén API voor iedereen**: REST onder `/api/tasks/` en deze MCP-tools, elk
     gecontroleerd per actie:
     - `task_list(board?, owner? = "me", status?, label?, due_before?, query?)`: "me" omvat
-      mijn rollen en groepen;
+      mijn rollen;
     - `task_get(id)`: de taak, de opmerkingen en de laatste 20 versies;
     - `task_create(title, board? = "estate", text?, owner?, due?, priority?, labels?, links?)`;
     - `task_update(id, version, fields...)`: geweigerd met de huidige taak als `version` oud
@@ -155,14 +155,13 @@ takenlijst in MVD. Het risico is een vijfde plek die de andere vier naspeelt.
 17. **Toewijzen wekt of pingt de nieuwe eigenaar**, één keer per wijziging, nooit voor een
     eigen wijziging: een agent-entiteit via wekken in de kern (ADR 0009 besluit 5), een rol via
     `wake_role` en een push aan elke persoon die hem vervult, een persoon via push in de kern
-    (ADR 0014) binnen de grenzen en stille uren daarvan; een groep krijgt geen ping (de leden
-    zien hem onder "Van mij"). Een einddatum stuurt de eigenaar op die dag om 08:00 één ping.
+    (ADR 0014) binnen de grenzen en stille uren daarvan. Een einddatum stuurt de eigenaar op die dag om 08:00 één ping.
     De ping zegt alleen "taak T-42 voor jou" met een link; de tekst verschijnt na het inloggen.
 
 ### F. De pagina
 
-18. **Menu-item "Taken" in de AI-groep.** Standaard, op telefoonbreedte: **Van mij** (van mij,
-    mijn rollen en mijn groepen), te laat en vandaag eerst, dan op status; elke regel een
+18. **Menu-item "Taken" in de AI-groep.** Standaard, op telefoonbreedte: **Van mij** (van mij
+    of mijn rollen), te laat en vandaag eerst, dan op status; elke regel een
     statuspictogram met toegankelijke naam, titel, einddatum, eigenaar. Eén knop "Taak
     toevoegen" opent een paneel met alleen de titel; eigenaar, einddatum, bord en de rest zitten
     achter "Meer". Een schakelaar toont **Bord** (de vier kolommen; op de telefoon één kolom
