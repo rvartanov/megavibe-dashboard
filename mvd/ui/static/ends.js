@@ -28,6 +28,7 @@ export function bindDates(root) {
 export function endOf(data, name = "end") {
   const days = Number(data.get(`${name}_unused`));
   const unused = days ? { unused_days: days } : {};
+  if (data.get(name) === "") return { ends_at: "" }; // nothing chosen: refused, never "no end"
   if (data.get(name) !== "date") return { ...Object.fromEntries(CHOICES)[data.get(name)], ...unused };
   return { ends_at: new Date(`${data.get(`${name}_date`)}T23:59:59`).toISOString(), ...unused };
 }

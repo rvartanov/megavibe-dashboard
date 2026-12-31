@@ -23,7 +23,7 @@ again with a note, unless a newer one about the same is open.
 | `system.orders_not_compared` | `machine:<name>` | `system.orders.not_compared` (no comparison for two days after an order ran) | `system.orders.compared` |
 | `system.inventory` | `machine:<name>` | `system.inventory.new` (a service, timer, container or open port that was not there before) | `system.inventory.settled` (marked as expected, or gone) |
 | `system.certificate` | `host:<name>@<machine>` | `system.certificate.expiring` (the last 14 days, or the last sixth of its lifetime when that is shorter) | `system.certificate.renewed` |
-| `core.token` | `agent:machine.<name>` | `core.token.ending` (the last token of a machine's agent runs out within 7 days, so it did not renew itself) | `core.token.renewed` |
+| `core.token` | `agent:machine.<name>` | `core.token.ending` (the last token of a machine's agent runs out within 7 days: enrol the machine again) | `core.token.renewed` |
 | `core.ending` | `agent:<name>` or `person:<name>` | `core.access.ending` (a key, sign-in, role or single right stops within a week, or within a day when it lasts less than two weeks) | `core.access.checked` without it (extended, used, replaced or ended) |
 | `docs.date` | `register:<name>.<key>.<field>` | `docs.date.due` (a due date in a register is 30, 7 or 1 days away, or the days in its `warn_days`) | `docs.dates.checked` without it (the date moved, the entry retired) |
 | `security.vault_reads` | `agent:<name>` or `person:<name>` | `security.vault.reads_unusual` (a credential reaches the read limit, reads far more secrets than before, or makes many vault tokens) | by hand |

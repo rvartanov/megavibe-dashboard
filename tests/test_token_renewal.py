@@ -98,7 +98,7 @@ def test_an_agent_renews_its_own_token_near_the_end(core: Core, client: TestClie
     info = client.get("/api/core/token", headers=_bearer(old))
     assert info.status_code == 200
     assert info.json()["id"] == token_id
-    assert info.json()["renewable_from"] is None  # only a machine's end moves by it
+    assert info.json()["renewable_from"] is None  # no renewal moves an end
     renewed = client.post("/api/core/token/rotate", headers=_bearer(old))
     assert renewed.status_code == 201
     body = renewed.json()

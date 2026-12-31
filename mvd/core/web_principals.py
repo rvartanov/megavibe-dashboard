@@ -360,7 +360,7 @@ def routes(api: APIRouter, core: Core) -> None:
     ) -> dict[str, str]:
         """A new key in the place of one without a role (ADR 0028 decision 8): the same agent
         and reach, shown once. By the rule for issuing one: an agent with no more rights than
-        you. The key of a role is renewed at that role, and a machine renews its own."""
+        you. The key of a role is renewed at that role, and a machine is enrolled again."""
         owner = core.identities.token_owner(token_id) or "unknown"
         scope = f"principal:{owner}"
         person_strong(request, who, ISSUE, scope)

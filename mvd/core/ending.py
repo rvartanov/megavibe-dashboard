@@ -1,7 +1,7 @@
 """What stops soon, for the one notice beforehand (ADR 0028 decision 30): ways in, roles and single
 rights. A week before; a day before when it lasts less than two weeks; nothing for what lasts a
-day or less. A machine is told of by itself (``Identities.agent_token_ends``): it renews its own
-key, so for one that comes near its end something is wrong. Nor is a person told of what MVD made
+day or less. A machine is told of by itself (``Identities.agent_token_ends``): its key does not
+renew itself, so it is enrolled again. Nor is a person told of what MVD made
 for their own sign-in (a passkey, password or link): they simply sign in again."""
 
 from __future__ import annotations

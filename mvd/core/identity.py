@@ -899,7 +899,7 @@ class Identities:
         The new token keeps everything that decides what the old one could do: its
         principal, restriction, assignment and how it is presented, and its label. It lasts
         ``days``. Without that it keeps the end of the old one (ADR 0028 decision 29), or an end
-        would mean nothing; a machine's lasts as long again. The old token stops
+        would mean nothing. The old token stops
         after ``grace`` (zero stops it now), so an agent can switch over without a gap. A
         revoked or expired token, a blocked principal or an ended assignment renews nothing,
         and neither does one that was replaced before: it may have leaked. One transaction:
