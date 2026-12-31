@@ -12,9 +12,9 @@ tools below:
   revision (``system.dns.read``).
 - ``dns_change_preview``: what a change does to the zone now, with a ``plan_id``
   (``system.dns.manage``; a public change also needs ``system.dns.publish``).
-- ``dns_change_apply``: the previewed change, written, read back and audited. The rights, the
-  approval and the revision are settled first in one transaction, then the provider is asked
-  with none open, then the outcome is recorded. A public change
+- ``dns_change_apply``: the previewed change, written, read back and audited. The zone is read
+  once more, the rights, the approval and the revision are settled in one transaction, then the
+  provider is asked with none open, then the outcome is recorded. A public change
   is recorded under ``system.dns.publish`` with the stricter mode of both actions (a risky
   action: it waits for a person's approval) and must be acknowledged
   (``acknowledge_public``). Audit entries carry counts and the revision, never names or
@@ -23,21 +23,25 @@ tools below:
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from typing import Any
 
 from fastapi import APIRouter
 
-from mvd.core.context import Core
+from mvd.core.context import Core, Forbidden
 from mvd.core.identity import Principal
+from mvd.core.mcp import credential_still_valid
 from mvd.core.permissions import Mode, strictest
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, perform
 from mvd.system import actions
 from mvd.system.dns import Dns, SharedDns
-from mvd.system.dns_changes import TTLS, TYPES, Change, DnsChanges, change_from
+from mvd.system.dns_changes import TTLS, TYPES, Change, DnsChanges, Done, Plan, change_from
 from mvd.system.errors import StateError
+
+log = logging.getLogger(__name__)
 
 Errors = Callable[[], AbstractContextManager[None]]
 
@@ -95,6 +99,21 @@ def _parsed(args: Mapping[str, Any]) -> tuple[Change, int]:
     return change_from(values), revision
 
 
+def _still_has_access(core: Core, who: Principal) -> bool:
+    """Whether the caller's credential still signs in, and everyone it acts for or within is
+    still active. An agent that carries out a person's instruction (``via``) is the one that
+    signed in, or the role in ``within``."""
+    if not credential_still_valid():
+        return False
+    asked: Principal | None = who
+    while asked is not None:
+        found = core.identities.get(asked.id)
+        if found is None or not found.active:
+            return False
+        asked = asked.within
+    return True
+
+
 def tools(core: Core, errors: Errors, shared: SharedDns) -> list[Tool]:
     def refuse_unless(who: Principal, action: str) -> None:
         if not core.permissions.allowed(who, action):
@@ -134,18 +153,29 @@ def tools(core: Core, errors: Errors, shared: SharedDns) -> list[Tool]:
             flow = _changes(core, reader)
             change, revision = _parsed(args)
             with flow.lock():
-                return _applied(who, args, reader, flow, change, revision, plan_id)
+                action, plan = _claimed(who, args, flow, change, revision, plan_id)
+                done = _carried_out(who, action, flow, change, plan)
+            # After the lock: it waits for a read of the zones that is still going.
+            reader.forget()
+            if done is None or done.unknown:
+                raise StateError("dns_outcome_unknown")
+            if not done.result["complete"]:
+                raise StateError("dns_apply_incomplete")
+            return done.result
 
-    def _applied(
+    def _claimed(
         who: Principal,
         args: Mapping[str, Any],
-        reader: Dns,
         flow: DnsChanges,
         change: Change,
         revision: int,
         plan_id: str,
-    ) -> dict[str, Any]:
-        found = flow.plan(change, revision)
+    ) -> tuple[str, Plan]:
+        """Step 1: settle everything about the change before the provider is asked to make it.
+        Whatever this raises, nothing was changed and the approval still counts."""
+        # The last thing before the claim, so that the zone is as fresh as it can be.
+        plan = flow.planned(change, revision)
+        found = plan.shown
         action, floor = actions.DNS_MANAGE, Mode.FREE
         if found["public"]:
             if args.get("acknowledge_public") is not True:
@@ -158,13 +188,20 @@ def tools(core: Core, errors: Errors, shared: SharedDns) -> list[Tool]:
             floor = strictest([m for m in modes if m is not None])
         if found["plan_id"] != plan_id:  # before an approval is asked or used for it
             raise StateError("dns_plan_changed", "the zone changed since the preview")
-        # Step 1, one transaction: the rights, the approval (used up), the revision (taken) and
-        # the audit entry. A crash after this leaves "started" without an outcome.
+
+        def claim() -> None:
+            # Reading the zone took time, and ``who`` is from before it.
+            if not _still_has_access(core, who):
+                raise Forbidden(action, None)
+            flow.claim(revision)
+
+        # One transaction: the rights, the approval (used up), the revision (taken) and the
+        # audit entry. A crash after this leaves "started" without an outcome.
         perform(
             core,
             who,
             action,
-            lambda: flow.claim(revision),
+            claim,
             at_least=floor,
             detail=(
                 f"dns revision={revision} add={len(found['add'])}"
@@ -172,11 +209,18 @@ def tools(core: Core, errors: Errors, shared: SharedDns) -> list[Tool]:
                 f" forget={len(found['forget'])} started"
             ),
         )
-        target = f"system dns revision={revision + 1}"
+        return action, plan
+
+    def _carried_out(
+        who: Principal, action: str, flow: DnsChanges, change: Change, plan: Plan
+    ) -> Done | None:
+        """Steps 2 and 3: the change at the provider and its record; None when MVD failed on
+        the way, so that nobody can say what came of it."""
+        target = f"system dns revision={plan.shown['revision'] + 1}"
         try:
-            # Step 2, outside any transaction: the provider, which may take long.
-            done = flow.carry_out(change, revision, plan_id)
-            # Step 3, one transaction: the result with its audit entry. No second check of the
+            # Outside any transaction: the provider may take long.
+            done = flow.carry_out(change, plan)
+            # One transaction: the result with its audit entry. No second check of the
             # rights: what happened is recorded, also when a right was withdrawn meanwhile.
             with core.store.unit():
                 flow.record(change, done, who.actor)
@@ -187,19 +231,14 @@ def tools(core: Core, errors: Errors, shared: SharedDns) -> list[Tool]:
                     f"{target} complete={complete}".lower() + (" unknown" if done.unknown else ""),
                     "ok" if complete else "failed",
                 )
-        except StateError as exc:  # before anything was written
-            core.audit.append(who.actor, action, f"{target} {exc.code}", "failed")
-            raise
-        except Exception:
+            return done
+        except Exception as exc:  # noqa: BLE001 (the change may be made: the caller has to know)
+            log.error("a DNS change was not finished: %s", type(exc).__name__)
+        try:
             core.audit.append(who.actor, action, f"{target} unknown", "failed")
-            raise
-        finally:
-            reader.forget()
-        if done.unknown:
-            raise StateError("dns_outcome_unknown")
-        if not done.result["complete"]:
-            raise StateError("dns_apply_incomplete")
-        return done.result
+        except Exception as exc:  # noqa: BLE001 (it can fail for the same reason)
+            log.error("the unknown DNS change could not be audited: %s", type(exc).__name__)
+        return None
 
     return [
         Tool(

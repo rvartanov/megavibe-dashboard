@@ -21,16 +21,16 @@ overview and the Concierge's change tools.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import errno
-import http.client
 import ipaddress
 import json
 import os
 import secrets
+import ssl
 import threading
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import httpx
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
@@ -55,7 +56,8 @@ ZONES = "system.dns.zones"
 KEY = "system.dns.transip_key"
 TOKEN_SECONDS = 30 * 60
 CACHE_SECONDS = 60
-TIMEOUT = 10.0
+TIMEOUT = 10.0  # for one step: connecting, or the next piece of an answer
+DEADLINE = 30.0  # for one request in all
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 MAX_ZONES = 100
 MAX_KEY_BYTES = 64 * 1024
@@ -78,25 +80,43 @@ PRIVATE = tuple(
 Fetch = Callable[[urllib.request.Request], bytes]
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
-        return None
-
-
-_OPENER = urllib.request.build_opener(_NoRedirect)
-
-
 def _fetch(request: urllib.request.Request) -> bytes:
+    """The body of a successful answer; a redirect is not followed. It takes at most
+    :data:`DEADLINE` seconds: a limit per read alone would let a provider that drips its answer
+    hold a change, and everybody who reads DNS, for ever. When the time is up the connection is
+    closed, so nothing is sent afterwards. Not for a thread that runs an event loop."""
+
+    async def ask() -> bytes:
+        async with (
+            asyncio.timeout(DEADLINE),
+            httpx.AsyncClient(
+                timeout=TIMEOUT, follow_redirects=False, verify=ssl.create_default_context()
+            ) as client,
+            client.stream(
+                request.get_method(),
+                request.full_url,
+                headers={"Accept-Encoding": "identity", **dict(request.header_items())},
+                content=request.data if isinstance(request.data, bytes) else None,
+            ) as answer,
+        ):
+            if not answer.is_success:
+                raise StateError("dns_unavailable", f"provider answered {answer.status_code}")
+            body = bytearray()
+            async for piece in answer.aiter_bytes():
+                body += piece
+                if len(body) > MAX_RESPONSE_BYTES:
+                    raise StateError("dns_unavailable", "answer too large")
+            return bytes(body)
+
+    # Its own loop, not asyncio.run: that waits for a name lookup that is still busy.
+    loop = asyncio.new_event_loop()
     try:
-        with _OPENER.open(request, timeout=TIMEOUT) as answer:
-            body: bytes = answer.read(MAX_RESPONSE_BYTES + 1)
-    except urllib.error.HTTPError as error:
-        raise StateError("dns_unavailable", f"provider answered {error.code}") from None
-    except (OSError, ValueError, http.client.HTTPException) as error:
+        return loop.run_until_complete(ask())
+    except (OSError, ValueError, httpx.HTTPError, httpx.InvalidURL) as error:
         raise StateError("dns_unavailable", type(error).__name__) from None
-    if len(body) > MAX_RESPONSE_BYTES:
-        raise StateError("dns_unavailable", "answer too large")
-    return body
+    finally:
+        loop.run_until_complete(loop.shutdown_asyncgens())  # an answer left halfway
+        loop.close()
 
 
 def reach(kind: str, content: str) -> str:

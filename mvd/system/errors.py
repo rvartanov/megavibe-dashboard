@@ -119,7 +119,10 @@ MESSAGES = {
         "The change did not fully reach the provider. What did happen is recorded."
     ),
     "dns_outcome_unknown": (
-        "The provider did not confirm the change, so it may or may not be made. Read DNS again."
+        "The change could not be confirmed, so it may or may not be made. Read DNS again."
+    ),
+    "dns_lock_unusable": (
+        "The lock file for DNS changes is not a private file of the server. Nothing was changed."
     ),
     "dns_not_configured": "No DNS provider is set up.",
 }

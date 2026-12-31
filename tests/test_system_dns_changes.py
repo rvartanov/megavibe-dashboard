@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import sqlite3
 import threading
 import urllib.request
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -22,12 +24,13 @@ from mvd.app import build_core, create_app
 from mvd.concierge import runner
 from mvd.concierge.ai import PROVIDER
 from mvd.concierge.threads import ASK, THREAD_READ, THREAD_REPLY, Threads
-from mvd.core import aiport
+from mvd.core import aiport, mcp
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.mcp import run_tool, tools_of
 from mvd.core.permissions import Mode
 from mvd.system import dns
+from mvd.system.dns_changes import LOCK_FILE, DnsChanges
 from mvd.system.errors import StateError
 from mvd.system.web import STATUS
 
@@ -55,6 +58,7 @@ class Provider:
         self.before_write: Callable[[], None] = lambda: None
         self.after_write: Callable[[], None] = lambda: None
         self.on_read: Callable[[], None] = lambda: None
+        self.on_write_token: Callable[[], None] = lambda: None
 
     def __call__(self, request: urllib.request.Request) -> bytes:
         path = request.full_url.removeprefix(dns.API)
@@ -65,6 +69,8 @@ class Provider:
             KEY.public_key().verify(signature, body, padding.PKCS1v15(), hashes.SHA512())
             token = f"tok-{len(self.tokens)}"
             self.tokens[token] = json.loads(body)["read_only"]
+            if not self.tokens[token]:
+                self.on_write_token()
             return json.dumps({"token": token}).encode()
         token = (request.get_header("Authorization") or "").removeprefix("Bearer ")
         assert token in self.tokens
@@ -90,6 +96,8 @@ class Provider:
                 raise StateError("dns_unavailable", "provider answered 406: a CNAME is alone")
             self.zones[zone].append(entry)
         elif method == "DELETE":
+            if entry not in self.zones[zone]:
+                raise StateError("dns_unavailable", "provider answered 404")
             self.zones[zone].remove(entry)
         self.after_write()
         return b""
@@ -597,7 +605,7 @@ def test_a_slow_provider_holds_up_no_other_write(
     provider.before_write, provider.on_read = slow("write"), slow("read")
     done = call(auth, "dns_change_apply", {**add(PRIVATE), "plan_id": plan["plan_id"]})
     assert done.status_code == 200, done.text
-    assert free == ["read", "read", "write", "read"]
+    assert free == ["read", "write", "read"]
     assert lines(core) == [
         ("system dns revision=0 add=1 remove=0 take-over=0 forget=0 started", "ok"),
         ("system dns revision=1 complete=true", "ok"),
@@ -679,24 +687,168 @@ def test_a_crash_between_the_claim_and_the_result_is_never_repeated(
     assert len(provider.writes) == 1
 
 
-def test_a_zone_that_moves_after_the_claim_is_not_written(
+def test_a_record_changed_by_hand_after_the_claim_is_left_alone(
     world: tuple[Core, TestClient, Provider],
+) -> None:
+    """The zone is read once, just before the claim. What moves after it is not noticed
+    beforehand, but MVD only removes exactly what it read."""
+    core, client, provider = world
+    auth = operator(core)
+    assert change(client, auth, add(PRIVATE)).status_code == 200
+    body = {"action": "remove", "zone": ZONE, "old": PRIVATE, "revision": 1}
+    plan = call(auth, "dns_change_preview", body).json()
+    reads: list[int] = []
+    provider.on_read = lambda: reads.append(len(provider.writes))
+
+    def by_hand() -> None:
+        assert reads == [1]
+        for entry in provider.zones[ZONE]:
+            if entry["name"] == "app":
+                entry["content"] = "100.64.0.77"
+
+    provider.on_write_token = by_hand
+    answer = call(auth, "dns_change_apply", {**body, "plan_id": plan["plan_id"]})
+    # What MVD read is gone, so it stops managing it; what the person made stays.
+    assert answer.status_code == 200, answer.text
+    assert [e["content"] for e in provider.zones[ZONE] if e["name"] == "app"] == ["100.64.0.77"]
+
+
+def test_a_provider_that_fails_before_the_claim_costs_no_approval(
+    world: tuple[Core, TestClient, Provider],
+) -> None:
+    core, _, provider = world
+    auth, body, approval = approved(core, provider)
+    reads: list[int] = []
+
+    def hiccup() -> None:
+        reads.append(1)
+        if len(reads) == 1:
+            raise StateError("dns_unavailable", "TimeoutError")
+
+    provider.on_read = hiccup
+    assert call(auth, "dns_change_apply", body).json()["detail"]["code"] == "dns_unavailable"
+    assert status(core, approval) == "approved"
+    assert call(auth, "dns_change_apply", body).status_code == 200
+    assert len(reads) == 3  # the hiccup, the zone before the claim and the read-back
+
+
+@pytest.mark.parametrize("ends", ["account", "credential", "within"])
+def test_access_that_ends_while_the_zone_is_read_writes_nothing(
+    world: tuple[Core, TestClient, Provider], ends: str
+) -> None:
+    core, _, provider = world
+    auth, body, approval = approved(core, provider)
+    outer = operator(core, "outer", "system.dns.publish").principal
+    if ends == "within":
+        auth.principal = replace(auth.principal, within=outer)
+    signs_in = [True]
+
+    def end() -> None:
+        if ends == "credential":
+            signs_in[0] = False
+        else:
+            core.identities.set_active((outer if ends == "within" else auth.principal).id, False)
+
+    provider.on_read = end
+    reset = mcp._still_valid.set(lambda: signs_in[0])
+    try:
+        answer = call(auth, "dns_change_apply", body)
+    finally:
+        mcp._still_valid.reset(reset)
+    assert answer.status_code == 403, answer.text
+    assert provider.writes == []
+    assert status(core, approval) == "approved"
+    assert lines(core, "system.dns.publish")[-1][1] == "denied"
+    assert DnsChanges(core.store, dns.TransIP(dns.Settings("a", None))).revision() == 0
+
+
+@pytest.mark.parametrize("audit_fails", [False, True])
+def test_a_result_that_cannot_be_recorded_is_called_unknown(
+    world: tuple[Core, TestClient, Provider],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    audit_fails: bool,
 ) -> None:
     core, _, provider = world
     auth = operator(core)
     plan = call(auth, "dns_change_preview", add(PRIVATE)).json()
-    reads: list[int] = []
 
-    def moves() -> None:
-        reads.append(1)
-        if len(reads) == 2:
-            provider.zones[ZONE].append({"name": "x", "expire": 300, "type": "TXT", "content": "v"})
+    def full(*_: object, **__: object) -> None:
+        raise sqlite3.OperationalError("disk full near 100.64.0.9")
 
-    provider.on_read = moves
-    answer = call(auth, "dns_change_apply", {**add(PRIVATE), "plan_id": plan["plan_id"]})
-    assert answer.json()["detail"]["code"] == "dns_plan_changed"
+    def record(*_: object) -> None:
+        if audit_fails:
+            monkeypatch.setattr(core.audit, "append", full)
+        full()
+
+    monkeypatch.setattr(DnsChanges, "record", record)
+    with caplog.at_level(logging.ERROR):
+        answer = call(auth, "dns_change_apply", {**add(PRIVATE), "plan_id": plan["plan_id"]})
+    assert len(provider.writes) == 1
+    assert answer.status_code == 502
+    assert answer.json()["detail"]["code"] == "dns_outcome_unknown"
+    assert "OperationalError" in caplog.text
+    assert "100.64.0.9" not in caplog.text  # only the type of the error
+    last = lines(core)[-1]
+    if audit_fails:
+        assert "started" in last[0]
+    else:
+        assert last == ("system dns revision=1 unknown", "failed")
+
+
+def test_a_read_of_the_zones_does_not_keep_the_lock(
+    world: tuple[Core, TestClient, Provider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, client, _ = world
+    auth = operator(core)
+    free: list[bool] = []
+
+    def forget(self: dns.Dns) -> None:
+        # It waits for a read that is still going; another change can start meanwhile.
+        assert self.client is not None
+        with DnsChanges(core.store, self.client).lock():
+            free.append(True)
+
+    monkeypatch.setattr(dns.Dns, "forget", forget)
+    assert change(client, auth, add(PRIVATE)).status_code == 200
+    assert free == [True]
+
+
+@pytest.mark.parametrize("wrong", ["mode", "symlink"])
+def test_a_lock_file_that_is_not_private_is_named(
+    world: tuple[Core, TestClient, Provider], tmp_path: Path, wrong: str
+) -> None:
+    core, client, provider = world
+    auth = operator(core)
+    path = core.store.path.parent / LOCK_FILE
+    if wrong == "mode":
+        path.touch()
+        path.chmod(0o644)
+    else:
+        (tmp_path / "elsewhere").touch(0o600)
+        path.symlink_to(tmp_path / "elsewhere")
+    answer = change(client, auth, add(PRIVATE))
+    assert answer.status_code == 503
+    assert answer.json()["detail"]["code"] == "dns_lock_unusable"
     assert provider.writes == []
-    assert lines(core)[-1] == ("system dns revision=1 dns_plan_changed", "failed")
+
+
+def test_a_change_the_read_back_shows_is_complete_though_its_answer_was_lost(
+    world: tuple[Core, TestClient, Provider],
+) -> None:
+    core, client, provider = world
+    auth = operator(core)
+
+    def lost() -> None:
+        raise StateError("dns_unavailable", "TimeoutError")
+
+    provider.after_write = lost
+    answer = change(client, auth, add(PRIVATE))
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["complete"] is True
+    assert lines(core)[-1] == ("system dns revision=1 complete=true", "ok")
+    managed = client.get("/api/system/dns/managed", headers=auth).json()
+    assert managed["zones"][ZONE][0]["name"] == "app"
 
 
 def test_an_outcome_nobody_confirmed_is_called_unknown(
