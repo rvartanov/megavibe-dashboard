@@ -98,6 +98,8 @@ def test_the_list_says_when_someone_was_last_seen_and_which_roles_they_fill(
             "assignment": assignment.id,
             "group": None,
             "ends_at": None,
+            "unused_days": None,
+            "last_end": None,
         }
     ]
     client.get("/api/core/me", headers={"Authorization": f"Bearer {token}"})

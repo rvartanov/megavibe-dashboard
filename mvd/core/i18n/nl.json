@@ -929,7 +929,7 @@
   "cli.system.status.line": "{runtime} Revisie {revision}, {routes} routes.",
   "cli.system.status.ok": "Wijzigen staat niet stil.",
   "cli.system.status.paused": "Wijzigen staat stil: {reason}.",
-  "cli.system.watch.done": "{machines} machines bekeken: {silent} stil, {expiring} certificaten verlopen binnenkort, {tokens_ending} agent-tokens verlopen binnen een week, {orders_lost} opdrachten aan machines kwamen nooit terug, {dates} registerdatums komen eraan. Machines waarvan het logboek twee dagen niet is vergeleken: {orders_not_compared}.",
+  "cli.system.watch.done": "{machines} machines bekeken: {silent} stil, {expiring} certificaten verlopen binnenkort, {tokens_ending} agent-tokens verlopen binnen een week, {ending} andere sleutels, rollen of rechten eindigen binnenkort, {orders_lost} opdrachten aan machines kwamen nooit terug, {dates} registerdatums komen eraan. Machines waarvan het logboek twee dagen niet is vergeleken: {orders_not_compared}.",
   "cli.tasks.error": "De import van taken is niet uitgevoerd: {reason}",
   "cli.tasks.import_dry_run": "Proefronde: {messages} taken uit gesprekken ({open} open) en {waiting} open regels van het register waiting zouden taken worden; {skipped} hebben al een taak. Er is niets geschreven; voeg --apply toe om te importeren.",
   "cli.tasks.imported": "Taken gemaakt van {messages} taken uit gesprekken ({open} open) en {waiting} open regels van het register waiting; {skipped} hadden al een taak.",

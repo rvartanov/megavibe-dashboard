@@ -929,7 +929,7 @@
   "cli.system.status.line": "{runtime} Revision {revision}, {routes} routes.",
   "cli.system.status.ok": "Changes are not paused.",
   "cli.system.status.paused": "Changes are paused: {reason}.",
-  "cli.system.watch.done": "Watched {machines} machines: {silent} silent, {expiring} certificates expire soon, {tokens_ending} agent tokens run out within a week, {orders_lost} orders to machines never came back, {dates} register dates come up. Machines whose journal was not compared for two days: {orders_not_compared}.",
+  "cli.system.watch.done": "Watched {machines} machines: {silent} silent, {expiring} certificates expire soon, {tokens_ending} agent tokens run out within a week, {ending} other keys, roles or rights end soon, {orders_lost} orders to machines never came back, {dates} register dates come up. Machines whose journal was not compared for two days: {orders_not_compared}.",
   "cli.tasks.error": "The task import did not run: {reason}",
   "cli.tasks.import_dry_run": "Dry run: {messages} tasks from conversations ({open} open) and {waiting} open entries of the register waiting would become tasks; {skipped} have a task already. Nothing was written; add --apply to import.",
   "cli.tasks.imported": "Made tasks of {messages} tasks from conversations ({open} open) and {waiting} open entries of the register waiting; {skipped} had a task already.",
