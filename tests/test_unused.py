@@ -434,15 +434,40 @@ def test_a_move_counts_how_long_use_can_keep_it(
     assert _left(core, there.id) == 30
 
 
+@pytest.mark.parametrize("which", [0, 1])
+@pytest.mark.parametrize("mode", list(Mode))
 def test_a_move_between_places_with_the_same_rule_is_no_news(
-    core: Core, admin: Principal, agent: Principal
+    core: Core, admin: Principal, agent: Principal, mode: Mode, which: int
 ) -> None:
     may = core.permissions
     may.grant(admin, by=admin, bootstrap=True, pattern=SECRET)
-    here = _right(core, admin, agent, 30, pattern=SECRET, scope="vault:demo")
-    _right(core, admin, agent, 30, pattern=SECRET, scope="vault:shared")
-    _wait(core, here.id, 10)
+    both = [
+        _right(core, admin, agent, 30, pattern=SECRET, scope=place, mode=mode)
+        for place in ("vault:demo", "vault:shared")
+    ]
+    _wait(core, both[which].id, 10)
     assert _carry(core).changes == ()
+
+
+@pytest.mark.parametrize("mode", [Mode.FREE, Mode.APPROVE])
+@pytest.mark.parametrize("days", [None, 3, 365])
+def test_a_move_tells_that_it_no_longer_stops_so_soon(
+    core: Core, admin: Principal, agent: Principal, mode: Mode, days: int | None
+) -> None:
+    """Free there: without a rule, with more days, or with fewer."""
+    may = core.permissions
+    may.grant(admin, by=admin, bootstrap=True, pattern=SECRET)
+    _right(core, admin, agent, 7, pattern=SECRET, scope="vault:demo", mode=mode)
+    new = may.grant(agent, by=admin, pattern=SECRET, scope="vault:shared")
+    if days is not None:
+        may.stop_unused(new, days)
+    if days != 3 or mode is Mode.APPROVE:
+        with pytest.raises(moves.Widens):
+            _carry(core)
+    assert _carry(core, keep_out=True).changes == ()
+    assert may.mode(agent, SECRET, NEW) is mode
+    [there] = [g for g in may.grants(agent) if g.scope == NEW]
+    assert _left(core, there.id) == 7
 
 
 def test_what_goes_on_by_use_does_so_after_a_move(

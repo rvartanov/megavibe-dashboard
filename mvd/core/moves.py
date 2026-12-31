@@ -28,6 +28,7 @@ import secrets
 import sqlite3
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 from mvd.core import ends, idle
 from mvd.core.given import Way, giving, record
@@ -290,7 +291,21 @@ class _Span:
         return self.rule.last if self.rule is not None else self.now
 
     def outlasts(self, other: _Span) -> bool:
-        return ends.outlasts(self.most, other.most)
+        """Whether it can go on for longer; with the same last moment, when it takes more days
+        without use to stop, or does not stop for that at all."""
+        if self.most != other.most:
+            return ends.outlasts(self.most, other.most)
+        if self.rule is None or other.rule is None:
+            return self.rule is None and other.rule is not None
+        return self.rule.days > other.rule.days
+
+    def unused(self, today: datetime) -> str | None:
+        """When it stops if nobody uses it from ``today`` on. Not from the last use: that differs
+        for two rights with the same rule, and tells nothing about what somebody was given."""
+        if self.rule is None:
+            return self.now
+        stops = (today + timedelta(days=self.rule.days)).isoformat(timespec="seconds")
+        return stops if ends.outlasts(self.rule.last, stops) else self.rule.last
 
 
 FOREVER = _Span(None)
@@ -333,7 +348,7 @@ def _ends(
                 if (
                     longest is None
                     or one.outlasts(longest)
-                    or (one.most == longest.most and ends.outlasts(one.now, longest.now))
+                    or (not longest.outlasts(one) and ends.outlasts(one.now, longest.now))
                 ):
                     longest = one
             if longest is not None and longest != FOREVER:
@@ -350,22 +365,25 @@ def _later(
     actions: Sequence[str],
 ) -> list[Change]:
     """What a holder gets at ``new`` when something ends: it has it there and had it no more at
-    ``old`` by then, or only stricter. Told as a gain, though it has the same today. What stops
-    without use is taken as used all the time, and once more with what holds back unused."""
+    ``old`` by then, or only stricter. Told as a gain, though it has the same today. Looked at
+    three times: with everything used all the time, with nothing used, and with only what holds
+    back unused, since a free right for more actions can go on by the use of another one."""
     found = []
+    today = datetime.now(UTC)
     for holder, grants in now[0].items():
         had = was[0].get(holder, ())
         if all(getattr(g, "ends_at", None) is None for g in (*had, *grants)):
             continue
         for action in actions:
-            for strict_unused in (False, True):
-
-                def until(grant: Grant | HolderGrant, rules: Rules, short: bool) -> str | None:
-                    span = _span(grant, rules)
-                    return span.now if short and grant.mode is not Mode.FREE else span.most
-
-                here = [(g, until(g, was[1], strict_unused)) for g in had]
-                there = [(g, until(g, now[1], strict_unused)) for g in grants]
+            for unused in ((), (Mode.FREE, Mode.REPORT, Mode.APPROVE), (Mode.REPORT, Mode.APPROVE)):
+                here, there = (
+                    [
+                        (g, span.unused(today) if g.mode in unused else span.most)
+                        for g in some
+                        for span in (_span(g, rules),)
+                    ]
+                    for some, rules in ((had, was[1]), (grants, now[1]))
+                )
                 gain = next(
                     (
                         after
@@ -447,7 +465,13 @@ def _keep_out(
             held, until = adding if grant.id in adds else before
             had, last = held.get(holder, {}), _span(grant, rules)
             gives = [a for a in actions if perms.grants_mode([grant], a, new)]
-            if all(a in had and not last.outlasts(until.get((holder, a), FOREVER)) for a in gives):
+            if not any(
+                a not in had
+                or last.outlasts(was := until.get((holder, a), FOREVER))
+                # Freer than what held it back there and can stop for not being used.
+                or (was.rule is not None and stricter(had[a], grant.mode))
+                for a in gives
+            ):
                 continue
             table = "holder_grant" if isinstance(grant, HolderGrant) else "grant_entry"
             if grant.scope == new:
