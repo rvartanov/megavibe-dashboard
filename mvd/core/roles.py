@@ -743,7 +743,7 @@ class Roles:
         grant of the role and does not fill it). Renewing a connection's token gives out
         the role's reach again, so it needs no less. With ``assignment_id`` that goes for
         every role given to the agent, since its token acts as all of them at once, and
-        only the person who connected the agent does it."""
+        only the person who connected the agent does it (:meth:`_check_maker`)."""
         role = self.role(role_id)
         if role is None:
             raise RoleError("unknown role")
@@ -774,9 +774,7 @@ class Roles:
             self.check_credential(roles[0][1], by=by, assignment_id=roles[0][0])
             return
         self._check_connector(by)
-        maker = self._identities.created_by(agent.id)
-        if maker is not None and maker != by.id:
-            raise RoleError("only the person who connected this agent renews its key")
+        self._check_maker(by, agent.id)
         self._check_rights(by, agent)
         for role_id in self.paused_roles(agent):  # counts again once it is resumed
             self._check_holder(by, Holder("role", role_id))
@@ -897,8 +895,18 @@ class Roles:
             row = conn.execute(
                 "SELECT principal FROM assignment WHERE id = ?", (assignment_id,)
             ).fetchone()
-        maker = self._identities.created_by(str(row[0])) if row and row[0] else None
-        if maker is not None and maker != by.id:
+        if row and row[0]:
+            self._check_maker(by, str(row[0]))
+
+    def _check_maker(self, by: Principal, agent_id: str) -> None:
+        """Only its maker gives this agent a key, while that is a person who can. For one that
+        an agent or an import made, or whose maker was switched off, anybody who
+        passes the other checks: else it could never get a key again."""
+        maker = self._identities.created_by(agent_id)
+        if maker is None or maker == by.id:
+            return
+        found = self._identities.get(maker)
+        if found is not None and found.active and found.kind is Kind.PERSON:
             raise RoleError("only the person who connected this agent renews its key")
 
     def _check_singles(self, by: Principal, assignment_id: str) -> None:

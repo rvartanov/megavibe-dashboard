@@ -161,6 +161,30 @@ def test_a_paused_role_counts_when_a_new_way_in_is_given(core: Core, client: Tes
         core.roles.check_way_in(agent, by=person)
 
 
+@pytest.mark.parametrize("filled", [False, True])
+@pytest.mark.parametrize("maker", ["agent", "off"])
+def test_a_key_does_not_depend_on_a_maker_who_cannot_give_it(
+    core: Core, client: TestClient, maker: str, filled: bool
+) -> None:
+    """Made by an agent or an import, or by somebody who is switched off."""
+    person = _person(core, client)
+    made_by = core.identities.add("maker-a", Kind.AGENT if maker == "agent" else Kind.PERSON)
+    agent = core.identities.add("agent-a", Kind.AGENT, created_by=made_by.id)
+    if filled:
+        core.roles.assign(_role(core, person, "reader", READ), by=person, principal=agent)
+    else:
+        core.permissions.grant(agent, by=person, pattern=READ)
+    if maker != "agent":
+        with pytest.raises(RoleError, match="who connected this agent"):
+            core.roles.check_way_in(agent, by=person)
+        core.identities.set_active(made_by.id, False)
+    core.roles.check_way_in(agent, by=person)
+    # Still only with everything it has.
+    core.permissions.grant(agent, by=person, bootstrap=True, pattern="security.secret.read")
+    with pytest.raises(RoleError, match="do not hold"):
+        core.roles.check_way_in(agent, by=person)
+
+
 @pytest.mark.parametrize("route", ["replace", "issue"])
 def test_nobody_else_gets_a_key_of_an_agent_somebody_connected(
     core: Core, client: TestClient, route: str

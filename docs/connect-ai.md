@@ -133,7 +133,8 @@ one you are on. The agent's own page renews it (the old one
 keeps working for 24 hours, or stops at once), revokes it, ends or adds roles, and pauses the
 agent. Renewing is `POST /api/core/estate/assignments/{id}/token` with `days` and
 `grace_hours` in a fresh strong sign-in, for the person who connected the agent and may still hand out every role it has:
-its key acts as all of them. A key without a role is renewed with
+its key acts as all of them. When that person is switched off, or an agent or an import
+made it, everybody who may hand all of that out does it. A key without a role is renewed with
 `POST /api/core/tokens/{id}/replace`, by who may issue keys and has every right of that agent.
 A key that was replaced cannot be renewed again. Anyone else revokes the key and connects the service again.
 
