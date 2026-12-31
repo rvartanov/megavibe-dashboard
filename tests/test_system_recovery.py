@@ -1247,3 +1247,29 @@ def test_a_start_that_fails_late_leaves_no_caddy_behind(
     (process,) = made
     assert process.poll() is not None
     core.store.close()
+
+
+def test_routes_that_do_not_load_at_the_start_leave_the_safe_ones_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core = build_core(tmp_path / "d", system_settings=Settings())
+    stub = TailscaleStub()
+    crash_during_apply(core, stub, FakeRuntime())
+    service = Service(core, stand_in(tmp_path, stub))
+    monkeypatch.setattr(service, "_safe_state", lambda edge, state: State(state.revision, ()))
+    monkeypatch.setattr(service, "_final_state", lambda state, found: State(99, ()))
+
+    def down(self: CaddyRuntime, document: Any) -> None:
+        raise RuntimeFailure("runtime_down")
+
+    monkeypatch.setattr(CaddyRuntime, "load", down)
+    runtime = service.start_runtime()
+    assert runtime is not None
+    try:
+        assert runtime.process is not None
+        assert runtime.process.poll() is None
+        assert service.ledger.pending_intents()
+        assert service.ledger.status().frozen_reason == "unfinished_change"
+    finally:
+        runtime.stop()
+        core.store.close()
