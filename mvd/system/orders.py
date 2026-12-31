@@ -1039,7 +1039,8 @@ class Orders:
                     )
             conn.execute(
                 "DELETE FROM system_order WHERE created_at < ?"
-                " AND status NOT IN ('waiting', 'running')",
+                " AND status NOT IN ('waiting', 'running')"
+                " AND NOT (status = 'lost' AND lost_told_at IS NULL)",
                 (iso(now - KEEP),),
             )
             for row in conn.execute(

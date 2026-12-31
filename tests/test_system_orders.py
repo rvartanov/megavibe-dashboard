@@ -701,6 +701,18 @@ def test_a_late_result_ends_the_notice_that_was_not_given_yet(world: World) -> N
     assert orders.lost_untold() == []
 
 
+def test_an_old_lost_order_is_told_before_it_is_forgotten(world: World) -> None:
+    order = world.ask().json()["id"]
+    world.claimed()
+    late = Orders(world.core, now=lambda: datetime.now(UTC) + timedelta(days=366))
+    late.tidy()
+    assert [lost["id"] for lost in late.lost_untold()] == [order]
+    late.lost_told(order)
+    late.tidy()
+    with world.core.store.reading() as conn:
+        assert conn.execute("SELECT count(*) FROM system_order").fetchone()[0] == 0
+
+
 def test_orders_lost_before_the_upgrade_are_not_told_again(tmp_path: Path) -> None:
     conn = sqlite3.connect(tmp_path / "old.db")
     for step in SCHEMA.migrations:
