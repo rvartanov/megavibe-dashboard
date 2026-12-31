@@ -106,7 +106,7 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
 
     | Onderdeel | Kijken | Werken | Beheren | Altijd bij naam |
     | --- | --- | --- | --- | --- |
-    | Gesprekken | meedoen: altijd, voor iedereen (besluit 14) | een mens om een ja vragen, een taak geven | | de gesprekken van een groep, elders meelezen |
+    | Gesprekken | meedoen: altijd, voor iedereen (besluit 14) | een mens om een ja vragen, een taak geven | | de gesprekken van een groep, elders meelezen, beslissen over wat jou gevraagd wordt, beheren wie meedoet |
     | Taken | lezen | maken, wijzigen, verplaatsen, sluiten | borden | |
     | Wiki en registers | lezen | voorstellen | schrijven en beslissen | |
     | Kluis | namen en mappen | | mappen maken | een waarde lezen, wijzigen, verplaatsen, GitHub |

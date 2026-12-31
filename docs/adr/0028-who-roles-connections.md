@@ -106,7 +106,7 @@ What somebody may do = all their roles together + their single rights. There is 
 
     | Part | Look | Work | Manage | Always by name |
     | --- | --- | --- | --- | --- |
-    | Conversations | taking part: always, for everyone (decision 14) | asking a person for a yes, giving a task | | the conversations of a group, reading along elsewhere |
+    | Conversations | taking part: always, for everyone (decision 14) | asking a person for a yes, giving a task | | the conversations of a group, reading along elsewhere, deciding on what is asked of you, managing who takes part |
     | Tasks | read | make, change, move, close | boards | |
     | Wiki and registers | read | propose | write and decide | |
     | Vault | names and folders | | make folders | reading a value, changing, moving, GitHub |
