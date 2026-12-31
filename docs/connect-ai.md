@@ -306,7 +306,7 @@ you choose, or no end. A single right can have a note that says why it is there.
 - **A key that renews itself keeps its end** ([Renewing an agent's token](agent-identity.md#renewing-an-agents-token)). A shorter end also holds for a key it replaced that still works for a while.
 - **Each can also stop after a number of days without use**; nothing does unless you choose it. Use is an action that succeeded and that this right, role or way in was needed for: signing in or
   asking for the list of tools is none. When several give the same, it counts for each. The days start when you give it and again with each use, and never go past the end you chose. The page shows
-  the day it stops as things are now. Nothing of a machine stops this way. Do not choose it for a job that runs once a year: it would fail at the moment it is needed.
+  the day it stops as things are now. Nothing of a machine or of MVD's own agent stops this way. What an AI does for somebody else counts as use of what it has itself, not of what that person has. Do not choose it for a job that runs once a year: it would fail at the moment it is needed.
 - **MVD tells it once beforehand**: a week before, or a day before when it lasts less than two weeks, and nothing for what lasts a day or less. That is a case of the Concierge
   ([cases](domains/concierge.md)), one per person or agent for everything of it that stops then; it closes when the end moves or has passed.
 - The rights inside a role have no end of their own: the role ends for whoever has it.

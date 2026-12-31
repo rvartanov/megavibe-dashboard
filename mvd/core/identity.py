@@ -804,8 +804,8 @@ class Identities:
         days: int | None,
     ) -> str | None:
         """Store how long a key lasts and whether it stops without use; the end it has now."""
-        if days is not None and who.name.startswith(MACHINE):
-            raise IdentityError("what belongs to a machine never stops for not being used")
+        if days is not None and idle.stays(conn, who.id):
+            raise IdentityError(idle.STAYS)
         until = idle.keep(conn, "key", token_id, who.id, stored(last), days)
         conn.execute("UPDATE token SET expires_at = ? WHERE id = ?", (until, token_id))
         return until

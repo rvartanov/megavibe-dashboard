@@ -30,7 +30,6 @@ from datetime import datetime
 
 from mvd.core import ends, given, idle
 from mvd.core.identity import (
-    MACHINE,
     NAME,
     Identities,
     IdentityError,
@@ -658,8 +657,8 @@ class Roles:
         days: int | None,
     ) -> str | None:
         """Store how long somebody has a role and whether it stops without use; the end now."""
-        if days is not None and who.name.startswith(MACHINE):
-            raise RoleError("what belongs to a machine never stops for not being used")
+        if days is not None and idle.stays(conn, who.id):
+            raise RoleError(idle.STAYS)
         until = idle.keep(conn, "role", assignment_id, who.id, last, days)
         conn.execute("UPDATE assignment SET ends_at = ? WHERE id = ?", (until, assignment_id))
         return until

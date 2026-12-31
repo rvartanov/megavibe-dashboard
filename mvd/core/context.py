@@ -17,6 +17,8 @@ authority and mode, and the proposal is used in the action's transaction.
 
 from __future__ import annotations
 
+import contextlib
+import sqlite3
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TypeVar
@@ -257,7 +259,9 @@ class Core:
         if not registered.audited:
             result = run()
             if in_use is not None:
-                in_use()
+                # A read never fails for this; the next use writes it down.
+                with contextlib.suppress(sqlite3.OperationalError):
+                    in_use()
             return result
         needs_approval = mode is Mode.APPROVE and not (context and key in context.cleared)
         if on_behalf and needs_approval:

@@ -14,10 +14,12 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from mvd.core import ending
 from mvd.core.context import Core
 from mvd.core.identity import MACHINE, Kind
+from mvd.core.settings import TIMEZONE
 from mvd.system.certificates import when
 from mvd.system.inventory import Inventory
 from mvd.system.orders import Orders
@@ -162,6 +164,7 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
             core.events.publish("core.token.renewed", ACTOR, {"agent": agent})
     # What stops soon of everybody else: one notice, that closes when it is not near any more.
     endings = ending.soon(core.store, now)
+    zone = ZoneInfo(core.settings.text(TIMEZONE) or "UTC")
     counts["ending"] = len(endings)
     for one in endings:
         core.events.publish(
@@ -171,7 +174,7 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
                 "who": one.who,
                 "kind": one.kind,
                 "what": ", ".join(one.what),
-                "day": one.ends_at[:10],
+                "day": datetime.fromisoformat(one.ends_at).astimezone(zone).strftime("%d-%m-%Y"),
             },
         )
     core.events.publish(

@@ -53,7 +53,6 @@ from mvd.core.actions import (
     pattern_matches,
 )
 from mvd.core.identity import (
-    MACHINE,
     Kind,
     Principal,
     Restriction,
@@ -657,16 +656,15 @@ class Permissions:
             with self._store.reading() as conn:
                 moves = idle.due(conn, principal.id, subjects)
             if moves:
-                with self._store.unit() as conn:
+                with self._store.quiet() as conn:
                     idle.move(conn, moves)
 
         return moved
 
     @staticmethod
     def _check_stops_unused(conn: sqlite3.Connection, who: str) -> None:
-        row = conn.execute("SELECT name FROM principal WHERE id = ?", (who,)).fetchone()
-        if row is not None and str(row[0]).startswith(MACHINE):
-            raise GrantError("what belongs to a machine never stops for not being used")
+        if idle.stays(conn, who):
+            raise GrantError(idle.STAYS)
 
     def set_end(
         self,
@@ -759,13 +757,12 @@ class Permissions:
                     by, [replace(found, mode=Mode.FREE)]
                 ):
                     raise GrantError("you cannot loosen what you do not hold freely")
-            return (
-                conn.execute(
-                    f"DELETE FROM {table} WHERE id = ?",  # noqa: S608 (fixed table name)
-                    (grant_id,),
-                ).rowcount
-                > 0
-            )
+            gone = conn.execute(
+                f"DELETE FROM {table} WHERE id = ?",  # noqa: S608 (fixed table name)
+                (grant_id,),
+            ).rowcount
+            idle.forget(conn)
+            return gone > 0
 
     def _changeable(self, grant_id: str, by: Principal) -> Grant | HolderGrant | None:
         """The grant, when ``by`` may change it at all; None when it does not exist."""

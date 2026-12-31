@@ -864,6 +864,8 @@ class OAuth:
     ) -> str | None:
         """Store how long a connection lasts and whether it stops without use; the end it has
         now."""
+        if days is not None and idle.stays(conn, who):
+            raise OAuthError("invalid_request", idle.STAYS)
         until = idle.keep(conn, "app", grant_id, who, None if last == NO_END else last, days)
         conn.execute(
             "UPDATE oauth_grant SET expires_at = ? WHERE id = ?", (until or NO_END, grant_id)

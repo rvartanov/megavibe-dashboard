@@ -43,6 +43,22 @@ _WHERE: Final = {
 }
 
 
+STAYS: Final = "what belongs to a machine or to MVD itself never stops for not being used"
+
+
+def stays(conn: sqlite3.Connection, who: str) -> bool:
+    """Whether nothing of ``who`` may stop for not being used (ADR 0028 decision 31): a machine,
+    or an agent that comes with MVD. That one nobody made, and it never had a way in."""
+    row = conn.execute(
+        "SELECT name LIKE 'machine.%' OR (kind = 'agent' AND created_by IS NULL"
+        " AND NOT EXISTS (SELECT 1 FROM token WHERE principal = p.id)"
+        " AND NOT EXISTS (SELECT 1 FROM oauth_grant WHERE principal = p.id))"
+        " FROM principal p WHERE id = ?",
+        (who,),
+    ).fetchone()
+    return row is not None and bool(row[0])
+
+
 @dataclass(frozen=True)
 class Idle:
     days: int
@@ -74,6 +90,13 @@ def keep(
         (subject, kind, who, days, last),
     )
     return _ahead(days, last, _WHERE[kind][2])
+
+
+def forget(conn: sqlite3.Connection) -> None:
+    """Drop the rules of single rights that are gone."""
+    conn.execute(
+        "DELETE FROM idle WHERE kind = 'right' AND subject NOT IN (SELECT id FROM grant_entry)"
+    )
 
 
 def hand_on(conn: sqlite3.Connection, old: str, new: str | None) -> None:

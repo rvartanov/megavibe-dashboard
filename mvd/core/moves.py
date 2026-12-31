@@ -29,7 +29,7 @@ import sqlite3
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
-from mvd.core import ends
+from mvd.core import ends, idle
 from mvd.core.given import Way, giving, record
 from mvd.core.identity import Restriction, principal_groups
 from mvd.core.permissions import (
@@ -465,6 +465,7 @@ def forget(perms: Permissions, scope: str) -> None:
     with perms.store.unit() as conn:
         for table in ("grant_entry", "holder_grant"):
             conn.execute(f"DELETE FROM {table} WHERE scope = ?", (scope,))  # noqa: S608
+        idle.forget(conn)
         _drop_exceptions(conn, scope)
         for table in ("approval", "proposal"):
             conn.execute(

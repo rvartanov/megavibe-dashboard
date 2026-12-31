@@ -51,8 +51,8 @@ def admin(core: Core) -> Principal:
 
 
 @pytest.fixture
-def agent(core: Core) -> Principal:
-    return core.identities.add("agent-a", Kind.AGENT)
+def agent(core: Core, admin: Principal) -> Principal:
+    return core.identities.add("agent-a", Kind.AGENT, created_by=admin.id)
 
 
 def _right(core: Core, admin: Principal, agent: Principal, days: int, **more: Any) -> Grant:
@@ -223,6 +223,53 @@ def test_nothing_of_a_machine_stops_for_not_being_used(core: Core, admin: Princi
         core.roles.set_end(given.id, None, by=admin, unused_days=30)
     with pytest.raises(IdentityError, match="machine"):
         core.identities.issue_token(machine.id, "m", End(unused_days=30))
+
+
+def test_nothing_of_mvd_itself_stops_for_not_being_used(core: Core, admin: Principal) -> None:
+    """MVD's own agent: nobody made it, and it never had a way in."""
+    own = core.identities.add("agent-own", Kind.AGENT)
+    role = core.roles.create_role("role-a", by=admin)
+    given = core.roles.assign(role.id, by=admin, principal=own)
+    with pytest.raises(RoleError, match="MVD itself"):
+        core.roles.set_end(given.id, None, by=admin, unused_days=7)
+    with pytest.raises(GrantError, match="MVD itself"):
+        _right(core, admin, own, 7)
+
+
+def test_a_right_that_is_taken_away_leaves_no_rule(
+    core: Core, admin: Principal, agent: Principal
+) -> None:
+    right = _right(core, admin, agent, 7)
+    assert core.permissions.revoke(right.id, by=admin)
+    with core.store.reading() as conn:
+        assert conn.execute("SELECT count(*) FROM idle").fetchone()[0] == 0
+
+
+def test_a_use_does_not_look_like_a_change(core: Core, admin: Principal, agent: Principal) -> None:
+    right = _right(core, admin, agent, 7)
+    with core.store.transaction() as conn:
+        soon_ = (datetime.now(UTC) + timedelta(days=2)).isoformat(timespec="seconds")
+        conn.execute("UPDATE grant_entry SET ends_at = ? WHERE id = ?", (soon_, right.id))
+    mark = core.store.change_mark()
+    core.perform(agent, READ, lambda: None)
+    assert _left(core, right.id) == 7
+    assert core.store.change_mark() == mark
+
+
+def test_nobody_is_told_of_the_key_of_their_own_sign_in(core: Core, admin: Principal) -> None:
+    mine, _ = core.identities.issue_token(admin.id, "sign-in", 20)
+    key, _ = core.identities.issue_token(admin.id, "script", 20)
+    with core.store.transaction() as conn:
+        conn.execute(
+            "INSERT INTO passkey (id, principal, credential_id, public_key, user_handle, rp_id,"
+            " name, token, created_at) VALUES ('pk_1', ?, 'cred', x'00', x'00',"
+            " 'mvd.example.test', 'key a', ?, '2026-01-01T00:00:00+00:00')",
+            (admin.id, mine),
+        )
+    assert key != mine
+    assert [e.what for e in soon(core.store, datetime.now(UTC) + timedelta(days=15))] == [
+        ("script",)
+    ]
 
 
 def test_what_was_chosen_reads_back() -> None:

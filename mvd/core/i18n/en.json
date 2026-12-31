@@ -2441,7 +2441,7 @@
   "refusal.link_self": "a sign-in link is for somebody else, not for yourself.",
   "refusal.loose_end": "when this ends, a freer right for the same would be left for {name}. Take that one away first, or give both the same end.",
   "refusal.loosen_not_free": "you can only take this away if you have the right itself as Free. To stop an agent, pause it: that always works.",
-  "refusal.machine_unused": "What belongs to a machine never stops for not being used.",
+  "refusal.machine_unused": "What belongs to a machine or to MVD itself never stops for not being used.",
   "refusal.name_for_machines": "a name that starts with machine. is only for a machine that MVD manages. Choose another name.",
   "refusal.no_briefing": "the role {name} has no instruction.",
   "refusal.no_key_to_renew": "this connection has no working key any more. Connect it again.",

@@ -1,7 +1,8 @@
 """What stops soon, for the one notice beforehand (ADR 0028 decision 30): ways in, roles and single
 rights. A week before; a day before when it lasts less than two weeks; nothing for what lasts a
 day or less. A machine is told of by itself (``Identities.agent_token_ends``): it renews its own
-key, so for one that comes near its end something is wrong."""
+key, so for one that comes near its end something is wrong. Nor is a person told of what MVD made
+for their own sign-in (a passkey, password or link): they simply sign in again."""
 
 from __future__ import annotations
 
@@ -22,6 +23,9 @@ SHORT: Final = timedelta(days=14)
 _ALL: Final = """
     SELECT id, principal, label, created_at, expires_at FROM token
      WHERE expires_at IS NOT NULL AND revoked_at IS NULL AND replaced_by IS NULL
+       AND id NOT IN (SELECT token FROM passkey WHERE token IS NOT NULL
+         UNION SELECT token FROM password_token
+         UNION SELECT token FROM web_session WHERE by_link = 1)
     UNION ALL
     SELECT g.id, g.principal, c.name, g.created_at, g.expires_at FROM oauth_grant g
       JOIN oauth_client c ON c.id = g.client WHERE g.revoked_at IS NULL
