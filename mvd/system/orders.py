@@ -998,10 +998,25 @@ class Orders:
             ).fetchall()
         return [str(row[0]) for row in rows]
 
-    def tidy(self) -> list[dict[str, Any]]:
-        """End what nobody fetched, mark what never came back and forget what is over a year
-        old. Returns the orders that were found lost just now."""
-        lost = []
+    def lost_untold(self) -> list[dict[str, Any]]:
+        """The orders that never came back and of which nobody was told yet. Kept in the
+        database: the watch may stop between the mark and the notice."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT id, machine, action, role FROM system_order"
+                " WHERE status = 'lost' AND lost_told_at IS NULL ORDER BY created_at"
+            ).fetchall()
+        return [dict(zip(("id", "machine", "action", "role"), row, strict=True)) for row in rows]
+
+    def lost_told(self, order: str) -> None:
+        with self._store.unit() as conn:
+            conn.execute(
+                "UPDATE system_order SET lost_told_at = ? WHERE id = ?", (iso(self.now()), order)
+            )
+
+    def tidy(self) -> None:
+        """End what nobody fetched, mark what never came back (see :meth:`lost_untold`) and
+        forget what is over a year old."""
         most: Limits = {}
         with self._store.unit() as conn:
             now = self.now()
@@ -1022,7 +1037,6 @@ class Orders:
                         "UPDATE system_order SET status = 'lost', code = ? WHERE id = ?",
                         ("not_confirmed" if untaken else None, order["id"]),
                     )
-                    lost.append({k: order[k] for k in ("id", "machine", "action", "role")})
             conn.execute(
                 "DELETE FROM system_order WHERE created_at < ?"
                 " AND status NOT IN ('waiting', 'running')",
@@ -1037,7 +1051,6 @@ class Orders:
                 " (SELECT 1 FROM system_order o WHERE o.session = system_machine_session.id)",
                 (iso(now - KEEP),),
             )
-        return lost
 
 
 class SharedOrders:

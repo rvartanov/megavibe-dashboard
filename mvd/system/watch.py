@@ -93,10 +93,13 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
     core.events.publish("system.machines.checked", ACTOR, {"machines": known, "hosts": hosts})
     # Orders for machines (ADR 0016): end what nobody fetched, tell what never came back.
     held = Orders(core, now=lambda: now)
-    lost = held.tidy()
-    counts["orders_lost"] = len(lost)
-    for order in lost:
-        core.events.publish("system.order.lost", ACTOR, order)
+    held.tidy()
+    counts["orders_lost"] = 0
+    for order in held.lost_untold():
+        # Told only when everyone who listens took it; otherwise the next round tells it again.
+        if not core.events.publish("system.order.lost", ACTOR, order).failed:
+            held.lost_told(order["id"])
+            counts["orders_lost"] += 1
     # Nor may the daily comparison with the machine's journal stay away unseen.
     silent_logs = held.not_compared()
     counts["orders_not_compared"] = len(silent_logs)
