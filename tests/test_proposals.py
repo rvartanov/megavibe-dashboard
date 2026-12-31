@@ -15,7 +15,7 @@ from mvd.app import build_core, create_app
 from mvd.core import web as core_web
 from mvd.core.approvals import RequestContext
 from mvd.core.context import Core
-from mvd.core.identity import Kind, Principal
+from mvd.core.identity import Kind, Principal, Restriction
 from mvd.core.permissions import Mode
 from mvd.core.proposals import ProposalError
 
@@ -406,7 +406,7 @@ def test_people_hear_at_once_of_what_only_they_can_approve(
     assert _told(core, admin) == {"admin": 1}
 
 
-@pytest.mark.parametrize("gone", ["paused", "no key"])
+@pytest.mark.parametrize("gone", ["paused", "no key", "narrowed key"])
 def test_without_an_ai_as_concierge_people_hear_of_every_proposal(
     core: Core, monkeypatch: pytest.MonkeyPatch, gone: str
 ) -> None:
@@ -418,8 +418,15 @@ def test_without_an_ai_as_concierge_people_hear_of_every_proposal(
     if gone == "paused":
         core.identities.set_active(filler.id, False)
     else:
-        for key in core.identities.tokens(filler.id):
-            core.identities.revoke_token(str(key["id"]))
+        [key] = core.identities.tokens(filler.id)
+        core.identities.revoke_token(str(key["id"]))
+        if gone == "narrowed key":  # never decides on anything (``_may_see``)
+            core.identities.issue_token(
+                filler.id,
+                "narrow",
+                restriction=Restriction(("*",), None),
+                assignment=str(key["assignment"]),
+            )
     _, token = _agent(core)
     assert _propose(_client(core), token).status_code == 202
     assert _told(core, admin) == {"admin": 1}

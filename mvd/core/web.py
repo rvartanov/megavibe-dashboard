@@ -83,7 +83,6 @@ from mvd.core.passkeys import (
 )
 from mvd.core.permissions import Grant, GrantError, Mode, strictest
 from mvd.core.proposals import (
-    CONCIERGE,
     DECISIONS,
     Proposal,
     ProposalError,
@@ -904,11 +903,10 @@ def notify_approvals(core: Core) -> int:
     for request in core.approvals.to_notify():
         deciders = [p for p in people if core.approvals.may_decide(p, request)]
         sent += _tell(core, core.approvals.notices, request, deciders)
-    holders = map(core.identities.get, core.wakes.role_holders(CONCIERGE))
-    # Only who can come in now decides anything: with a key or sign-in, or inside MVD itself.
-    there: set[str | None] = {p.id for *_, p in core.identities.working_tokens()}
-    there |= {p.id for _, p in core.oauth.working_grants()} | {core.proposals.inside()}
-    ais = [h for h in holders if h is not None and h.kind is Kind.AGENT and h.id in there]
+    # As their key or sign-in lets them in now. MVD's own AI has none and never decides on these.
+    ways = [who for *_, who in core.identities.working_tokens()]
+    ways += [who for _, who in core.oauth.working_grants()]
+    ais = [who for who in ways if who.kind is Kind.AGENT]
     for proposal in core.proposals.to_notify(ais):
         able = [p for p in people if core.proposals.authority(p, proposal) is not None]
         sent += _tell(core, core.proposals.notices, proposal, able)

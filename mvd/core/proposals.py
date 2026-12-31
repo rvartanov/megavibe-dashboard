@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import secrets
 import sqlite3
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
@@ -112,8 +112,6 @@ class Proposals:
         self._permissions = permissions
         self._actions = actions
         self.notices = Notices(store, "proposal")
-        # The id of MVD's own agent while its AI works (:mod:`mvd.concierge`): it has no key.
-        self.inside: Callable[[], str | None] = lambda: None
 
     # -- filing -----------------------------------------------------------
 
@@ -206,18 +204,13 @@ class Proposals:
             ).fetchall()
         return [_proposal(r) for r in rows]
 
-    def to_notify(
-        self, fillers: Iterable[Principal], now: datetime | None = None
-    ) -> list[Proposal]:
+    def to_notify(self, agents: Iterable[Principal], now: datetime | None = None) -> list[Proposal]:
         """Open proposals that wait for a person of whom not everybody was told yet, oldest
         first: what was passed on, what is risky (nobody else can say yes to it), and what none
-        of ``fillers``, who fill the concierge role, may decide on. An action that MVD no longer
-        has is left out: nobody can approve it."""
-        there = [
-            replace(f, assignment=f.assignment or f.id, role=CONCIERGE, roles=(CONCIERGE,))
-            for f in fillers
-        ]
+        of ``agents``, as they can come in now, may decide on as the concierge. An action that MVD
+        no longer has is left out: nobody can approve it."""
         with self._store.reading() as conn:
+            there = [c for a in agents if is_concierge(a) and (c := as_concierge(conn, a))]
             rows = conn.execute(
                 f"SELECT {_COLUMNS} FROM proposal WHERE status IN ('pending', 'escalated')"  # noqa: S608 (constants)
                 f" AND {UNTOLD} ORDER BY created_at",

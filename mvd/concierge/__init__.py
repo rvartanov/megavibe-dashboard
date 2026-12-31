@@ -200,7 +200,6 @@ def _answering(core: Core, ai: Ai, thread: Thread, messages: Sequence[Message]) 
 def router(core: Core) -> APIRouter:
     api = APIRouter()
     ai = Ai(core)
-    core.proposals.inside = lambda: ready.who.id if (ready := ai.ready()) else None
     threads = Threads(core.store, core.audit, core.wakes)
     cases = Cases(core.store)
 
