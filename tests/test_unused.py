@@ -51,8 +51,9 @@ def admin(core: Core) -> Principal:
 
 
 @pytest.fixture
-def agent(core: Core, admin: Principal) -> Principal:
-    return core.identities.add("agent-a", Kind.AGENT, created_by=admin.id)
+def agent(core: Core) -> Principal:
+    maker = core.identities.add("person-m", Kind.PERSON)
+    return core.identities.add("agent-a", Kind.AGENT, created_by=maker.id)
 
 
 def _right(core: Core, admin: Principal, agent: Principal, days: int, **more: Any) -> Grant:
