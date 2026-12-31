@@ -12,9 +12,10 @@ from fastapi.testclient import TestClient
 from strong import make_strong, strong_headers
 
 from mvd.app import build_core, create_app
+from mvd.core import web as core_web
 from mvd.core.approvals import RequestContext
 from mvd.core.context import Core
-from mvd.core.identity import Kind, Principal
+from mvd.core.identity import Kind, Principal, Restriction
 from mvd.core.permissions import Mode
 from mvd.core.proposals import ProposalError
 
@@ -359,3 +360,108 @@ def test_a_decision_is_taken_once(core: Core) -> None:
 def test_multi_step_routes_cannot_be_proposed(core: Core) -> None:
     for name in ("system.route.apply", "system.route.publish", "monitoring.check.run"):
         assert not core.actions.get(name).proposable
+
+
+def _told(core: Core, *people: Principal) -> dict[str, int]:
+    """How many notices each of these people got, through a round and one after it."""
+    core_web.notify_approvals(core)
+    core_web.notify_approvals(core)
+    with core.store.reading() as conn:
+        rows = conn.execute("SELECT principal, count(*) FROM push_told GROUP BY principal")
+        found = {str(r[0]): int(r[1]) for r in rows.fetchall()}
+    return {p.name: found.get(p.id, 0) for p in people}
+
+
+def test_people_hear_of_a_proposal_that_waits_for_them(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(type(core.push), "ways", lambda *_a, **_k: (True, False))
+    admin, _ = _admin(core)
+    viewer = core.identities.add("person-c", Kind.PERSON)
+    core.permissions.grant(viewer, by=viewer, bootstrap=True, role="viewer")
+    concierge = _concierge(core, admin)
+    _, token = _agent(core)
+    client = _client(core)
+    proposal = _propose(client, token).json()["detail"]["proposal"]
+    # The Concierge looks at it first; only what it passes on goes to a person.
+    assert _told(core, admin, viewer) == {"admin": 0, "person-c": 0}
+    # As one from before people were told of proposals: the migration marks it.
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE proposal SET notified_at = created_at")
+    assert _decide(client, concierge, proposal, "escalate").status_code == 200
+    assert _told(core, admin, viewer) == {"admin": 1, "person-c": 0}
+
+
+def test_people_hear_at_once_of_what_only_they_can_approve(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(type(core.push), "ways", lambda *_a, **_k: (True, False))
+    admin, _ = _admin(core)
+    _concierge(core, admin)
+    agent, _ = _agent(core)
+    context = RequestContext("a" * 64, "PUT /made-up", body=b"{}")
+    risky = "monitoring.registry.manage"
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern=risky)
+    assert core.proposals.file(agent, risky, "machine:made-up", context)
+    assert _told(core, admin) == {"admin": 1}
+
+
+@pytest.mark.parametrize("gone", ["paused", "no key", "narrowed key"])
+def test_without_an_ai_as_concierge_people_hear_of_every_proposal(
+    core: Core, monkeypatch: pytest.MonkeyPatch, gone: str
+) -> None:
+    monkeypatch.setattr(type(core.push), "ways", lambda *_a, **_k: (True, False))
+    admin, _ = _admin(core)
+    _concierge(core, admin)
+    filler = core.identities.by_name("concierge-ai")
+    assert filler is not None
+    if gone == "paused":
+        core.identities.set_active(filler.id, False)
+    else:
+        [key] = core.identities.tokens(filler.id)
+        core.identities.revoke_token(str(key["id"]))
+        if gone == "narrowed key":  # never decides on anything (``_may_see``)
+            core.identities.issue_token(
+                filler.id,
+                "narrow",
+                restriction=Restriction(("*",), None),
+                assignment=str(key["assignment"]),
+            )
+    _, token = _agent(core)
+    assert _propose(_client(core), token).status_code == 202
+    assert _told(core, admin) == {"admin": 1}
+
+
+def test_people_hear_of_what_the_concierge_may_not_decide(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(type(core.push), "ways", lambda *_a, **_k: (True, False))
+    admin, _ = _admin(core)
+    _concierge(core, admin)
+    filler = core.identities.by_name("concierge-ai")
+    assert filler is not None
+    # Its own proposal, over a key of its own without the role.
+    own = core.identities.issue_token(filler.id, "own")[1]
+    assert _propose(_client(core), own).status_code == 202
+    assert _told(core, admin) == {"admin": 1}
+
+
+def test_an_action_that_is_gone_stops_no_other_notice(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(type(core.push), "ways", lambda *_a, **_k: (True, False))
+    admin, _ = _admin(core)
+    agent, token = _agent(core)
+    context = RequestContext("a" * 64, "PUT /made-up", body=b"{}")
+    assert core.proposals.file(agent, "made-up.gone", None, context)
+    assert _propose(_client(core), token).status_code == 202
+    assert _told(core, admin) == {"admin": 1}
+
+
+def test_nobody_hears_of_a_proposal_that_was_decided_meanwhile(core: Core) -> None:
+    admin, _ = _admin(core)
+    _, token = _agent(core)
+    proposal = _propose(_client(core), token).json()["detail"]["proposal"]
+    assert [p.id for p in core.proposals.to_notify([])] == [proposal]
+    core.proposals.decide(proposal, admin, "reject", reason="no")
+    assert core.proposals.notices.claim(proposal) is None

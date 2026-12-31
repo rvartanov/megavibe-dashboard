@@ -1693,6 +1693,8 @@
   "mail.notice.link_for_you": "Someone who manages MVD made a one-time sign-in link for you",
   "mail.notice.subject": "Change to your MVD sign-in",
   "mail.person.intro": "This mail was written by {who} and sent through MVD. Everything below the line comes from {who}, not from MVD.",
+  "mail.proposal.body": "{who} proposes something it may not do itself: {what}.\n\nLook at the exact request and decide here: {link}\n\nThe proposal ends by itself 7 days after it was made.",
+  "mail.proposal.subject": "MVD: a proposal waits for you",
   "mail.push.body": "{title}\n\n{text}\n\nOpen in MVD: {link}\n\nYou get this by mail because you chose mail, or because no device with push took it. You can change this in MVD under Notifications.",
   "mail.push.footer": "You get this by mail because you chose mail, or because no device with push took it. You can change this in MVD at Notifications.",
   "mail.push.subject": "MVD: a message for you",

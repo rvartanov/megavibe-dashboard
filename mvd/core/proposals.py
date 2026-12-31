@@ -22,12 +22,14 @@ from __future__ import annotations
 
 import secrets
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 from mvd.core.actions import ActionRegistry, Risk
 from mvd.core.approvals import RequestContext, shown
 from mvd.core.identity import Kind, Principal, direct_roles, live_assignment
+from mvd.core.notices import UNTOLD, Notices, cutoff
 from mvd.core.permissions import Holder, Mode, Permissions
 from mvd.core.storage import Store, utc_now
 
@@ -109,6 +111,7 @@ class Proposals:
         self._store = store
         self._permissions = permissions
         self._actions = actions
+        self.notices = Notices(store, "proposal")
 
     # -- filing -----------------------------------------------------------
 
@@ -201,6 +204,27 @@ class Proposals:
             ).fetchall()
         return [_proposal(r) for r in rows]
 
+    def to_notify(self, agents: Iterable[Principal], now: datetime | None = None) -> list[Proposal]:
+        """Open proposals that wait for a person of whom not everybody was told yet, oldest
+        first: what was passed on, what is risky (nobody else can say yes to it), and what none
+        of ``agents``, as they can come in now, may decide on as the concierge. An action that MVD
+        no longer has is left out: nobody can approve it."""
+        with self._store.reading() as conn:
+            there = [c for a in agents if is_concierge(a) and (c := as_concierge(conn, a))]
+            rows = conn.execute(
+                f"SELECT {_COLUMNS} FROM proposal WHERE status IN ('pending', 'escalated')"  # noqa: S608 (constants)
+                f" AND {UNTOLD} ORDER BY created_at",
+                (cutoff(now),),
+            ).fetchall()
+        found = [_proposal(r) for r in rows if _live(r[10]) and str(r[4]) in self._actions]
+        return [
+            p
+            for p in found
+            if p.status == "escalated"
+            or self._actions.get(p.action).risk is Risk.RISKY
+            or not any(self._may_see(f, p) for f in there)
+        ]
+
     # -- deciding ---------------------------------------------------------
 
     def decide(
@@ -253,6 +277,13 @@ class Proposals:
             ).rowcount
             if changed != 1:
                 raise ProposalError("no open proposal with this id")
+            if decision == "escalate":
+                # It waits for a person from now on, whatever was told before; who already heard
+                # of it (``notified_to``) does not hear of it again.
+                conn.execute(
+                    "UPDATE proposal SET notified_at = NULL, notice_claimed_at = NULL WHERE id = ?",
+                    (proposal_id,),
+                )
         decided = self.get(proposal_id)
         if decided is None:
             raise ProposalError("no proposal with this id")

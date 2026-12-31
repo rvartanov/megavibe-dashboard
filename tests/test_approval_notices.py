@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,9 +16,9 @@ from strong import make_strong
 
 from mvd.app import build_core, create_app
 from mvd.core import web as core_web
-from mvd.core.approvals import NOTICE_LEASE
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
+from mvd.core.notices import NOTICE_LEASE
 from mvd.core.permissions import Mode
 
 MVD = "https://mvd.example.test"
@@ -253,7 +254,7 @@ def test_many_approvals_in_an_hour_are_all_told(core: Core) -> None:
     admin, _ = _person(core, "person-a", None)
     _phone(core, admin)
     core.push.set_choice(admin, "approval", "push")
-    request = SimpleNamespace(actor="agent-a", action="core.principal.manage")
+    request: Any = SimpleNamespace(actor="agent-a", action="core.principal.manage")
     for number in range(13):
         request.id = f"ap_{number}"
         core_web.push_approval(core, admin, request)

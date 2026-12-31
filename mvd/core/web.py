@@ -23,7 +23,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, NoReturn, TypeVar
@@ -43,7 +43,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from mvd.core import files, given, i18n, mail, own_rights, public, search
 from mvd.core.actions import Action, Risk
-from mvd.core.approvals import ApprovalError, ApprovalRequired, current
+from mvd.core.approvals import Approval, ApprovalError, ApprovalRequired, current
 from mvd.core.context import Core, Forbidden, SignInAgain
 from mvd.core.credentials import (
     MAIL_CODE_MINUTES,
@@ -64,6 +64,7 @@ from mvd.core.identity import (
 )
 from mvd.core.language import language_of
 from mvd.core.letter import Mail, render_html
+from mvd.core.notices import Notices
 from mvd.core.outbox import MAX_LINK, MAX_SUBJECT, MAX_TEXT
 from mvd.core.outbox import SEND as MAIL_SEND
 from mvd.core.packages import Part
@@ -81,7 +82,13 @@ from mvd.core.passkeys import (
     normalize_origin,
 )
 from mvd.core.permissions import Grant, GrantError, Mode, strictest
-from mvd.core.proposals import DECISIONS, ProposalError, ProposalFiled, is_concierge
+from mvd.core.proposals import (
+    DECISIONS,
+    Proposal,
+    ProposalError,
+    ProposalFiled,
+    is_concierge,
+)
 from mvd.core.push import SEND as PUSH_SEND
 from mvd.core.push import URGENT as PUSH_URGENT
 from mvd.core.push import PushError, both
@@ -818,12 +825,12 @@ def deliver_push(core: Core) -> int:
     return core.push.deliver_due(mailer=mailer)
 
 
-def push_approval(core: Core, person: Principal, request: Any) -> None:
-    """One push to a decider with a device about an open approval: who asks and which
-    action. Once per person and approval, whatever happens to the mail, and only when the
-    person chose push for approvals. Past the limit it waits; it is never dropped."""
-    link = f"#/approvals?id={request.id}"
-    if core.push.sent_by_system(person.id, link):
+def push_approval(core: Core, person: Principal, request: Approval | Proposal) -> None:
+    """One push to a decider with a device about an open request: who asks and which action.
+    Once per person and request, whatever happens to the mail, and only when the person chose
+    push for approvals. Past the limit it waits; it is never dropped."""
+    kind, link = _where(request)
+    if kind == "approval" and core.push.sent_by_system(person.id, link):
         return  # told before approvals became events
     core.push.event(
         person,
@@ -831,61 +838,78 @@ def push_approval(core: Core, person: Principal, request: Any) -> None:
         "push.message.approval",
         link,
         f"{request.actor}: {both('action.' + request.action)}",
-        ref=f"approval:{request.id}",
+        ref=f"{kind}:{request.id}",
         mailed=True,
     )
 
 
-def _deciders(core: Core, request: Any) -> list[Principal]:
-    return [
-        p
-        for p in core.identities.all()
-        if p.kind is Kind.PERSON and core.approvals.may_decide(p, request)
-    ]
+def _where(request: Approval | Proposal) -> tuple[str, str]:
+    """What it is, and the page where a person decides on it."""
+    if isinstance(request, Proposal):
+        return "proposal", "#/concierge?view=proposals"
+    return "approval", f"#/approvals?id={request.id}"
+
+
+def _tell(
+    core: Core, notices: Notices, request: Approval | Proposal, deciders: Iterable[Principal]
+) -> int:
+    """Tell the people who may decide on one request. Returns the number of mails sent."""
+    if core.credentials.sender is None:
+        # Push only; the request stays open for a mail once mail is set up.
+        for person in deciders:
+            push_approval(core, person, request)
+        return 0
+    told = notices.claim(request.id)
+    if told is None:
+        return 0  # another round has it
+    base = core.origins.consent or next(iter(core.origins.all()), "")
+    kind, page = _where(request)
+    sent = 0
+    complete = True
+    for person in deciders:
+        if person.id in told:
+            continue
+        push_approval(core, person, request)
+        if not core.push.ways(person.id, "approval")[1]:
+            continue
+        address = core.credentials.notice_address(person)
+        if address is None:
+            continue
+        if send_mail(
+            core,
+            address,
+            f"mail.{kind}",
+            {"what": "action." + request.action},
+            who=request.actor,
+            link=f"{base}/{page}" if base else "",
+        ):
+            told.add(person.id)
+            sent += 1
+        else:
+            complete = False
+    notices.done(request.id, told, complete)
+    return sent
 
 
 def notify_approvals(core: Core) -> int:
-    """Tell the people who may decide on each new open approval, by mail, once each (plan
-    step 0a), and with one push to those with a device (ADR 0014). The mail names who
-    asks, the action and where to decide; the request itself is shown only on the page. A
-    failed mail is tried again by a later round, without mailing the others again; the
-    push does not depend on mail. Returns the number of mails sent."""
-    mail = core.credentials.sender is not None
-    base = core.origins.consent or next(iter(core.origins.all()), "")
+    """Tell the people who may decide on each new open approval, and on each open proposal that
+    waits for a person, by mail, once each (plan step 0a), and with one push to those with a
+    device (ADR 0014). The mail names who asks, the action and where to decide; the request
+    itself is shown only on the page. A failed mail is tried again by a later round, without
+    mailing the others again; the push does not depend on mail. Returns the number of mails
+    sent."""
+    people = [p for p in core.identities.all() if p.kind is Kind.PERSON and p.active]
     sent = 0
     for request in core.approvals.to_notify():
-        if not mail:
-            # Push only; the request stays open for a mail once mail is set up.
-            for person in _deciders(core, request):
-                push_approval(core, person, request)
-            continue
-        told = core.approvals.claim_notice(request.id)
-        if told is None:
-            continue  # another round has it
-        link = f"{base}/#/approvals?id={request.id}" if base else ""
-        complete = True
-        for person in _deciders(core, request):
-            if person.id in told:
-                continue
-            push_approval(core, person, request)
-            if not core.push.ways(person.id, "approval")[1]:
-                continue
-            address = core.credentials.notice_address(person)
-            if address is None:
-                continue
-            if send_mail(
-                core,
-                address,
-                "mail.approval",
-                {"what": "action." + request.action},
-                who=request.actor,
-                link=link,
-            ):
-                told.add(person.id)
-                sent += 1
-            else:
-                complete = False
-        core.approvals.notice_done(request.id, told, complete)
+        deciders = [p for p in people if core.approvals.may_decide(p, request)]
+        sent += _tell(core, core.approvals.notices, request, deciders)
+    # As their key or sign-in lets them in now. MVD's own AI has none and never decides on these.
+    ways = [who for *_, who in core.identities.working_tokens()]
+    ways += [who for _, who in core.oauth.working_grants()]
+    ais = [who for who in ways if who.kind is Kind.AGENT]
+    for proposal in core.proposals.to_notify(ais):
+        able = [p for p in people if core.proposals.authority(p, proposal) is not None]
+        sent += _tell(core, core.proposals.notices, proposal, able)
     return sent
 
 

@@ -235,6 +235,18 @@ SCHEMA = Schema(
             ),
         ),
         Migration(9, "who gave a right or a role, and how", given.TABLES),
+        Migration(
+            10,
+            "proposals reach the people who decide",
+            (
+                # As migration 7 did for approvals.
+                "ALTER TABLE proposal ADD COLUMN notice_claimed_at TEXT",
+                "ALTER TABLE proposal ADD COLUMN notified_at TEXT",
+                "ALTER TABLE proposal ADD COLUMN notified_to TEXT",
+                # What was already open stands on the page; no flood of mail about it.
+                "UPDATE proposal SET notified_at = created_at",
+            ),
+        ),
     ),
 )
 

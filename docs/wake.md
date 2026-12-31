@@ -106,7 +106,8 @@ Over the API: `PUT /api/core/wake/<principal>` with `{"kind": "claude", "url": "
   When nothing is left, nobody is called. Other reasons (a task, a proposal, a drop box) always call.
 - A message in a thread with the Concierge wakes whoever fills `concierge`; the Concierge's
   reply wakes the thread's own agent, when it has a webhook.
-- A filed proposal wakes whoever fills `concierge`.
+- A filed proposal wakes whoever fills `concierge`. People who can approve it hear of it by mail or push
+  (their choice for approvals) when it is risky, when the Concierge passes it on, or when no AI in that role can come in.
 - A person's answer to a request wakes the asker and the one who does the work;
   one call of `request_answers` then gives the new answers.
 - Something left in a drop box wakes the agents among its receivers that may read it.
