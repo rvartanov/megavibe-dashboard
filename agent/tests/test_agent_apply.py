@@ -195,6 +195,62 @@ def test_a_changed_route_that_does_not_answer_is_rolled_back(
     assert revision_of(applier.managed.read_text()) == 1
 
 
+def test_a_broken_site_of_before_a_restart_does_not_block_the_next_change(
+    world: tuple[Applier, FakeCaddy],
+) -> None:
+    applier, fake = world
+    applier.managed.write_text(file_for(5, "app.example.test"))
+    fake.down = {"app.example.test"}
+    assert go(applier, desired(5, "app.example.test")) == (5, False, "check_failed")
+    # A new route that does not answer still goes back.
+    fake.down.add("new.example.test")
+    got = go(applier, desired(6, "app.example.test", "new.example.test"))
+    assert got == (6, False, "check_failed")
+    assert revision_of(applier.managed.read_text()) == 5
+    fake.down.remove("new.example.test")
+    got = go(applier, desired(7, "app.example.test", "new.example.test"))
+    assert got == (7, True, None)
+
+
+def test_routes_of_before_a_restart_that_caddy_does_not_serve_are_not_in_place(
+    world: tuple[Applier, FakeCaddy],
+) -> None:
+    applier, fake = world
+    applier.managed.write_text(file_for(5, "app.example.test"))
+    fake.hide = True
+    fake.down = {"app.example.test"}
+    assert go(applier, desired(5, "app.example.test")) == (5, False, "check_failed")
+    fake.hide = False
+    got = go(applier, desired(6, "app.example.test", "new.example.test"))
+    assert got == (6, False, "check_failed")
+    assert "app.example.test" in fake.probed
+
+
+def test_a_change_made_while_the_agent_was_down_has_every_route_checked(
+    world: tuple[Applier, FakeCaddy],
+) -> None:
+    """As the documentation says: what was there before is not known then."""
+    applier, fake = world
+    applier.managed.write_text(file_for(5, "app.example.test"))
+    fake.down = {"app.example.test"}
+    for revision in (6, 7):
+        got = go(applier, desired(revision, "app.example.test", "new.example.test"))
+        assert got == (revision, False, "check_failed")
+    assert go(applier, desired(8, "new.example.test")) == (8, True, None)
+
+
+@pytest.mark.parametrize("broken", ["validate", "reload"])
+def test_a_file_of_before_a_restart_that_does_not_load_vouches_for_nothing(
+    world: tuple[Applier, FakeCaddy], broken: str
+) -> None:
+    applier, fake = world
+    applier.managed.write_text(file_for(5, "app.example.test"))
+    fake.fail.add(broken)
+    fake.down = {"app.example.test"}
+    assert go(applier, desired(5, "app.example.test"))[1] is False
+    assert go(applier, desired(6, "app.example.test")) == (6, False, "check_failed")
+
+
 def test_the_probe_waits_for_a_local_certificate_only(monkeypatch: pytest.MonkeyPatch) -> None:
     from mvd_agent import apply
 

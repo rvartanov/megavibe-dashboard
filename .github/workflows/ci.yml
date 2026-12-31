@@ -64,6 +64,14 @@ jobs:
         # Every test, spread over the runner's processors.
         run: uv run --frozen pytest -n auto --dist worksteal
 
+      - name: Pytest, the one test that only root can do
+        # It gives a link to another account; everywhere else it is skipped.
+        run: |
+          sudo env PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -p no:cacheprovider -rs \
+            agent/tests/test_agent_runner.py::test_a_link_of_someone_else_is_not_followed \
+            | tee "$RUNNER_TEMP/root.txt"
+          grep -q "1 passed" "$RUNNER_TEMP/root.txt"
+
       - name: Dependency scan (pip-audit against the lock)
         run: |
           uv export --frozen --format requirements-txt --all-groups --no-emit-workspace \

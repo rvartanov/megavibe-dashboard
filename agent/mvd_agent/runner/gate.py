@@ -11,7 +11,7 @@ from mvd_agent.runner import Refused, actions, orders, policy, trusted
 
 FOLDER = Path("/etc/mvd-agent")
 NUMBERS = Path("/var/lib/mvd-agent-runner/last-number")
-SHELL = ("/bin/bash", "--noprofile", "--norc", "-c")
+SHELL = ("/bin/bash", "--noprofile", "--norc", "-c", "--")  # what follows is never an option
 
 
 @dataclass(frozen=True)
@@ -41,6 +41,15 @@ class Gate:
     owner: int = trusted.ROOT
     now: Callable[[], float] = time.time
 
+    def verified(self, message: bytes) -> orders.Order:
+        """An order that MVD signed for this machine; it may be an old one."""
+        order = orders.open_order(
+            message, orders.load_key(self.folder / "order-key.pub", self.owner)
+        )
+        if order.machine != self.machine:
+            raise Refused("other_machine")
+        return order
+
     def decide(self, message: bytes) -> Command:
         """The command of an order, or :class:`Refused`.
 
@@ -48,10 +57,7 @@ class Gate:
         machine now. So an order gets one chance: one that is refused further on, for its policy
         or its parameters, is not looked at again.
         """
-        key = orders.load_key(self.folder / "order-key.pub", self.owner)
-        order = orders.open_order(message, key)
-        if order.machine != self.machine:
-            raise Refused("other_machine")
+        order = self.verified(message)
         orders.check_fresh(order, self.now())
         orders.Numbers(self.numbers, self.owner).take(order.number)
         try:
