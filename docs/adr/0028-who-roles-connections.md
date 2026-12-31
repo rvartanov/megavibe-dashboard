@@ -1,6 +1,6 @@
 # ADR 0028: Who, role and right: access that a person can read
 
-- Status: accepted, 27-12-2026, with the advice of all nine choices as they stand below; nothing is built yet
+- Status: accepted, 27-12-2026, with the advice of all nine choices as they stand below; built so far: steps 1 and 2, and the rule of decision 10 that only a person approves a risky action
 - Changes: [ADR 0003](0003-roles-and-entities.md) decisions 1, 2, 3, 4, 9, 15 and 19 (see "What changes in ADR 0003"), and that a key renews itself
   ([ADR 0027](0027-modules.md) decision 34)
 - Belongs with: [ADR 0027](0027-modules.md) (modules, and which services one sees), [ADR 0012](0012-vault-by-role.md) (vault by role),
@@ -95,7 +95,7 @@ What somebody may do = all their roles together + their single rights. There is 
 
     MVD then does not know that two belong to one AI, so one could approve what the other asked. Two rules prevent that:
     - deciding on what another one asked is a single right, given by name, and never in a package. Only the Concierge's role has it too, as now;
-    - **an AI, also as the Concierge, never approves a risky action: that goes to a person.** This is new; today the Concierge can when its role holds the right without "ask first".
+    - **an AI, also as the Concierge, never approves a risky action: that goes to a person.** Before this rule the Concierge could when its role held the right without "ask first".
 11. **A conversation stays with whoever is in it.** A new token does not take over the conversations of another; replacing (decision 8) does keep them.
 
 ### C. Readable rights

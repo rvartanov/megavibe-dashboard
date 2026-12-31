@@ -1,6 +1,6 @@
 # ADR 0028: Wie, rol en recht: toegang die een mens kan lezen
 
-- Status: aangenomen, 27-12-2026, met bij alle negen keuzes het advies zoals het hieronder staat; er is nog niets gebouwd
+- Status: aangenomen, 27-12-2026, met bij alle negen keuzes het advies zoals het hieronder staat; gebouwd tot nu toe: stap 1 en 2, en de regel uit besluit 10 dat alleen een mens een riskante handeling goedkeurt
 - Wijzigt: [ADR 0003](0003-roles-and-entities.nl.md) besluit 1, 2, 3, 4, 9, 15 en 19 (zie "Wat er in ADR 0003 verandert"), en dat een sleutel zichzelf verlengt
   ([ADR 0027](0027-modules.nl.md) besluit 34)
 - Hoort bij: [ADR 0027](0027-modules.nl.md) (modules, en welke diensten iemand ziet), [ADR 0012](0012-vault-by-role.nl.md) (kluis per rol),
@@ -95,7 +95,7 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
 
     MVD weet dan niet dat twee bij één AI horen, dus de een zou kunnen goedkeuren wat de ander vroeg. Twee regels voorkomen dat:
     - beslissen over wat een ander vroeg is een los recht, bij naam gegeven, en zit nooit in een pakket. Alleen de rol van de Concierge heeft het ook, zoals nu;
-    - **een AI, ook als Concierge, keurt nooit een riskante actie goed: dat gaat naar een mens.** Dit is nieuw; nu kan de Concierge het als zijn rol het recht heeft zonder "eerst vragen".
+    - **een AI, ook als Concierge, keurt nooit een riskante actie goed: dat gaat naar een mens.** Vóór deze regel kon de Concierge het als zijn rol het recht had zonder "eerst vragen".
 11. **Een gesprek blijft bij wie erin zit.** Een nieuw token neemt de gesprekken van een ander niet over; vervangen (besluit 8) houdt ze wel.
 
 ### C. Leesbare rechten
