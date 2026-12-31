@@ -799,6 +799,27 @@ def test_generated_observations_are_marked_structurally(
         assert latest.generated is True
 
 
+def test_the_open_problems_are_told_for_whoever_missed_one(
+    world: tuple[World, Core, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    svc = monitoring.Service(core, w.settings)
+    told: list[list[str]] = []
+    core.events.subscribe(
+        "monitoring.incidents.checked", lambda e: told.append([o["check"] for o in e.data["open"]])
+    )
+    svc.tell_open("operator:cli")
+    w.http = Status.FAILED
+    run_twice(w, client, operator)
+    svc.tell_open("operator:cli")
+    assert (told[0], "web-app.http" in told[1]) == ([], True)
+    # A list that is cut off says nothing about what is gone.
+    monkeypatch.setattr("mvd.monitoring.service.MOST_OPEN", 1)
+    svc.tell_open("operator:cli")
+    assert len(told) == 2
+
+
 def test_a_mail_failure_cannot_undo_a_close_that_happened_meanwhile(
     world: tuple[World, Core, TestClient],
 ) -> None:

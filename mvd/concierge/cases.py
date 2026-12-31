@@ -17,7 +17,7 @@ import re
 import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mvd.core.care import Act, Care, name_of
@@ -37,6 +37,9 @@ ACTOR = "concierge:cases"
 MAX_OPEN = 200
 # How long a new signal waits before it wakes an agent: most pass, or are cleared, by then.
 SETTLE = timedelta(minutes=5)
+# An event is told once. What a round of the watch finds otherwise than the cases say was missed
+# (the process stopped, the database was busy), unless it is this young: then it is under way.
+UNDER_WAY = timedelta(minutes=10)
 MAX_NOTE = 4000
 OVERFLOW = ("concierge.overflow", "estate:all")
 # What a note may say about who is on it. WORKING: whoever writes it is. PERSON: only a person can
@@ -505,6 +508,20 @@ class Cases:
             ).fetchall()
         return [str(r[0]) for r in rows]
 
+    def quiet_subjects(self, kind: str) -> list[str]:
+        """As :meth:`open_subjects`, of those with no signal in the last ten minutes. Not what
+        someone opened again by hand: that stays open until they close it."""
+        before = (datetime.now(UTC) - UNDER_WAY).isoformat(timespec="microseconds")
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT subject FROM concierge_case c WHERE kind = ? AND closed_at IS NULL"
+                " AND NOT EXISTS (SELECT 1 FROM concierge_case_entry e WHERE e.case_id = c.id"
+                " AND ((e.source = 'signal' AND e.at > ?)"
+                " OR (e.source = 'note' AND e.body ->> '$.again' = 1))) ORDER BY subject",
+                (kind, before),
+            ).fetchall()
+        return [str(r[0]) for r in rows]
+
     def get(self, case_id: str) -> Case:
         if not CASE_ID.fullmatch(case_id):
             raise CaseNotFound(case_id)
@@ -626,6 +643,14 @@ def _date_subject(data: object) -> str | None:
     return "register:" + ".".join(map(str, names)) if all(names) else None
 
 
+def _host_subject(host: str, machine: str) -> str:
+    """The case of one host name on one machine. A name in other letters as its DNS name."""
+    try:
+        return f"host:{host if host.isascii() else host.encode('idna').decode()}@{machine}"
+    except UnicodeError:
+        return f"host:{host}@{machine}"
+
+
 def listen(cases: Cases, subscribe: Any) -> None:
     """Subscribe the case handlers; ``subscribe`` is ``core.events.subscribe``."""
 
@@ -649,6 +674,25 @@ def listen(cases: Cases, subscribe: Any) -> None:
                 key="case.signal.incident_closed",
                 data={"how": event.data.get("how")},
             )
+
+    def incidents_checked(event: Event) -> None:
+        """Every problem that is open now, for one that began or ended unheard."""
+        listed = event.data.get("open")
+        if not isinstance(listed, list):
+            return
+        before = (datetime.now(UTC) - UNDER_WAY).isoformat(timespec="microseconds")
+        for one in listed:
+            if one["opened_at"] < before and not cases.of_incident(one["incident"]):
+                incident_opened(Event(event.name, event.actor, one))
+        still = {f"check:{one['check']}" for one in listed}
+        for subject in cases.quiet_subjects(INCIDENT):
+            if subject not in still:
+                cases.clear(
+                    INCIDENT,
+                    subject,
+                    key="case.signal.incident_closed",
+                    data={"how": "recovered"},
+                )
 
     def apply_failed(event: Event) -> None:
         machine = event.data.get("machine")
@@ -705,10 +749,37 @@ def listen(cases: Cases, subscribe: Any) -> None:
             host, _, machine = subject.removeprefix("host:").rpartition("@")
             if machine not in machines:
                 cases.clear(CERTIFICATE, subject, key="case.signal.machine_removed")
-            elif machine in hosts and not {host, f"*.{host.partition('.')[2]}"} & set(
-                hosts[machine]
-            ):
-                cases.clear(CERTIFICATE, subject, key="case.signal.host_gone")
+            elif machine in hosts:
+                served = {_host_subject(str(h), machine) for h in hosts[machine]}
+                wild = _host_subject(f"*.{host.partition('.')[2]}", machine)
+                if not {subject, wild} & served:
+                    cases.clear(CERTIFICATE, subject, key="case.signal.host_gone")
+        routes_checked(event.data.get("routes"))
+        for topic, kind in (("inventory", INVENTORY), ("errors", ERRORS)):
+            nothing_new = event.data.get(topic)
+            if not isinstance(nothing_new, list):
+                continue
+            for subject in cases.quiet_subjects(kind):
+                if subject.removeprefix("machine:") in nothing_new:
+                    cases.clear(kind, subject, key=f"case.signal.{topic}_settled")
+
+    def routes_checked(machines: object) -> None:
+        """What each machine says of its routes, for a failure or a repair that was missed."""
+        if not isinstance(machines, list):
+            return
+        quiet = cases.quiet_subjects(APPLY)
+        for one in machines:
+            subject = f"machine:{one['machine']}"
+            if one["paused"]:
+                data = {k: one[k] for k in ("revision", "code")}
+                # Not again what someone closed by hand.
+                cases.signal(
+                    APPLY, subject, key="case.signal.apply_failed", data=data, reopen=False
+                )
+            elif subject in quiet:
+                key = "case.signal.resumed" if one["code"] else "case.signal.applied"
+                data = {} if one["code"] else {"revision": one["revision"]}
+                cases.clear(APPLY, subject, key=key, data=data)
 
     def inventory_new(event: Event) -> None:
         machine = event.data.get("machine")
@@ -731,7 +802,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
         if isinstance(host, str) and isinstance(machine, str):
             cases.signal(
                 CERTIFICATE,
-                f"host:{host}@{machine}",
+                _host_subject(host, machine),
                 key="case.signal.certificate_expiring",
                 data={k: event.data.get(k) for k in ("machine", "not_after", "days")},
             )
@@ -741,7 +812,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
         if isinstance(host, str) and isinstance(machine, str):
             cases.clear(
                 CERTIFICATE,
-                f"host:{host}@{machine}",
+                _host_subject(host, machine),
                 key="case.signal.certificate_renewed",
             )
 
@@ -917,6 +988,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
     subscribe("system.certificate.renewed", certificate_renewed)
     subscribe("monitoring.incident.opened", incident_opened)
     subscribe("monitoring.incident.closed", incident_closed)
+    subscribe("monitoring.incidents.checked", incidents_checked)
     subscribe("system.routes.apply_failed", apply_failed)
     subscribe("system.routes.applied", apply_cleared)
     subscribe("system.routes.resumed", apply_cleared)

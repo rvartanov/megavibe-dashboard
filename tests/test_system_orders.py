@@ -875,3 +875,24 @@ def test_a_comparison_that_stays_away_is_told(world: World) -> None:
     assert "system.orders_not_compared" not in kinds(world)
     # Nothing ran since: a machine that is off needs no comparison.
     assert watch(world.core, now + timedelta(days=9))["orders_not_compared"] == 0
+
+
+def test_a_difference_is_told_after_all_when_nobody_could_hear_it(world: World) -> None:
+    compared_to(world, hours=2)
+    one = ran_before(world, minutes=30)
+    told: list[tuple[str, int, int]] = []
+    broken = [True]
+
+    def hears(event: Event) -> None:
+        if broken:
+            broken.clear()
+            raise RuntimeError("the database is busy")
+        told.append((event.data["numbers"], event.data["unknown"], event.data["missing"]))
+
+    world.core.events.subscribe("system.orders.differ", hears)
+    assert compared(world, [77]).json() == differ(1, 1)
+    assert told == []
+    watch(world.core)
+    watch(world.core)
+    assert compared(world, [one, 77]).json() == differ(0, 0)
+    assert told == [(f"77, {one}", 1, 1)]

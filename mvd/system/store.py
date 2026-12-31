@@ -290,6 +290,12 @@ SCHEMA = Schema(
                 " strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now') WHERE status = 'lost'",
             ),
         ),
+        Migration(
+            15,
+            "what a comparison with a machine's journal found, until it was told",
+            # As JSON: a list of numbers per kind. NULL when there is nothing to tell.
+            ("ALTER TABLE system_machine ADD COLUMN orders_differ TEXT",),
+        ),
     ),
 )
 

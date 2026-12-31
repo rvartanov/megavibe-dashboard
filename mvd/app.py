@@ -537,6 +537,7 @@ def system_watch(core: Core) -> dict[str, int]:
     """Publish machine and certificate events, and register dates that come up, for the
     Concierge (``mvd system watch``)."""
     done = system_watch_module.watch(core)
+    monitoring_service(core).tell_open(system_watch_module.ACTOR)
     done["dates"] = docs_dates.tell(core, system_watch_module.ACTOR)
     heartbeat.beat(core.store, system.JOB_WATCH)
     return done

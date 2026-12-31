@@ -74,7 +74,7 @@ from mvd.monitoring.registry import (
 )
 from mvd.monitoring.rules import Event, Policy, in_quiet_hours
 from mvd.monitoring.runner import SILENCE_SOURCES, Measured, Outcome
-from mvd.monitoring.store import CHANGED, RECOVERY_ACTOR, Incident, Ledger, Notice
+from mvd.monitoring.store import CHANGED, MOST_OPEN, RECOVERY_ACTOR, Incident, Ledger, Notice
 from mvd.monitoring.visits import SiteVisits
 
 log = logging.getLogger(__name__)
@@ -1094,6 +1094,24 @@ class Service:
                     )
                 elif event is Event.RECOVERED and outcome.incident is not None:
                     self.incident_closed(outcome.incident, actor, "recovered")
+
+    def tell_open(self, actor: str) -> None:
+        """Every problem that is open now, for whoever missed that one began or ended. Not of a
+        device at home, as in :meth:`publish`."""
+        incidents = self.ledger.open_incidents()
+        if len(incidents) >= MOST_OPEN:
+            return  # not the whole list, so it says nothing about what is gone
+        try:
+            registry = self.registry()
+        except RegistryError:
+            return
+        checks = registry.checks if registry else {}
+        told = [
+            _event_data(i)
+            for i in incidents
+            if i.check_id not in checks or checks[i.check_id].type != DEVICE
+        ]
+        self.core.events.publish("monitoring.incidents.checked", actor, {"open": told})
 
     def incident_closed(self, incident: Incident, actor: str, how: str) -> None:
         try:

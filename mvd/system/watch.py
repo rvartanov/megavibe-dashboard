@@ -17,6 +17,7 @@ from typing import Any
 from mvd.core.context import Core
 from mvd.core.identity import Kind
 from mvd.system.certificates import when
+from mvd.system.inventory import Inventory
 from mvd.system.orders import Orders
 from mvd.system.runtime import expiry_state
 
@@ -40,6 +41,12 @@ def _hosts(report: dict[str, Any]) -> list[str]:
     return sorted(
         {str(x["host"]) for x in [*certificates, *sites] if isinstance(x, dict) and "host" in x}
     )
+
+
+def _failed_revision(reason: str) -> int | None:
+    """``revision 7 failed``, as :meth:`MachineRoutes.applied` writes it."""
+    number = reason.removeprefix("revision ").partition(" ")[0]
+    return int(number) if number.isdigit() else None
 
 
 def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
@@ -90,7 +97,30 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
     # What is left, for whoever still waits for a machine or a host name that is gone.
     with core.store.reading() as conn:
         known = [str(r[0]) for r in conn.execute("SELECT name FROM system_machine").fetchall()]
-    core.events.publish("system.machines.checked", ACTOR, {"machines": known, "hosts": hosts})
+        routes = [
+            {
+                "machine": name,
+                "paused": reason is not None and error is not None,
+                "revision": _failed_revision(reason) if reason and error else applied,
+                "code": error,
+            }
+            for name, reason, error, applied in conn.execute(
+                "SELECT name, paused_reason, apply_error, applied_revision FROM system_machine"
+                " ORDER BY name"
+            ).fetchall()
+        ]
+    seen_before = Inventory(core)
+    left = {name: seen_before.left(name) for name in known}
+    nothing_new = {
+        topic: [name for name in known if not left[name][topic]]
+        for topic in ("inventory", "errors")
+    }
+    # Also how things stand now, for whoever missed the one time it was told.
+    core.events.publish(
+        "system.machines.checked",
+        ACTOR,
+        {"machines": known, "hosts": hosts, "routes": routes, **nothing_new},
+    )
     # Orders for machines (ADR 0016): end what nobody fetched, tell what never came back.
     held = Orders(core, now=lambda: now)
     held.tidy()
@@ -100,6 +130,7 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
         if not core.events.publish("system.order.lost", ACTOR, order).failed:
             held.lost_told(order["id"])
             counts["orders_lost"] += 1
+    held.tell_differences(core, ACTOR)
     # Nor may the daily comparison with the machine's journal stay away unseen.
     silent_logs = held.not_compared()
     counts["orders_not_compared"] = len(silent_logs)
