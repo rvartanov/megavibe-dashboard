@@ -296,7 +296,7 @@
   "agents.connection.renew": "Sleutel vernieuwen",
   "agents.connection.renew_named": "Sleutel vernieuwen voor de rol {role}",
   "agents.connection.renewed": "Nieuwe sleutel gemaakt. Kopieer hem nu: hij wordt maar één keer getoond.",
-  "agents.connection.replace_named": "Sleutel {name} vernieuwen",
+  "agents.connection.replace_named": "Sleutel vernieuwen: {name}",
   "agents.connection.revoke": "Sleutel intrekken",
   "agents.connection.revoke_named": "Sleutel intrekken: {name}",
   "agents.connection.revoke_text": "De dienst die deze sleutel gebruikt, heeft meteen geen toegang meer.",
