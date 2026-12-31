@@ -13,10 +13,11 @@ takes the visitor totals of the public sites this machine serves (through ``Core
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable, Callable
 from datetime import date
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypeVar
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
@@ -31,6 +32,7 @@ from mvd.system.machine_routes import MachineRoutes
 from mvd.system.machines import Machines, counts, machine_name, principal_name, scope
 
 MAX_REPORT_BYTES = 256 * 1024
+MAX_SMALL_BYTES = 4 * 1024  # a code or a result of a few fields, whatever is escaped in it
 MAX_ITEMS = 500
 MAX_AHEAD = 10
 # What may be announced: a name as the machine reports it, short enough that all of them fit in
@@ -44,6 +46,7 @@ AHEAD_NAMES = {
 MAX_LATE_SECONDS = 7 * 24 * 3600
 MAX_TIME = 253_402_300_799  # the last second of the year 9999
 Text = Field(max_length=253)
+Shape = TypeVar("Shape", bound=BaseModel)
 
 
 MAX_AWAY_DAYS = 365
@@ -398,7 +401,7 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
             )
 
     @api.post("/agent/enrol")
-    def enrol(body: Enrol) -> dict[str, Any]:
+    def enrol(body: EnrolBody) -> dict[str, Any]:
         try:
             # The code, the token, the revocation of earlier tokens and the audit entry
             # commit together or not at all.
@@ -436,7 +439,7 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
             return perform(core, who, actions.AGENT_POLL, run, scope=scope(name))
 
     @api.post("/agent/applied")
-    def agent_applied(body: Applied, who: CallerDep) -> dict[str, Any]:
+    def agent_applied(who: CallerDep, body: AppliedBody) -> dict[str, Any]:
         name = own_machine(who)
         with errors():
             done: dict[str, Any] = perform(
@@ -718,14 +721,14 @@ def _stored(done: Recorded) -> str:
     return f"refused={refused} events={','.join(done.events)}"
 
 
-async def _limited(request: Request) -> bytes:
+async def _limited(request: Request, limit: int = MAX_REPORT_BYTES) -> bytes:
     declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > MAX_REPORT_BYTES:
+    if declared.isdigit() and int(declared) > limit:
         raise _invalid()
     raw = bytearray()
     async for chunk in request.stream():
         raw += chunk
-        if len(raw) > MAX_REPORT_BYTES:
+        if len(raw) > limit:
             raise _invalid()  # stop reading at the limit, also for a streamed body
     return bytes(raw)
 
@@ -735,3 +738,19 @@ def _invalid() -> HTTPException:
         status.HTTP_400_BAD_REQUEST,
         {"code": "report_invalid", "message": "report has an unknown shape", "reason": ""},
     )
+
+
+def _small(shape: type[Shape]) -> Callable[[Request], Awaitable[Shape]]:
+    """The body as ``shape``, read no further than a small limit."""
+
+    async def read(request: Request) -> Shape:
+        try:
+            return shape.model_validate_json(await _limited(request, MAX_SMALL_BYTES))
+        except ValueError:
+            raise _invalid() from None
+
+    return read
+
+
+EnrolBody = Annotated[Enrol, Depends(_small(Enrol))]
+AppliedBody = Annotated[Applied, Depends(_small(Applied))]

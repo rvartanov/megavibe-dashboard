@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -249,6 +250,17 @@ def test_a_session_ends_on_time(shell: World) -> None:
     clock += KEEP + timedelta(days=1)
     late.tidy()
     assert Sessions(shell.core, late).log("server-a") == []
+
+
+def test_nobody_runs_a_command_in_a_session_for_someone(shell: World) -> None:
+    """An order in a session does not keep for whom it is, so nobody would check their rights."""
+    mine = session(shell)
+    who = Tools(shell).who
+    sessions = Sessions(shell.core, Orders(shell.core))
+    with pytest.raises(StateError) as refused:
+        sessions.run(replace(who, within=shell.person), mine, "id", 5)
+    assert refused.value.code == "order_role_only"
+    assert sessions.run(who, mine, "id", 5)["status"] == "waiting"
 
 
 def test_an_approval_is_for_the_session_and_not_for_every_command(world: World) -> None:

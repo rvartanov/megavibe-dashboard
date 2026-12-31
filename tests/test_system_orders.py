@@ -877,6 +877,22 @@ def test_a_journal_with_a_clock_that_is_centuries_off_is_refused(world: World) -
     assert 400 <= answer.status_code < 500
 
 
+def test_a_list_of_the_agent_is_read_up_to_its_limit(world: World) -> None:
+    def send(path: str, body: dict[str, Any], room: int = 0) -> int:
+        text = json.dumps(body).encode() + b" " * room  # still good JSON
+        answer = world.client.post(f"{BASE}/agent/{path}", content=text, headers=world.agent)
+        return int(answer.status_code)
+
+    now = int(datetime.now(UTC).timestamp())
+    longest = [2**53 - n for n in range(5000)]
+    journal = {"since": now - 60, "until": now, "now": now, "numbers": longest}
+    assert send("journal", journal) == 200
+    assert send("journal", journal, 128 * 1024) == 400
+    # The courier takes 1 MiB from the runner, and the piece it was reading.
+    assert send("access", {"access": ACCESS}, 1088 * 1024) == 200
+    assert send("access", {"access": ACCESS}, 1100 * 1024) == 400
+
+
 def test_an_order_that_is_not_in_the_journal_is_told_once(world: World) -> None:
     compared_to(world, hours=2)
     ran_before(world, minutes=30)

@@ -3,6 +3,7 @@ scoped token, polling and reports. Synthetic data only."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -267,6 +268,29 @@ def test_a_report_of_unknown_shape_or_size_is_refused(world: tuple[Core, TestCli
         headers={**agent, "Content-Type": "application/json"},
     )
     assert streamed.status_code == 400
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_the_small_addresses_of_the_agent_read_a_small_body_only(
+    world: tuple[Core, TestClient], stream: bool
+) -> None:
+    core, client = world
+    made = client.post(f"{BASE}/machines", json={"name": "server-a"}, headers=admin(core))
+    code = {"machine": "server-a", "code": made.json()["code"], "version": "0.1"}
+
+    def send(path: str, body: dict[str, Any], room: int, **headers: str) -> Any:
+        text = json.dumps(body).encode() + b" " * room  # still good JSON
+        content = iter([text[:50], text[50:]]) if stream else text
+        return client.post(f"{BASE}/agent/{path}", content=content, headers=headers)
+
+    # Nobody has to sign in for this one.
+    assert send("enrol", code, 5000).status_code == 400
+    answer = send("enrol", code, 0)  # the code was not used up
+    assert answer.status_code == 200
+    agent = bearer(answer.json()["token"])
+    applied = {"revision": 0, "ok": True}
+    assert send("applied", applied, 5000, **agent).status_code == 400
+    assert send("applied", applied, 0, **agent).status_code == 200
 
 
 def test_a_new_code_cuts_off_the_old_agent_and_removal_cuts_off_all(
