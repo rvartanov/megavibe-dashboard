@@ -53,23 +53,23 @@ def _signed_in(client: TestClient, token: str) -> None:
     make_strong(client.app.state.core, client)  # type: ignore[attr-defined]
 
 
-def _role(client: TestClient, name: str = "watcher") -> str:
+def _role(client: TestClient, name: str = "watcher", right: str = "monitoring.status.read") -> str:
     made = client.post("/api/core/estate/roles", json={"name": name}, headers=ORIGIN)
     assert made.status_code == 201, made.text
     role_id = str(made.json()["id"])
     granted = client.post(
         f"/api/core/estate/roles/{role_id}/grants",
-        json={"pattern": "monitoring.status.read"},
+        json={"pattern": right},
         headers=ORIGIN,
     )
     assert granted.status_code == 201, granted.text
     return role_id
 
 
-def _connect(client: TestClient, role_id: str, via: str = "bearer") -> Any:
+def _connect(client: TestClient, role_id: str, via: str = "bearer", **more: Any) -> Any:
     return client.post(
         f"/api/core/estate/roles/{role_id}/connections",
-        json={"name": "claude-one", "via": via, "days": 30},
+        json={"name": "claude-one", "via": via, "days": 30, **more},
         headers=ORIGIN,
     )
 
@@ -191,3 +191,27 @@ def test_the_access_log_never_shows_what_someone_searched_for() -> None:
     line = '"GET /api/ai/muse/back?code=made-up&state=x HTTP/1.1"'
     assert redact(line) == '"GET /api/ai/muse/back?••• HTTP/1.1"'
     assert redact("/_mvd/callback?code=made-up") == "/_mvd/callback?•••"
+
+
+def test_a_key_or_address_can_have_several_roles(core: Core, client: TestClient) -> None:
+    """As an app that signs in can (ADR 0028 decision 7): their rights add up."""
+    _, token = _admin(core)
+    _signed_in(client, token)
+    first = _role(client, "reader", "core.audit.read")
+    second = _role(client, "looker")
+    risky = _role(client, "keeper", "core.token.issue")
+    made = _connect(client, first, also=[second, first])
+    assert made.status_code == 201, made.text
+    who = core.identities.authenticate(made.json()["token"])
+    assert who is not None
+    assert set(who.roles) == {"reader", "looker"}
+    for right in ("core.audit.read", "monitoring.status.read"):
+        assert core.permissions.allowed(who, right)
+    # All or nothing: a role that is not there, and a risky one with a secret address.
+    for name, also, via, code in (
+        ("agent-x", ["r_none"], "bearer", 404),
+        ("agent-y", [risky], "url", 400),
+    ):
+        refused = _connect(client, first, name=name, also=also, via=via)
+        assert refused.status_code == code, refused.text
+        assert core.identities.by_name(name) is None

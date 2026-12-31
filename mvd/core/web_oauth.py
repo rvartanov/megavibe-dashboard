@@ -47,6 +47,7 @@ from mvd.core.web import (
     refuse_if_throttled,
     require_strong,
 )
+from mvd.core.web_roles import further_roles
 
 MAX_FORM_BYTES = 16 * 1024
 RESOURCE_METADATA = "/.well-known/oauth-protected-resource"
@@ -381,32 +382,7 @@ def api_routes(api: APIRouter, core: Core) -> None:
             return {"redirect": _connect_with_rights(core, who, request_id, body)}
         role_id, name = body.role, body.name
         assert role_id is not None  # noqa: S101 (checked above)
-        also = list(dict.fromkeys(r for r in body.also if r != role_id))
-        for extra in also:
-            found = core.roles.role(extra)
-            if found is None or not found.active:
-                raise HTTPException(status.HTTP_404_NOT_FOUND, "one of these roles is unknown")
-        # Each further role is a change of its own: it is held like the first, and when
-        # any of them needs an approval the combined change is refused (one approval
-        # records one action), so the person connects with fewer roles.
-        modes = [core.permissions.mode(who, manage, f"role:{r}") for r in also]
-        if None in modes:
-            refused = also[modes.index(None)]
-            core.audit.append(who.actor, manage, f"connect name={name} role={refused}", "denied")
-            raise HTTPException(
-                status.HTTP_403_FORBIDDEN,
-                {"code": "role_not_allowed", "message": "you may not give one of these roles"},
-            )
-        if Mode.APPROVE in modes:
-            guarded = also[modes.index(Mode.APPROVE)]
-            core.audit.append(who.actor, manage, f"connect name={name} role={guarded}", "denied")
-            raise HTTPException(
-                status.HTTP_403_FORBIDDEN,
-                {
-                    "code": "roles_need_approval",
-                    "message": "one of these roles needs an approval here; connect with fewer",
-                },
-            )
+        also, strict = further_roles(core, who, name, role_id, body.also)
 
         def run() -> tuple[Principal, str, str]:
             entity, assignment, _ = core.roles.connect(
@@ -428,7 +404,7 @@ def api_routes(api: APIRouter, core: Core) -> None:
                 detail=f"connect name={name} via=oauth days={body.days}"
                 + (f" also={' '.join(also)}" if also else ""),
                 outcome_detail=lambda r: f"principal={r[0].id} assignment={r[1]}",
-                at_least=strictest([m for m in modes if m is not None] + [Mode.FREE]),
+                at_least=strict,
             )
         except (RoleError, GrantError) as exc:
             raise bad_request(exc) from None
