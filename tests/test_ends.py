@@ -236,8 +236,8 @@ def test_the_page_sets_an_end(core: Core, admin: Principal, agent: Principal) ->
         two = client.put(f"{API}/{what}/end", json={"days": 1, "hours": 1}, headers=ORIGIN)
         assert two.status_code == 422
         by_key = {"Authorization": f"Bearer {key}"}
-        with TestClient(client.app) as other:
-            assert other.put(f"{API}/{what}/end", json={}, headers=by_key).status_code == 403
+        other = TestClient(client.app, base_url=MVD)
+        assert other.put(f"{API}/{what}/end", json={}, headers=by_key).status_code == 403
         assert client.put(f"{API}/{what}/end", json={}, headers=ORIGIN).json() == {"ends_at": None}
     assert core.permissions.allowed(agent, WRITE)
     assert core.permissions.allowed(agent, WIKI)
