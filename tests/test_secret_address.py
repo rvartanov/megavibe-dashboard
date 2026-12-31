@@ -119,6 +119,10 @@ def test_what_exists_keeps_working_and_gets_no_successor(
     assert refused.status_code == 400
     assert "secret address" in refused.json()["detail"]
     assert core.identities.authenticate(secret, via="url") is not None
+    # Once that role is ended for good, its address never works again and stands in nobody's way.
+    core.roles.end_assignment(assignment.id, by=admin)
+    assert core.identities.authenticate(secret, via="url") is None
+    core.permissions.grant(agent, by=admin, pattern=RISKY)
 
 
 @pytest.fixture

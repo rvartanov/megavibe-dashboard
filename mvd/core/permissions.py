@@ -1130,7 +1130,10 @@ class Permissions:
         def now() -> set[tuple[str, str]]:
             rows = conn.execute(
                 "SELECT DISTINCT principal FROM token WHERE via = 'url' AND revoked_at IS NULL"
-                " AND (expires_at IS NULL OR expires_at > ?)",
+                " AND (expires_at IS NULL OR expires_at > ?)"
+                # The address of a role that was ended for good never works again.
+                " AND NOT EXISTS (SELECT 1 FROM assignment a WHERE a.id = token.assignment"
+                " AND a.ended_at IS NOT NULL)",
                 (utc_now(),),
             ).fetchall()
             return {(str(r[0]), g) for r in rows for g in self._risky_grants(conn, str(r[0]))}
