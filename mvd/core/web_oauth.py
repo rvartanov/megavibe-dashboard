@@ -23,7 +23,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field, StringConstraints
 
 from mvd.core.builtin import had_a_key
-from mvd.core.connecting import MAX_SINGLE, SingleRight, connect_new
+from mvd.core.connecting import MAX_SINGLE, Singles, connect_new
 from mvd.core.context import Core
 from mvd.core.identity import DEFAULT_TOKEN_DAYS, MACHINE, MAX_TOKEN_DAYS, Kind, Principal
 from mvd.core.oauth import (
@@ -307,7 +307,7 @@ class OAuthDecision(BaseModel):
         default_factory=list, max_length=4
     )
     # Single rights beside the roles, or instead of them (ADR 0028 decisions 3 and 7).
-    grants: list[SingleRight] = Field(default_factory=list, max_length=MAX_SINGLE)
+    grants: Singles = Field(default_factory=list, max_length=MAX_SINGLE)
     name: str | None = Field(default=None, min_length=1, max_length=48)
     # Instead of all that: the id of an agent that exists. It keeps its name, roles, tasks and
     # conversations, and this sign-in takes the place of the one it had (ADR 0028 decision 8).
@@ -449,6 +449,9 @@ def _reconnect(core: Core, who: Principal, request_id: str, agent_id: str, days:
 
     def run() -> tuple[str, str]:
         core.roles.check_way_in(agent, by=who)
+        if not roles and core.roles.paused_roles(agent):
+            # The new sign-in would rest on no role at all, also after the role is resumed.
+            raise RoleError("the role is disabled")
         ended = {c.id for c in core.oauth.connections(agent.id)}
         location = core.oauth.approve(
             request_id, entity=agent, assignment=assignment, days=days, by=who, replace=True

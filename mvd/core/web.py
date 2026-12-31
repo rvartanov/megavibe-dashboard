@@ -92,6 +92,7 @@ from mvd.core.proposals import (
 from mvd.core.push import SEND as PUSH_SEND
 from mvd.core.push import URGENT as PUSH_URGENT
 from mvd.core.push import PushError, both
+from mvd.core.roles import RoleError
 from mvd.core.sessions import COOKIE, FRESH_MINUTES, SessionError
 from mvd.core.settings import GENERAL, LANGUAGE
 from mvd.core.settings import MANAGE as SETTINGS_MANAGE
@@ -1591,6 +1592,11 @@ def router(core: Core) -> APIRouter:
                     "a token can only be issued for yourself "
                     "or for an agent with no more rights than you",
                 )
+            if target.id != who.id:
+                try:
+                    core.roles.check_way_in(target, by=who)
+                except RoleError as exc:
+                    raise bad_request(exc) from None
             restriction = None
             if body.patterns is not None:
                 if body.scope is not None and not core.permissions.scope_ok(body.scope):

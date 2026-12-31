@@ -21,7 +21,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from mvd.core.connecting import MAX_SINGLE, SingleRight, connect_new
+from mvd.core.connecting import MAX_SINGLE, Singles, connect_new
 from mvd.core.context import Core
 from mvd.core.identity import (
     MAX_TOKEN_DAYS,
@@ -118,7 +118,7 @@ class NewConnection(BaseModel):
         default_factory=list, max_length=4
     )
     # Single rights beside the roles, or instead of them (ADR 0028 decisions 3 and 7).
-    grants: list[SingleRight] = Field(default_factory=list, max_length=MAX_SINGLE)
+    grants: Singles = Field(default_factory=list, max_length=MAX_SINGLE)
     sort: Sort | None = None
     # Not said: 90 for a key, 30 for a secret address (ADR 0028 decision 9).
     days: int | None = Field(default=None, ge=1, le=MAX_TOKEN_DAYS)
@@ -539,4 +539,5 @@ def routes(api: APIRouter, core: Core) -> None:
         role_id: str, body: NewConnection, who: BrowserDep, request: Request
     ) -> dict[str, Any]:
         """As ``/estate/connections``, for this role."""
-        return connect(NewWho.model_validate(body.model_dump() | {"role": role_id}), who, request)
+        wanted = body.model_dump() | {"role": role_of(role_id).id}
+        return connect(NewWho.model_validate(wanted), who, request)

@@ -1147,6 +1147,25 @@ def _reconnect(client: TestClient, request_id: str, agent: str, **more: Any) -> 
     )
 
 
+def test_an_app_does_not_connect_again_while_the_only_role_is_paused(
+    core: Core, client: TestClient
+) -> None:
+    got = _connected(core, client)
+    [connection] = core.oauth.connections()
+    agent = core.identities.get(connection.principal)
+    assert agent is not None
+    [(_, role, _)] = core.roles.live_roles_direct(agent)
+    admin = core.identities.by_name("admin")
+    assert admin is not None
+    core.roles.set_role_active(role, False, by=admin)
+    client.cookies.clear()
+    request_id, _ = _pending(client, got["admin"])
+    refused = _reconnect(client, request_id, agent.id)
+    assert (refused.status_code, "disabled" in refused.text) == (400, True)
+    core.roles.set_role_active(role, True, by=admin)
+    assert _reconnect(client, request_id, agent.id).status_code == 200
+
+
 def test_an_app_that_connects_again_goes_on_as_the_agent_it_was(
     core: Core, client: TestClient
 ) -> None:

@@ -6,13 +6,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Annotated
 
 from fastapi import HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, BeforeValidator
 
 from mvd.core.context import Core
 from mvd.core.identity import Principal, Sort
-from mvd.core.permissions import GrantError, Mode, strictest
+from mvd.core.permissions import Grant, GrantError, Mode, strictest
 from mvd.core.roles import RoleError
 from mvd.core.web import bad_request, perform
 
@@ -30,6 +31,15 @@ class SingleRight(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.role or self.pattern}@{self.scope or '*'}:{self.mode.value}"
+
+    def risky(self, core: Core) -> bool:
+        return core.permissions.risky(
+            Grant("", "", self.role, self.pattern, self.scope, self.mode, ())
+        )
+
+
+# None as well: that is what a program from before single rights may send.
+Singles = Annotated[list[SingleRight], BeforeValidator(lambda v: v or [])]
 
 
 @dataclass(frozen=True)
@@ -76,13 +86,17 @@ def connect_new(
                 assignment = given.id
             more = [core.roles.assign(r, by=who, principal=entity).id for r in also]
             for one in grants:
-                core.permissions.grant(
+                right = core.permissions.grant(
                     entity,
                     by=who,
                     role=one.role,
                     pattern=one.pattern,
                     scope=one.scope,
                     mode=one.mode,
+                )
+                # One entry each: together they do not fit in the line of the connection.
+                core.audit.append(
+                    who.actor, GRANT, f"principal:{entity.id} grant={right.id} {one}"[:900], "ok"
                 )
         except (RoleError, GrantError) as exc:
             raise bad_request(exc) from None
@@ -93,7 +107,9 @@ def connect_new(
     if also:
         said += f" also={' '.join(also)}"
     if grants:
-        said += f" rights={' '.join(map(str, grants))}"
+        # Risky ones first: a long list is cut off here, and complete in the log.
+        said += f" rights={len(grants)}: "
+        said += " ".join(str(one) for one in sorted(grants, key=lambda g: not g.risky(core)))
     return perform(
         core,
         who,

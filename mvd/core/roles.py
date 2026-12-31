@@ -778,16 +778,21 @@ class Roles:
         if maker is not None and maker != by.id:
             raise RoleError("only the person who connected this agent renews its key")
         self._check_rights(by, agent)
-        with self._store.reading() as conn:
-            paused = conn.execute(
-                "SELECT DISTINCT role FROM assignment WHERE principal = ? AND ended_at IS NULL"
-                " AND (ends_at IS NULL OR ends_at > ?)",
-                (agent.id, utc_now()),
-            ).fetchall()
-        for (role_id,) in paused:  # counts again once it is resumed
-            self._check_holder(by, Holder("role", str(role_id)))
+        for role_id in self.paused_roles(agent):  # counts again once it is resumed
+            self._check_holder(by, Holder("role", role_id))
         if not self._permissions.covers_all(by, agent):  # what a group gives
             raise RoleError("you cannot hand out what you do not hold")
+
+    def paused_roles(self, principal: Principal) -> list[str]:
+        """The ids of the roles somebody was given directly that are switched off now."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT r.id FROM assignment a JOIN role r ON r.id = a.role"
+                " WHERE a.principal = ? AND a.ended_at IS NULL AND r.active = 0"
+                " AND (a.ends_at IS NULL OR a.ends_at > ?)",
+                (principal.id, utc_now()),
+            ).fetchall()
+        return [str(r[0]) for r in rows]
 
     # -- checks -----------------------------------------------------------
 

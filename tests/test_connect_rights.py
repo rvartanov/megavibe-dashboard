@@ -76,7 +76,7 @@ def test_a_key_with_single_rights_only(core: Core, client: TestClient) -> None:
     role = _role(core, person, "keeps-the-wiki", "docs.page.write")
     core.roles.assign(role, by=person, principal=who)
     assert core.permissions.mode(who, "docs.page.write") is Mode.FREE
-    told = f"rights={READ}@*:free {WRITE}@*:report"
+    told = f"rights=2: {READ}@*:free {WRITE}@*:report"
     assert any(told in e.target for e in core.audit.entries() if e.action == "core.role.manage")
 
 
@@ -159,3 +159,58 @@ def test_a_paused_role_counts_when_a_new_way_in_is_given(core: Core, client: Tes
     core.permissions.revoke(held.id)
     with pytest.raises(RoleError, match="do not hold"):
         core.roles.check_way_in(agent, by=person)
+
+
+@pytest.mark.parametrize("route", ["replace", "issue"])
+def test_nobody_else_gets_a_key_of_an_agent_somebody_connected(
+    core: Core, client: TestClient, route: str
+) -> None:
+    """Its maker gives it more later, because nobody else has seen its key."""
+    maker = core.identities.add("person-b", Kind.PERSON)
+    core.permissions.grant(maker, by=maker, bootstrap=True, role="admin")
+    for pattern in ("core.role.manage", RISKY):
+        core.permissions.grant(maker, by=maker, bootstrap=True, pattern=pattern)
+    agent, _ = core.roles.connect_alone("agent-a", by=maker, days=1)
+    role = _role(core, maker, "tells-roles", RISKY)
+    core.roles.assign(role, by=maker, principal=agent)
+    core.roles.set_role_active(role, False, by=maker)
+    _person(core, client)  # does not hold what the role gives
+
+    def ask(who: Principal) -> Any:
+        [token] = [t for t in core.identities.tokens(who.id) if not t["replaced_by"]]
+        path = f"tokens/{token['id']}/replace" if route == "replace" else None
+        path = path or f"principals/{who.id}/tokens"
+        return client.post(f"{API}/{path}", json={"label": "again", "days": 1}, headers=ORIGIN)
+
+    refused = ask(agent)
+    assert refused.status_code == 400, refused.text
+    assert "who connected this agent" in refused.text
+    assert len(core.identities.tokens(agent.id)) == 1
+    made = _connect(client, name="agent-b", grants=[{"pattern": READ}], sort="ai")
+    own = core.identities.get(made.json()["principal"])
+    assert own is not None
+    assert ask(own).status_code == 201
+
+
+def test_every_right_has_its_own_line_in_the_log(core: Core, client: TestClient) -> None:
+    """Also behind one with a very long place, which the line of the connection cuts off."""
+    _person(core, client, RISKY, mode=Mode.REPORT)
+    long = "board:" + "/".join(["a" * 60] * 9)
+    made = _connect(client, grants=[{"pattern": READ, "scope": long}, {"pattern": RISKY}])
+    assert made.status_code == 201, made.text
+    lines = [e.target for e in core.audit.entries() if e.action == "core.grant.manage"]
+    [first, second] = [t for t in lines if t.startswith(f"principal:{made.json()['principal']} ")]
+    assert f"{READ}@{long}:free" in first
+    assert f"{RISKY}@*:free" in second
+    # The notice names what is risky first.
+    assert f"rights=2: {RISKY}@*:free" in str(core.approvals.reports()[0]["target"])
+
+
+def test_what_a_connection_may_leave_out(core: Core, client: TestClient) -> None:
+    person = _person(core, client)
+    role = _role(core, person, "reads", READ)
+    asked = {"name": "agent-a", "grants": None}
+    path = f"{API}/estate/roles/{role}/connections"
+    assert client.post(path, json=asked, headers=ORIGIN).status_code == 201
+    unknown = client.post(path.replace(role, "a%20b"), json=asked, headers=ORIGIN)
+    assert unknown.status_code == 404
