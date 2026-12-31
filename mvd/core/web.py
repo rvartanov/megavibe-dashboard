@@ -53,6 +53,7 @@ from mvd.core.credentials import (
     SignInFailed,
 )
 from mvd.core.domain import Domain, NavItem
+from mvd.core.ends import End, passed
 from mvd.core.identity import (
     DEFAULT_TOKEN_DAYS,
     MAX_TOKEN_DAYS,
@@ -933,11 +934,12 @@ class NewPasskey(BaseModel):
     name: str = Field(default="", max_length=100)
 
 
-class NewGrant(BaseModel):
+class NewGrant(End):
     role: str | None = None
     pattern: str | None = None
     scope: str | None = None
     mode: Mode = Mode.FREE
+    note: str = Field(default="", max_length=1000)  # the core says how long it may be
 
 
 class GrantMode(BaseModel):
@@ -1738,10 +1740,10 @@ def router(core: Core) -> APIRouter:
             core,
             who,
             "core.principal.read",
-            lambda: core.permissions.grants(target_of(principal_id)),
+            lambda: core.permissions.grants_of(target_of(principal_id).id, ended=True),
             scope=f"principal:{principal_id}",
         )
-        return [g.__dict__ for g in found]
+        return [{**g.__dict__, "ended": passed(g.ends_at)} for g in found]
 
     @api.post("/principals/{principal_id}/grants", status_code=201)
     def add_grant(
@@ -1758,6 +1760,8 @@ def router(core: Core) -> APIRouter:
                     pattern=body.pattern,
                     scope=body.scope,
                     mode=body.mode,
+                    ends_at=body.until(),
+                    note=body.note,
                 )
             except GrantError as exc:
                 raise bad_request(exc) from None
@@ -1768,7 +1772,8 @@ def router(core: Core) -> APIRouter:
             "core.grant.manage",
             run,
             scope=f"principal:{principal_id}",
-            detail=f"role={body.role} pattern={body.pattern} scope={body.scope} mode={body.mode}",
+            detail=f"role={body.role} pattern={body.pattern} scope={body.scope} mode={body.mode}"
+            f" end={End.__str__(body)}",
             outcome_detail=lambda g: f"grant={g.id}",
         )
         return grant.__dict__
@@ -1806,6 +1811,28 @@ def router(core: Core) -> APIRouter:
         if not changed:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such grant")
         return {"id": grant_id, "mode": body.mode}
+
+    @api.put("/grants/{grant_id}/end")
+    def end_of_grant(
+        grant_id: str, body: End, who: BrowserDep, request: Request
+    ) -> dict[str, str | None]:
+        """Let a single right end at another moment, also one that ended (ADR 0028 decision 29)."""
+        detail = f"grant={grant_id} end={body}"
+        person_strong(request, who, "core.grant.manage", detail)
+
+        def run() -> Grant | None:
+            try:
+                return core.permissions.set_end(grant_id, body.until(), by=who)
+            except GrantError as exc:
+                raise bad_request(exc) from None
+
+        affected = core.permissions.affected(grant_id)
+        if affected is None:
+            no_such_grant(who)
+        changed = perform(core, who, "core.grant.manage", run, scope=affected, detail=detail)
+        if changed is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such grant")
+        return {"ends_at": changed.ends_at}
 
     @api.post("/grants/{grant_id}/count")
     def count_grant(grant_id: str, who: BrowserDep, request: Request) -> dict[str, bool]:

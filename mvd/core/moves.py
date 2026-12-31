@@ -230,6 +230,8 @@ def carry(
     with store.unit() as conn:
         before = reach(perms, old, actions)
         adding = _reach(perms, _adding(perms), old, actions)
+        until = _ends(perms, _all_grants(perms), old, actions)
+        until_adding = _ends(perms, _adding(perms), old, actions)
         tokens = _tokens(conn)
         # A right on the object itself goes along with it.
         kept = 0
@@ -242,8 +244,9 @@ def carry(
         if keep_out:
             kept_out = _keep_out(perms, conn, new, actions, before, adding)
         now = _reach(perms, _adding(perms), new, actions)
-        kept += _give_missing(conn, adding, now, new, by, adds=True)
-        kept += _give_missing(conn, before, reach(perms, new, actions), new, by, adds=False)
+        kept += _give_missing(conn, adding, now, new, by, until_adding, adds=True)
+        now = reach(perms, new, actions)
+        kept += _give_missing(conn, before, now, new, by, until, adds=False)
         kept += _keep_tokens(perms, conn, tokens, old, new, actions)
         after = reach(perms, new, actions)
         changes = _changes(before, after)
@@ -262,8 +265,38 @@ def carry(
         return Carried(kept, kept_out, tuple(changes))
 
 
+Until = dict[tuple[str, str], str]
+
+
+def _ends(
+    perms: Permissions,
+    everybody: Mapping[str, Sequence[Grant | HolderGrant]],
+    scope: str,
+    actions: Sequence[str],
+) -> Until:
+    """``(holder, action)`` with the moment it stops at ``scope``, for what stops there."""
+    found: Until = {}
+    for holder, grants in everybody.items():
+        if all(getattr(g, "ends_at", None) is None for g in grants):
+            continue
+        for action in actions:
+            last: list[str | None] = [
+                getattr(g, "ends_at", None) for g in grants if perms.grants_mode([g], action, scope)
+            ]
+            if last and None not in last:
+                found[holder, action] = max(end for end in last if end is not None)
+    return found
+
+
 def _give_missing(
-    conn: sqlite3.Connection, before: Reach, now: Reach, new: str, by: str, *, adds: bool
+    conn: sqlite3.Connection,
+    before: Reach,
+    now: Reach,
+    new: str,
+    by: str,
+    until: Until,
+    *,
+    adds: bool,
 ) -> int:
     """What a holder had and does not have at ``new``, or looser there, as a right on it alone."""
     count = 0
@@ -271,7 +304,7 @@ def _give_missing(
         for action, mode in held.items():
             at_new = now.get(holder, {}).get(action)
             if at_new is None or stricter(mode, at_new):
-                _give(conn, holder, action, new, mode, by, adds=adds)
+                _give(conn, holder, action, new, mode, by, until.get((holder, action)), adds=adds)
                 count += 1
     return count
 
@@ -330,6 +363,7 @@ def _give(
     scope: str,
     mode: Mode,
     by: str,
+    until: str | None = None,
     *,
     adds: bool,
 ) -> None:
@@ -338,8 +372,8 @@ def _give(
     if kind == "principal":
         conn.execute(
             "INSERT INTO grant_entry (id, pattern, scope, mode, granted_by, granted_at, principal,"
-            " adds_up) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (grant := "g_" + secrets.token_hex(8), *values, int(adds)),
+            " adds_up, ends_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (grant := "g_" + secrets.token_hex(8), *values, int(adds), until),
         )
     else:
         column = "role" if kind == "role" else "grp"

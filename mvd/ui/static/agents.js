@@ -3,11 +3,12 @@
 import { esc } from "/static/ds/js/nav.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import {
-  API, agentsOrigin, bindOnce, bindRights, bindSleeping, changer, confirmPart, credentialEntry, errorText, keepOnce, onceBoxes, onEach,
-  bindDisplayName, displayNamePart, loadRights, optional, quietIcon, recentPart, rights, rightsPart, seenText, send, sleeping, technicalName, wakeErrorText,
+  API, agentsOrigin, bindEnds, bindOnce, bindRights, bindSleeping, changer, confirmPart, credentialEntry, errorText, keepOnce, onceBoxes, onEach,
+  bindDisplayName, displayNamePart, loadRights, optional, quietIcon, recentPart, rights, rightsPart, seenText, roleRows, send, technicalName, wakeErrorText,
 } from "/static/access.js";
 import { agentShown, roleShown } from "/static/actor.js";
 import { chosen, nameField, rightsField, rolesField, withoutRisky } from "/static/connect.js";
+import { endField, endOf } from "/static/ends.js";
 import { loadMay, mayPart } from "/static/may.js";
 import { readerPart } from "/static/vault_reader.js";
 
@@ -184,20 +185,14 @@ export async function showRemove(ctx, said = "", chosen = null) {
 function rolesPart(ctx, agent, roles, may, asleep = []) {
   const { t } = ctx;
   if (!agent.roles) return "";
-  const rows = agent.roles.map((r) => {
-    const facts = [r.group ? t("access.role.through_group") : "", r.ends_at ? t("access.role.until", { date: formatDay(r.ends_at) }) : ""].filter(Boolean).join(" · ");
-    const end = may(MANAGE) && !r.group
-      ? confirmPart(ctx, { label: t("agents.role.end"), named: t("agents.role.end_named", { name: roleShown(r.name) }), text: t("agents.role.end_text", { name: roleShown(r.name) }), attr: `data-end-role="${esc(r.assignment)}"` })
-      : "";
-    return `<li class="mvd-route"><span class="mvd-route__body"><a href="#/roles/${esc(r.id)}"><strong>${esc(roleShown(r.name))}</strong></a>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${asleep.some((a) => a.assignment === r.assignment) ? sleeping(ctx, may("core.role.manage") ? `estate/assignments/${r.assignment}` : "", roleShown(r.name)) : ""}${end}</li>`;
-  }).join("");
-  const free = roles.filter((r) => r.active && !agent.roles.some((own) => own.id === r.id));
+  const rows = roleRows(ctx, agent, { can: may(MANAGE), asleep, endText: "agents.role.end_text" });
+  const free = roles.filter((r) => r.active && ![...agent.roles, ...(agent.expired_roles || [])].some((own) => own.id === r.id));
   const add = may(MANAGE) && agent.active && free.length
     ? `<details class="mvd-mon-more"><summary>${esc(t("agents.role.add"))}</summary><form class="mvd-route-form" data-add-role>
       <label class="ds-field"><span class="ds-label">${esc(t("agents.key.role"))}</span>
       <select class="ds-select" name="role">${free.map((r) => `<option value="${esc(r.id)}">${esc(roleShown(r.name))}</option>`).join("")}</select>
       <span class="ds-hint">${esc(t("agents.role.add_hint"))}</span></label>
-      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("agents.role.give"))}</button></div></form></details>`
+      ${endField(ctx)}<div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("agents.role.give"))}</button></div></form></details>`
     : "";
   return `<section class="mvd-mon-section"><h2>${esc(t("agents.roles"))}</h2>
     ${rows ? `<ul class="mvd-role__list">${rows}</ul>` : `<p class="ds-muted">${esc(t("access.no_role"))}</p>`}${add}</section>`;
@@ -323,7 +318,7 @@ export async function showAgent(ctx, id) {
     <p>${esc(seenText(ctx, agent))}<br><span class="ds-muted">${esc(made)}</span></p>
     ${agent.sort === "machine" ? "" : `<p>${esc(t(agent.sort ? `who.sort.${agent.sort}` : "who.sort.ask"))}</p>`}
     ${mayPart(ctx, agent, allowed)}${vault}${rolesPart(ctx, agent, roles, may, allowed?.roles_asleep)}
-    ${rightsPart(ctx, { title: t("people.rights"), grants, rights: choice, asleep: allowed?.asleep, can: may("core.grant.manage") && agent.sort !== "machine", empty: t("agents.rights.empty") })}${connectionsPart(ctx, agent, clients, tokens, may, me)}
+    ${rightsPart(ctx, { title: t("people.rights"), grants, rights: choice, asleep: allowed?.asleep, ends: true, can: may("core.grant.manage") && agent.sort !== "machine", empty: t("agents.rights.empty") })}${connectionsPart(ctx, agent, clients, tokens, may, me)}
     ${may("core.principal.manage") && !agent.name.startsWith("machine.") ? displayNamePart(ctx, agent) + sortPart(ctx, agent) : ""}
     ${wakes ? wakePart(ctx, wakes.get(id), may) : ""}${recent}
     ${pause ? `<section class="mvd-mon-section">${pause}</section>` : ""}`;
@@ -333,13 +328,14 @@ export async function showAgent(ctx, id) {
   const on = onEach(main);
   bindDisplayName(ctx, change, `${API}/principals/${at}`);
   bindSleeping(ctx, change);
+  bindEnds(ctx, change);
   bindRights(ctx, change, `${API}/principals/${at}/grants`);
   on("[data-end-role]", "click", (el) =>
     change(() => send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.endRole)}`, "DELETE"), "agents.role.ended"));
   on("form[data-sort]", "submit", (el, data) =>
     change(() => send(ctx, `${API}/principals/${at}/sort`, "PUT", { sort: data.get("sort") }), "access.saved"));
   on("form[data-add-role]", "submit", (el, data) =>
-    change(() => send(ctx, `${API}/estate/roles/${encodeURIComponent(data.get("role"))}/assignments`, "POST", { principal: id }), "agents.role.given"));
+    change(() => send(ctx, `${API}/estate/roles/${encodeURIComponent(data.get("role"))}/assignments`, "POST", { principal: id, ...endOf(data) }), "agents.role.given"));
   on("[data-end-client]", "click", (el) =>
     change(() => send(ctx, `${API}/oauth/connections/${encodeURIComponent(el.dataset.endClient)}`, "DELETE"), "agents.connection.ended"));
   on("[data-revoke]", "click", (el) =>

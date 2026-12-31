@@ -26,9 +26,9 @@ import secrets
 import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import datetime
 
-from mvd.core import given
+from mvd.core import ends, given
 from mvd.core.identity import (
     NAME,
     Identities,
@@ -126,6 +126,13 @@ def _role(row: sqlite3.Row | tuple[object, ...]) -> Role:
 
 def _group(row: sqlite3.Row | tuple[object, ...]) -> Group:
     return Group(str(row[0]), str(row[1]), str(row[2]) == "umbrella")
+
+
+def _end(moment: datetime | None) -> str | None:
+    try:
+        return ends.stored(moment)
+    except ValueError as exc:
+        raise RoleError(str(exc)) from None
 
 
 def _assignment(row: sqlite3.Row | tuple[object, ...]) -> Assignment:
@@ -444,7 +451,7 @@ class Roles:
                 if {group.id, *umbrellas} & set(self._groups_of(by)):
                     raise RoleError("nobody widens a group they are in")
                 self._check_covers(by, [group.id, *umbrellas])
-                guard = self._permissions.address_guard(conn)
+                guard = self._permissions.guard(conn)
                 conn.execute(
                     "INSERT INTO group_member (grp, principal, added_by, added_at)"
                     " VALUES (?, ?, ?, ?)",
@@ -486,7 +493,7 @@ class Roles:
                     if found is not None:
                         self._check_giver(by, found)
                 self._check_covers(by, [umbrella.id])
-                guard = self._permissions.address_guard(conn)
+                guard = self._permissions.guard(conn)
                 conn.execute(
                     "INSERT INTO umbrella_member (umbrella, grp, added_by, added_at)"
                     " VALUES (?, ?, ?, ?)",
@@ -538,8 +545,7 @@ class Roles:
         role = self.role(role_id)
         if role is None:
             raise RoleError("unknown role")
-        if ends_at is not None and (ends_at.tzinfo is None or ends_at <= datetime.now(UTC)):
-            raise RoleError("an assignment ends at a future time with a time zone")
+        until = _end(ends_at)
         if principal is not None:
             self._check_giver(by, principal, role=True)
         else:
@@ -552,16 +558,16 @@ class Roles:
                 found = self._identities.get(member)
                 if found is not None:
                     self._check_giver(by, found)
-        self._check_hands_out(by, role)
+        self._check_hands_out(by, role, until)
         assignment = Assignment(
             "a_" + secrets.token_hex(8),
             role.id,
             principal.id if principal is not None else None,
             group_id,
-            ends_at.astimezone(UTC).isoformat(timespec="seconds") if ends_at else None,
+            until,
             None,
         )
-        guard = self._permissions.address_guard(conn)
+        guard = self._permissions.guard(conn)
         conn.execute(
             "INSERT INTO assignment (id, role, principal, grp, created_by, created_at,"
             " ends_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -579,12 +585,54 @@ class Roles:
         given.record(conn, assignment.id)
         return assignment
 
-    def _check_hands_out(self, by: Principal, role: Role) -> None:
+    def _check_hands_out(self, by: Principal, role: Role, until: str | None) -> None:
         if self._permissions.part_of(by, role.holder):
             raise RoleError("nobody hands out a role they fill")
         if self._permissions.touches_stand_in(by, role.holder):
             raise RoleError("a standing order never hands out a role its agent fills")
-        self._check_holder(by, role.holder)
+        self._check_holder(by, role.holder, until)
+
+    def expired(self, principal: Principal) -> list[tuple[Assignment, Role]]:
+        """The roles somebody had until an end that passed, and has in no other way now."""
+        now = {role.id for _, role in self.live_roles(principal)}
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                f"SELECT {_ASSIGNMENT_COLUMNS} FROM assignment WHERE ended_at IS NULL"  # noqa: S608 (constant)
+                " AND ends_at IS NOT NULL AND principal = ? ORDER BY ends_at DESC, id",
+                (principal.id,),
+            ).fetchall()
+        found: dict[str, tuple[Assignment, Role]] = {}
+        for given_ in map(_assignment, rows):
+            role = self.role(given_.role)
+            if role is not None and role.id not in now and ends.passed(given_.ends_at):
+                found.setdefault(role.id, (given_, role))
+        return list(found.values())
+
+    def set_end(
+        self, assignment_id: str, ends_at: datetime | None, *, by: Principal
+    ) -> Assignment | None:
+        """Let a role that somebody has end at another moment, or (None) not at all: also after it
+        ended. Longer is checked as giving it now (ADR 0028 decision 29). None when nobody
+        has it by this assignment, such as after somebody ended it."""
+        until = _end(ends_at)
+        with self._store.unit() as conn:
+            found = self.assignment(assignment_id)
+            role = self.role(found.role) if found else None
+            who = self._identities.get(found.principal) if found and found.principal else None
+            if found is None or role is None or who is None or found.ended_at is not None:
+                return None
+            self._check_authority(by)
+            if who.id == by.id:
+                raise RoleError("nobody changes how long they have a role themselves")
+            longer = ends.outlasts(until, found.ends_at)
+            if longer:
+                self._check_giver(by, who, role=True)
+                self._check_hands_out(by, role, until)
+            guard = self._permissions.guard(conn)
+            conn.execute("UPDATE assignment SET ends_at = ? WHERE id = ?", (until, found.id))
+            guard()
+            given.record(conn, found.id, changed=not longer)
+        return replace(found, ends_at=until)
 
     def count(self, assignment_id: str, *, by: Principal) -> bool:
         """Let a role that somebody has and that sleeps (from before rights added up) count
@@ -602,7 +650,7 @@ class Roles:
             if row[0]:
                 return True
             self._check_giver(by, who, role=True)
-            self._check_hands_out(by, role)
+            self._check_hands_out(by, role, found.ends_at if found else None)
             self._permissions.check_wakes(
                 conn, who.id, self._permissions.holder_grants(role.holder)
             )
@@ -983,8 +1031,10 @@ class Roles:
                     raise RoleError("a standing order never hands out a role its agent fills")
                 self._check_holder(by, Holder("role", str(role_id)))
 
-    def _check_holder(self, by: Principal, holder: Holder) -> None:
-        lacking = self._permissions.lacking(by, self._permissions.holder_grants(holder))
+    def _check_holder(self, by: Principal, holder: Holder, until: str | None = None) -> None:
+        lacking = self._permissions.lacking(
+            by, self._permissions.holder_grants(holder), until=until
+        )
         if lacking:
             of = self.role(holder.id) if holder.kind == "role" else self.group(holder.id)
             name = of.name if of is not None else holder.id

@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- A role somebody has and a single right can end by themselves: after an hour, a day, 30 or 90 days, or on a day you choose. What ended gives nothing, stays on the page and can be extended (ADR 0028 part F). A single right can have a note. An end never leaves something freer, and nobody gives something for longer than they have it. Back up first: this changes the database (core.permissions 12).
+- Een rol die iemand heeft en een los recht kunnen vanzelf eindigen: na een uur, een dag, 30 of 90 dagen, of op een dag die je kiest. Wat eindigde geeft niets meer, blijft op de pagina staan en is te verlengen (ADR 0028 deel F). Een los recht kan een notitie hebben. Een einde laat nooit iets vrijers over, en niemand geeft iets langer dan hij het zelf heeft. Maak eerst een back-up: dit wijzigt de database (core.permissions 12).
 - A role or single right from before rights added up says "Does not count yet" where it stands on the page of a person or agent, with a button to let it count (ADR 0028 decision 22). That is checked as giving it.
 - Een rol of los recht van voordat rechten samen telden, zegt "Telt nog niet" waar het staat op de pagina van een persoon of agent, met een knop om het te laten meetellen (ADR 0028 besluit 22). Dat wordt nagekeken alsof je het nu geeft.
 - Connecting gives roles, single rights or both, the same for an app that signs in, a key and a secret address (ADR 0028 decisions 3 and 7). Single rights go to the agent itself; MVD no longer makes a role `NAME-rights` for them. Whoever gives an agent a new key or sign-in must hold its single rights too. The page of an agent shows its single rights, to add, change or remove.
