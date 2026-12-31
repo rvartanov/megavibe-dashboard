@@ -7,6 +7,8 @@
 - Een AI, ook als Concierge, keurt een voorgestelde riskante handeling niet meer goed: die gaat naar een mens (ADR 0028). Doorgeven, afwijzen of een andere weg noemen kan nog wel.
 - An order on a machine that never came back is always reported, also when MVD stopped just before the notice.
 - Een opdracht op een machine die nooit terugkwam, wordt altijd gemeld, ook als MVD vlak voor de melding stopte.
+- The checks of a long wiki text take a fraction of a second, whatever the text looks like.
+- Het nakijken van een lange wikitekst duurt een fractie van een seconde, hoe de tekst er ook uitziet.
 - Why MVD refused something about rights, people, agents, connecting or services is now said in the language of the page. On a Dutch page that reason was in English.
 - Waarom MVD iets weigert bij rechten, mensen, agents, verbinden of diensten, staat nu in de taal van de pagina. Op een Nederlandse pagina stond die reden in het Engels.
 - Cases about a machine that was removed, or about the certificate of a name it no longer serves, close by themselves. They stayed open for good.
