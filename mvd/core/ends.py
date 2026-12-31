@@ -43,8 +43,6 @@ class End(BaseModel):
 class KeyEnd(End):
     """The end of a new way in. There saying nothing is the usual time, so "no end" is said."""
 
-    # A key lasts a year at most (mvd.core.identity.MAX_TOKEN_DAYS).
-    days: int | None = Field(default=None, ge=1, le=365)
     no_end: bool = False
 
     @model_validator(mode="after")

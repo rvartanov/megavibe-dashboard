@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from strong import make_strong
-from test_oauth import _connected, _pending
+from test_oauth import _connected, _pending, documents, fake_fetch  # noqa: F401 (a fixture)
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
@@ -26,14 +26,14 @@ READ, WRITE = "tasks.task.read", "tasks.task.create"
 
 @pytest.fixture
 def core(tmp_path: Path) -> Iterator[Core]:
-    built = build_core(tmp_path / "data", origins=[MVD])
+    built = build_core(tmp_path / "data", origins=[MVD], oauth_fetch=fake_fetch)
     yield built
     built.store.close()
 
 
 @pytest.fixture
 def client(core: Core) -> Iterator[TestClient]:
-    with TestClient(create_app(core), base_url=MVD) as c:
+    with TestClient(create_app(core), base_url=MVD, follow_redirects=False) as c:
         yield c
 
 
@@ -119,8 +119,9 @@ def test_a_key_can_have_no_end_and_an_address_never(
     refused = _connect(client, name="agent-b", via="url", no_end=True)
     assert (refused.status_code, "always has an end" in refused.text) == (400, True)
     assert core.identities.by_name("agent-b") is None
-    far = (datetime.now(UTC) + timedelta(days=400)).isoformat()
-    assert _connect(client, name="agent-c", ends_at=far).status_code == 400
+    for name, via, days in (("agent-c", "url", 400), ("agent-d", "bearer", 4000)):
+        far = (datetime.now(UTC) + timedelta(days=days)).isoformat()
+        assert _connect(client, name=name, via=via, ends_at=far).status_code == 400
 
 
 def test_what_somebody_gets_has_an_end_of_its_own(
@@ -248,9 +249,9 @@ def test_a_key_that_renews_itself_keeps_its_end_and_a_machine_goes_on(core: Core
     assert agent.id not in {who for who, *_ in core.identities.agent_token_ends()}
 
 
-def test_an_end_of_a_key_is_ahead_and_within_a_year(core: Core) -> None:
+def test_an_end_of_a_key_is_ahead_and_not_too_far(core: Core) -> None:
     agent = core.identities.add("agent-a", Kind.AGENT)
-    for wrong in (datetime.now(UTC) - timedelta(hours=1), datetime.now(UTC) + timedelta(days=400)):
+    for wrong in (datetime.now(UTC) - timedelta(hours=1), datetime.now(UTC) + timedelta(days=4000)):
         with pytest.raises(IdentityError):
             core.identities.issue_token(agent.id, "key", End(ends_at=wrong))
 

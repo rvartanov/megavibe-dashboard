@@ -301,7 +301,7 @@ you choose, or no end. A single right can have a note that says why it is there.
 - **An end never leaves something freer.** When a right asks first or reports, and a freer right covers the same, the strict one cannot end before the freer one. MVD refuses that end, and also
   every later change that would lead to it.
 - **The earliest end counts.** Connecting asks twice how long: for the way in, and for all the roles and single rights together. On the agent's page each has its own end afterwards.
-- **A key or sign-in lasts 90 days and a secret address 30 when you choose nothing**, a year at most when it ends on a day, and an address always has an end. One that ran out works again after you
+- **A key or sign-in lasts 90 days and a secret address 30 when you choose nothing**, a key ten years at most and an address one year, and an address always has an end. One that ran out works again after you
   extend it; one that was revoked or replaced never does. An app may ask you to sign in again anyway: some throw their sign-in away once it was refused.
 - **A key that renews itself keeps its end** ([Renewing an agent's token](agent-identity.md#renewing-an-agents-token)). Only the key of a machine goes on for as long again.
 - The rights inside a role have no end of their own: the role ends for whoever has it.
