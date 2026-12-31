@@ -38,10 +38,9 @@ from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-import httpx
-
 from mvd.core import i18n, webpush
 from mvd.core.identity import Identities, Kind, Principal
+from mvd.core.posting import post_status
 from mvd.core.storage import Migration, Schema, Store
 
 log = logging.getLogger(__name__)
@@ -55,7 +54,7 @@ MAX_TRIES = 3
 MAIL_TRIES = 5
 MAX_PAUSE = timedelta(hours=1)
 LEASE = timedelta(minutes=5)  # longer than ten slow devices and a mail take
-TIMEOUT = 10.0
+TIMEOUT = 10.0  # seconds for one send, from the name lookup to the status
 TTL_SECONDS = 24 * 3600
 MAX_TITLE, MAX_TEXT, MAX_LINK, MAX_NAME = 100, 500, 300, 60
 MAX_SUBJECT = 200
@@ -170,10 +169,7 @@ Mailer = Callable[[str, str, str, str], bool | None]
 
 
 def http_post(url: str, headers: Mapping[str, str], body: bytes) -> int:
-    response = httpx.post(
-        url, headers=dict(headers), content=body, timeout=TIMEOUT, follow_redirects=False
-    )
-    return response.status_code
+    return post_status(url, seconds=TIMEOUT, headers=headers, content=body)
 
 
 # MVD itself as the sender of its own messages (approvals, problems).
@@ -221,7 +217,11 @@ def _bundle_texts(bundle: Mapping[str, Any]) -> tuple[str, str]:
 
 def check_endpoint(endpoint: str) -> str:
     """The device address, when it is an https address of a known push service."""
-    parts = urlsplit(endpoint)
+    try:
+        parts = urlsplit(endpoint)
+        _ = parts.port
+    except ValueError:  # such as a bracket that is never closed, or a port that is no number
+        parts = urlsplit("")
     host = (parts.hostname or "").lower()
     if (
         len(endpoint) > 1000

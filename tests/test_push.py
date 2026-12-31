@@ -201,6 +201,8 @@ def test_the_push_services_of_the_platforms_are_accepted(endpoint: str) -> None:
         "https://user:pw@web.push.apple.com/abc",
         "https://web.push.apple.com:8443/abc",
         "https://mvd.example.test/api/core/session",
+        "https://[",
+        "https://web.push.apple.com:abc/x",
     ],
 )
 def test_any_other_address_is_refused(endpoint: str) -> None:

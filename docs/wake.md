@@ -37,13 +37,19 @@ in the answer to `PUT` only; MVD does not store it (it is derived from MVD's pri
 wrapping key), and setting the option again gives a new one. Check the signature and the
 timestamp, then call MVD (MCP or API) to see what waits.
 
+The address may be an internal one on purpose: setting it needs a risky right and a strong
+sign-in, and a redirect is not followed.
+
 - One wake per change and at most one a minute per agent.
 - When the agent has not called MVD an hour after a wake, it is reminded once.
 - A proposal filed for the concierge (ADR 0003 decision 15) wakes whoever fills `concierge`:
   the agent it is assigned to and the members of an assigned group or umbrella group.
-- A failed delivery (anything but 2xx, no redirects followed, 5 seconds) is tried again,
+- A failed delivery (anything but 2xx, or no status within 5 seconds in all) is tried again,
   as the same wake or reminder, after a growing pause, at most an hour; the option shows the
   failures and the last error.
+- A paused agent is not called, except by "Send a test". What waits for it goes as one wake when it is on again, if any of
+  it still waits then; a retry or reminder that was due goes then too.
+- MVD reads only the status of the answer, not its text.
 - A delivery is claimed before it is sent. If the process stops in between, the claim lapses
   after two minutes and the delivery is sent then.
 

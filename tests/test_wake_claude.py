@@ -13,7 +13,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 from strong import strong_headers
@@ -356,14 +355,14 @@ def test_the_api_takes_the_key_and_never_gives_it_back(
 def test_claude_gets_more_time_to_answer(monkeypatch: pytest.MonkeyPatch) -> None:
     waited: list[Any] = []
 
-    def post(url: str, **kwargs: Any) -> httpx.Response:
-        waited.append((kwargs["timeout"], kwargs["follow_redirects"]))
-        return httpx.Response(200)
+    def post(url: str, **kwargs: Any) -> int:
+        waited.append(kwargs["seconds"])
+        return 200
 
-    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setattr(wake, "post_status", post)
     wake.http_send(TASK, {}, b"{}")
     wake.http_send(HOOK, {}, b"{}")
-    assert waited == [(wake.CLAUDE_TIMEOUT, False), (wake.TIMEOUT, False)]
+    assert waited == [wake.CLAUDE_TIMEOUT, wake.TIMEOUT]
     assert timedelta(seconds=wake.CLAUDE_TIMEOUT) < wake.LEASE
 
 

@@ -36,19 +36,17 @@ when MVD gave up, never with a token, a session id or the address.
 
 from __future__ import annotations
 
-import asyncio
 import secrets
 import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 
-import httpx
-
 from mvd.core.audit import AuditChain
 from mvd.core.identity import Identities
 from mvd.core.oidc import OIDC, USE_ACTION, service_scope
 from mvd.core.permissions import Permissions
+from mvd.core.posting import post_status
 from mvd.core.storage import Store
 
 ACTION = "core.service.sign_out"
@@ -97,27 +95,12 @@ Sender = Callable[[str, str], None]
 
 def http_send(url: str, token: str) -> None:
     """POST the token as a form; the specification names 200 (and 204) as success. Raises
-    ``TimeoutError`` after ``TIMEOUT`` seconds in all: httpx's own limits count per read, so a
-    service that drips its answer would never reach them."""
+    ``TimeoutError`` after ``TIMEOUT`` seconds in all."""
     if not url.startswith(SCHEME):
         raise Refused("not an https address", retry=False)
-    # Its own loop, not asyncio.run: that waits for a name lookup that is still busy.
-    loop = asyncio.new_event_loop()
-    try:
-        status = loop.run_until_complete(_post(url, token))
-    finally:
-        loop.close()
+    status = post_status(url, seconds=TIMEOUT, data={"logout_token": token})
     if not 200 <= status < 300:
         raise Refused(f"HTTP {status}", retry=status >= 500 or status in RETRY_STATUS)
-
-
-async def _post(url: str, token: str) -> int:
-    async with (
-        asyncio.timeout(TIMEOUT),
-        httpx.AsyncClient(timeout=None, follow_redirects=False) as client,  # noqa: S113 (above)
-        client.stream("POST", url, data={"logout_token": token}) as response,
-    ):
-        return response.status_code
 
 
 def _iso(moment: datetime) -> str:

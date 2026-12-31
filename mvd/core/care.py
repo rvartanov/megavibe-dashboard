@@ -34,8 +34,14 @@ MOST_QUIET = timedelta(days=14)
 LAST_WORD = timedelta(minutes=30)
 
 _NAMES = (re.compile(r" via (?:person|agent):(\S+)"), re.compile(r"(?:role|person|agent):(\S+)"))
-# A web address, also without its scheme, as mail programs make a link of that.
-_ADDRESS = re.compile(r"(?i)\S*://\S+|\bwww\.\S+|\b[\w-]+(\.[\w-]+)*\.[a-z]{2,}(:\d+)?/\S*")
+# A web address, also without its scheme, as mail programs make a link of that: in a word with
+# ``://`` and more the whole word, else from ``www.`` or a host name with a path to the end of the
+# word. In steps, as one pattern would try every start again in a long word.
+_WORD = re.compile(r"\S+")
+_WWW = re.compile(r"\bwww\.\S", re.IGNORECASE)
+_HOST = re.compile(r"([\w.-]+)((?::\d+)?/)?")  # the second group: a path follows
+_ENDING = re.compile(r"[a-z]{2,}", re.IGNORECASE)
+_START = re.compile(r"\b[\w-]")
 
 
 @dataclass(frozen=True)
@@ -180,4 +186,31 @@ def ended(care: Care, closed_at: datetime, by_hand: bool, now: datetime) -> End:
 def without_addresses(text: str, instead: str) -> str:
     """The text without web addresses: words an agent wrote go to a person in a mail from MVD, and
     what it read may have steered it."""
-    return _ADDRESS.sub(instead, text)
+
+    def shorten(word: re.Match[str]) -> str:
+        start = _address_start(word[0])
+        return word[0] if start is None else word[0][:start] + instead
+
+    return _WORD.sub(shorten, text)
+
+
+def _address_start(word: str) -> int | None:
+    """Where the first web address in a word without spaces starts; it runs to the end."""
+    scheme = word.find("://")
+    if scheme >= 0 and scheme + 3 < len(word):
+        return 0
+    www = _WWW.search(word)
+    starts = [www.start()] if www else []
+    for host in _HOST.finditer(word):
+        if not host[2]:
+            continue
+        dot = word.rfind(".", host.start(), host.end(1))
+        if dot < 0 or not _ENDING.fullmatch(word, dot + 1, host.end(1)):
+            continue
+        # The labels right before the ending, back to where two dots meet.
+        double = word.rfind("..", host.start(), dot + 1)
+        first = _START.search(word, host.start() if double < 0 else double + 2, dot)
+        if first:
+            starts.append(first.start())
+            break
+    return min(starts, default=None)
