@@ -1144,9 +1144,7 @@ def test_an_app_that_connects_again_goes_on_as_the_agent_it_was(
     client.cookies.clear()
     request_id, verifier = _pending(client, got["admin"])
     shown = client.get(f"/api/core/oauth/requests/{request_id}").json()["existing"]
-    assert [(e["id"], e["roles"], e["same_app"]) for e in shown] == [
-        (agent.id, ["watcher"], True)
-    ]
+    assert [(e["id"], e["roles"], e["same_app"]) for e in shown] == [(agent.id, ["watcher"], True)]
     # Nothing beside it: what the agent is and may do does not change here.
     assert _reconnect(client, request_id, agent.id, name="other").status_code == 400
     decided = _reconnect(client, request_id, agent.id)

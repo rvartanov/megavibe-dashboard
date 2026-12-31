@@ -2392,6 +2392,7 @@
   "refusal.exceptions_many": "one right has at most {count} exceptions.",
   "refusal.exceptions_outside": "an exception has to lie inside what the right applies to.",
   "refusal.exceptions_scope": "one of the exceptions is not filled in correctly.",
+  "refusal.existing_keeps": "an agent that exists keeps its name and roles",
   "refusal.fixed_name": "the name {name} belongs to one role and cannot change.",
   "refusal.forward_address": "fill in only the host, like app.example.test.",
   "refusal.forward_no_secret": "a service behind the proxy has no secret.",

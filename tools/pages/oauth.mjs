@@ -19,6 +19,7 @@ try {
   await page.route(`**/api/core/oauth/requests/${request}`, (route) => route.fulfill({ json: {
     id: request, client: { name: "Claude", host: "client.example", registered: false },
     redirect_host: "client.example", access_minutes: 15, suggested_name: "claude-2",
+    existing: [{ id: "p_1", name: "claude", roles: ["role-0"], same_app: true }],
   } }));
   await page.route("**/decision", (route) => { sent.push(route.request().postDataJSON()); return route.fulfill({ status: 400, json: { detail } }); });
   await page.route("**/api/core/estate/roles", (route) => route.fulfill({ json: Array.from({ length: 8 }, (_, n) => ({ id: `r_${n}`, name: `role-${n}`, active: true })) }));
@@ -54,6 +55,13 @@ try {
 
   await page.locator("input[name=kind][value=rights]").check();
   await refused("at least one right");
+
+  // As one that exists: nothing else to choose, and nothing else goes out.
+  await page.locator("input[name=who][value=existing]").check();
+  assert.equal(await page.locator("input[name=name]").isVisible(), false);
+  detail = "made up";
+  await refused("made up");
+  assert.deepEqual(sent.at(-1), { approve: true, replaces: "p_1", days: 90 });
   assert.deepEqual(problems, []);
   console.log(`${name}: what the connect page refuses is in sight.`);
 } finally {

@@ -8,12 +8,14 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from strong import make_strong
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
-from mvd.core.identity import IdentityError, Kind, Principal
+from mvd.core.identity import IdentityError, Kind, Principal, Restriction
 
 MVD = "https://mvd.example.test"
+ORIGIN = {"Origin": MVD}
 
 
 @pytest.fixture
@@ -40,6 +42,14 @@ def _agent(core: Core, days: int = 20) -> tuple[Principal, str, str, str]:
     found = core.identities.lookup(token)
     assert found is not None
     return agent, assignment.id, found[0], token
+
+
+def _browser(core: Core, client: TestClient, who: Principal) -> None:
+    """Signed in as with a passkey."""
+    token = core.identities.issue_token(who.id, "test")[1]
+    answer = client.post("/api/core/session", json={"token": token}, headers=ORIGIN)
+    assert answer.status_code == 200
+    make_strong(core, client)
 
 
 def _bearer(token: str) -> dict[str, str]:
@@ -144,3 +154,70 @@ def test_agent_token_ends_follow_renewal(core: Core) -> None:
     core.identities.rotate_token(token_id, grace=timedelta(0), days=30)
     (found,) = [e for e in core.identities.agent_token_ends() if e[0] == agent.id]
     assert found[2] - datetime.now(UTC) > timedelta(days=29)
+
+
+def test_a_key_without_a_role_is_replaced_once_by_who_may_make_one(
+    core: Core, client: TestClient
+) -> None:
+    """ADR 0028 decision 8: replacing works for every key and keeps the who."""
+    admin, script = (
+        core.identities.add("admin", Kind.PERSON),
+        core.identities.add("script-a", Kind.AGENT),
+    )
+    core.permissions.grant(admin, by=admin, bootstrap=True, role="admin")
+    core.permissions.grant(script, by=admin, pattern="core.audit.read")
+    narrow = Restriction(("core.audit.read",))
+    token_id, old = core.identities.issue_token(script.id, "nightly", 20, restriction=narrow)
+    path = f"/api/core/tokens/{token_id}/replace"
+    body = {"days": 30, "grace_hours": 0}
+    # Not with a key, not without the right to make one.
+    assert client.post(path, json=body, headers=_bearer(old)).status_code in (401, 403)
+    _browser(core, client, admin)
+    assert client.post(path, json=body, headers=ORIGIN).status_code == 403
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern="core.token.issue")
+    made = client.post(path, json=body, headers=ORIGIN)
+    assert made.status_code == 201, made.text
+    found = core.identities.lookup(made.json()["token"])
+    assert found is not None
+    assert (found[1].id, found[1].restriction) == (script.id, narrow)
+    assert core.identities.lookup(old) is None
+    # It may have leaked: no second successor, and no longer life.
+    assert client.post(path, json=body, headers=ORIGIN).status_code == 400
+    # More than this person holds comes with it: refused.
+    core.permissions.grant(script, by=admin, bootstrap=True, pattern="security.secret.read")
+    again = f"/api/core/tokens/{found[0]}/replace"
+    assert client.post(again, json=body, headers=ORIGIN).status_code == 403
+
+
+def test_only_keys_of_agents_without_a_role_are_replaced_there(
+    core: Core, client: TestClient
+) -> None:
+    _, _, of_a_role, _ = _agent(core)
+    admin = core.identities.by_name("admin")
+    assert admin is not None
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern="core.token.issue")
+    machine = core.identities.add("machine.server-a", Kind.AGENT)
+    keys = [
+        of_a_role,
+        core.identities.issue_token(machine.id, "agent")[0],
+        core.identities.issue_token(admin.id, "own")[0],
+    ]
+    _browser(core, client, admin)
+    for token_id in keys:
+        answer = client.post(
+            f"/api/core/tokens/{token_id}/replace", json={"days": 5}, headers=ORIGIN
+        )
+        assert answer.status_code == 409, token_id
+    unknown = client.post("/api/core/tokens/t_none/replace", json={"days": 5}, headers=ORIGIN)
+    assert unknown.status_code in (403, 404)
+
+
+def test_a_key_known_by_its_first_id_is_revoked_with_what_replaced_it(core: Core) -> None:
+    script = core.identities.add("script-a", Kind.AGENT)
+    first, _ = core.identities.issue_token(script.id, "imported")
+    _, other = core.identities.issue_token(script.id, "another")
+    second, _, _ = core.identities.rotate_token(first, grace=timedelta(hours=1), without_role=True)
+    _, third, _ = core.identities.rotate_token(second, grace=timedelta(0), without_role=True)
+    core.identities.revoke_with_successors(first)
+    assert core.identities.lookup(third) is None
+    assert core.identities.lookup(other) is not None

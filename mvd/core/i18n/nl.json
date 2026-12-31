@@ -2392,6 +2392,7 @@
   "refusal.exceptions_many": "één recht heeft hoogstens {count} uitzonderingen.",
   "refusal.exceptions_outside": "een uitzondering moet vallen binnen waar het recht voor geldt.",
   "refusal.exceptions_scope": "een van de uitzonderingen is niet goed ingevuld.",
+  "refusal.existing_keeps": "een agent die er al is, houdt zijn naam en rollen",
   "refusal.fixed_name": "de naam {name} hoort bij één rol en kan niet veranderen.",
   "refusal.forward_address": "vul alleen de host in, zoals app.example.test.",
   "refusal.forward_no_secret": "een dienst achter de proxy heeft geen geheim.",

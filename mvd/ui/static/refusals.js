@@ -62,6 +62,7 @@ const SENTENCES = [
   ["the pages use {name} for something else", "display_reserved"],
   ["only an agent has a display name", "display_agent_only"],
   ["only an AI or a program changes sort", "sort_agent_only"],
+  ["an agent that exists keeps its name and roles", "existing_keeps"],
   ["no name left for {name}", "no_name_left"],
   ["a token lasts between 1 and {count} days", "token_days"],
   ["tokens are only issued to active principals", "token_active"],
