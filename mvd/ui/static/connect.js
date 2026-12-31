@@ -19,9 +19,27 @@ export const rolesField = (t, roles, wanted = "") => `<fieldset class="ds-field"
   ${roles.map((r) => `<label class="ds-check"><input type="checkbox" name="role" value="${esc(r.id)}"${r.risky ? " data-risky" : ""}${r.id === wanted ? " checked" : ""}> ${esc(roleShown(r.name))}</label>`).join("") || `<p>${esc(t("connect.no_roles"))}</p>`}
   <span class="ds-hint">${esc(t("connect.roles_hint", { max: String(MAX_ALSO + 1) }))}</span></fieldset>`;
 
-// Every action, per part of MVD; one the person does not hold is greyed with the reason, because
+// A package of rights: one part of MVD up to one level (mvd.core.packages).
+export const PACKAGE = "package:";
+const known = (t, key) => (t(key) === key ? "" : t(key));
+const levelText = (t, part, level) => known(t, `rights.level.${part}.${level}`) || t(`rights.level.${level}`);
+export const packageText = (t, part, level) => `${t(`rights.part.${part}`)}: ${levelText(t, part, level)}`;
+
+// Per part of MVD how far it goes: nothing, looking, working or managing.
+function packagesField(t, packages) {
+  const parts = new Map();
+  for (const p of packages) {
+    if (!parts.has(p.part)) parts.set(p.part, []);
+    parts.get(p.part).push(p);
+  }
+  const option = (p) => `<option value="${esc(p.name)}"${p.held ? "" : " disabled"}>${esc(levelText(t, p.part, p.level))}${p.held ? "" : ` ${esc(t("connect.not_held"))}`}</option>`;
+  return `<p class="ds-hint">${esc(t("connect.packages_hint"))}</p>${[...parts].map(([part, list]) => `<label class="ds-field"><span class="ds-label">${esc(t(`rights.part.${part}`))}</span>
+    <select class="ds-select" name="package"><option value="">${esc(t("connect.package.none"))}</option>${list.map(option).join("")}</select></label>`).join("")}`;
+}
+
+// The packages, and every action, per part of MVD; one the person does not hold is greyed with the reason, because
 // nobody gives what they do not have.
-export function rightsField(t, actions) {
+export function rightsField(t, actions, packages) {
   const groups = new Map();
   for (const a of actions) {
     if (!groups.has(a.domain)) groups.set(a.domain, []);
@@ -31,6 +49,8 @@ export function rightsField(t, actions) {
     <span>${esc(t(a.label))}${a.risk === "risky" ? ` <span class="ds-muted">(${esc(t("connect.risky"))})</span>` : ""}${a.held ? "" : ` <span class="ds-muted">${esc(t("connect.not_held"))}</span>`}</span></label>`;
   return `<details class="mvd-mon-more" data-rights><summary>${esc(t("connect.rights"))}</summary>
     <p class="ds-hint">${esc(t("connect.rights_hint", { max: String(MAX_RIGHTS) }))}</p>
+    ${packagesField(t, packages)}
+    <p class="ds-hint">${esc(t("connect.by_name_hint"))}</p>
     ${[...groups].map(([domain, list]) => `<details class="mvd-rights"><summary>${esc(t(domain === "ui" ? "domain.reception" : `domain.${domain}`))}</summary>${list.map(one).join("")}</details>`).join("")}
     <label class="ds-field"><span class="ds-label">${esc(t("connect.mode"))}</span>
     <select class="ds-select" name="mode">${["free", "report", "approve"].map((m) => `<option value="${m}">${esc(t(`connect.mode.${m}`))}</option>`).join("")}</select>
@@ -48,10 +68,13 @@ export function withoutRisky(form, off) {
 // What was chosen as the server takes it, or what is wrong with it.
 export function chosen(t, data) {
   const [role, ...also] = data.getAll("role");
-  const picked = data.getAll("action");
+  const picked = [
+    ...data.getAll("package").filter(Boolean).map((name) => ({ role: name })),
+    ...data.getAll("action").map((pattern) => ({ pattern })),
+  ];
   if (!role && !picked.length) return { wrong: t("connect.none") };
   if (also.length > MAX_ALSO) return { wrong: t("connect.roles_too_many", { max: String(MAX_ALSO + 1) }) };
   if (picked.length > MAX_RIGHTS) return { wrong: t("connect.rights_too_many", { max: String(MAX_RIGHTS) }) };
   const mode = data.get("mode");
-  return { gets: { ...(role ? { role } : {}), also, grants: picked.map((pattern) => ({ pattern, mode })) } };
+  return { gets: { ...(role ? { role } : {}), also, grants: picked.map((one) => ({ ...one, mode })) } };
 }

@@ -40,7 +40,7 @@ export async function showConnect(ctx) {
     return;
   }
   const roles = (await ctx.json(`${API}/estate/roles`)).filter((r) => r.active);
-  const actions = await ctx.json(`${API}/actions`);
+  const [actions, packages] = await Promise.all([ctx.json(`${API}/actions`), ctx.json(`${API}/packages`)]);
   const wanted = new URLSearchParams(location.hash.split("?")[1] || "").get("role");
   const address = `${agentsOrigin(me)}/mcp`;
   main.innerHTML = `<p><a href="${PAGE}">${esc(t("who.back"))}</a></p><h1>${esc(t("agents.connect"))}</h1>
@@ -53,7 +53,7 @@ export async function showConnect(ctx) {
     <form class="mvd-route-form" data-connect>
       ${nameField(t)}
       ${rolesField(t, roles, wanted)}
-      ${rightsField(t, actions)}
+      ${rightsField(t, actions, packages)}
       <fieldset class="ds-field mvd-choice"><legend class="ds-label">${esc(t("who.sort"))}</legend>
       ${["ai", "program"].map((s) => `<label class="ds-check"><input type="radio" name="sort" value="${s}" required> ${esc(t(`who.sort.${s}`))}</label>`).join("")}</fieldset>
       <fieldset class="ds-field mvd-choice"><legend class="ds-label">${esc(t("agents.key.via"))}</legend>
@@ -339,7 +339,7 @@ export async function showAgent(ctx, id) {
   bindDisplayName(ctx, change, `${API}/principals/${at}`);
   bindSleeping(ctx, change);
   bindEnds(ctx, change);
-  bindRights(ctx, change, `${API}/principals/${at}/grants`);
+  bindRights(ctx, change, `${API}/principals/${at}/grants`, choice);
   on("[data-end-role]", "click", (el) =>
     change(() => send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.endRole)}`, "DELETE"), "agents.role.ended"));
   on("form[data-sort]", "submit", (el, data) =>

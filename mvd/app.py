@@ -88,6 +88,7 @@ from mvd.core.mcp import URL_PATH as MCP_URL_PATH
 from mvd.core.mcp import McpServer
 from mvd.core.oauth import OAuth
 from mvd.core.oidc import OIDC
+from mvd.core.packages import Packages
 from mvd.core.passkeys import Origins, Passkeys
 from mvd.core.paths import ensure_private_file
 from mvd.core.permissions import Permissions
@@ -265,6 +266,7 @@ def _private_copy(data_dir: Path, domains: Sequence[Domain]) -> Iterator[_Copy]:
             perms = Permissions(store, actions)
             for domain in domains:
                 perms.add_roles(domain.roles)
+            perms.add_packages(Packages.collect(domains).offers())
             identities = Identities(store)
             signed_in = OAuth(store, identities, oauth.fetch_metadata)
             yield _Copy(store, perms, actions, identities, signed_in, store.versions() != held)
@@ -338,6 +340,7 @@ def build_core(
     for domain in domains:
         perms.add_roles(domain.roles)
         perms.add_scope_checks(domain.scope_checks)
+    perms.add_packages(Packages.collect(domains).offers())
     server_settings = core_settings.Settings(store, (), environ)
     for domain in domains:
         server_settings.register(domain.settings, domain=domain.name)

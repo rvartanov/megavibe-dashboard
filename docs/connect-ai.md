@@ -290,6 +290,16 @@ other roles after it (`role:web-editor via agent:helper-a with role:assistant`).
 key or a sign-in ends no role: roles, tasks and conversations belong to the agent, and do nothing
 until it has a way in again.
 
+## Packages of rights
+
+Besides one action by itself, you give a **package**: one part of MVD (tasks, wiki, vault...) up to one level, looking, working or managing. Each level has the ones before it (ADR 0028 decision 12).
+
+- A risky action is never in a package: tick it by name. The same goes for what decides about others.
+- A package can be for one place, such as `board:garden`. A place that the part does not have is refused.
+- A right keeps what was in the package when it was given. When a new version of MVD adds an action, the right says "New in this package", and the action gives nothing until somebody who could give it now says yes.
+- Over the API a package is a right with `"role": "package:tasks.work"`; `GET /api/core/packages` lists them, and `POST /api/core/grants/{id}/new` with `{"actions": [...]}` is the yes.
+- Two choices still give everything at once, also what MVD adds later: the administrator (everything except risky actions) and the viewer (sees everything). Rights from before the packages stay as they were given.
+
 ## Until when: ways in, roles and single rights
 
 A way in (a key, a secret address or the sign-in of an app), a role somebody has and a single right can end by themselves (ADR 0028 decisions 26, 28, 29 and 32). While giving one you choose how long: 1 hour, 1 day, 30 days, 90 days, through a day

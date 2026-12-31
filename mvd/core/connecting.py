@@ -23,7 +23,7 @@ MAX_SINGLE = 30
 
 
 class SingleRight(BaseModel):
-    """One right to give: a permission template or one action."""
+    """One right to give: a package (``package:tasks.work``), a permission template or an action."""
 
     role: str | None = None
     pattern: str | None = None

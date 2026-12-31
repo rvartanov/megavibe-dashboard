@@ -186,8 +186,8 @@ def _filled(conn: sqlite3.Connection, role: str) -> list[tuple[str, str]]:
 
 def _right(conn: sqlite3.Connection, grant: str) -> dict[str, Any] | None:
     row = conn.execute(
-        "SELECT role, pattern, scope, mode, excluded FROM grant_entry WHERE id = :id"
-        " UNION ALL SELECT template, pattern, scope, mode, excluded FROM holder_grant"
+        "SELECT role, pattern, scope, mode, excluded, actions FROM grant_entry WHERE id = :id"
+        " UNION ALL SELECT template, pattern, scope, mode, excluded, actions FROM holder_grant"
         " WHERE id = :id",
         {"id": grant},
     ).fetchone()
@@ -200,6 +200,7 @@ def _right(conn: sqlite3.Connection, grant: str) -> dict[str, Any] | None:
         "scope": row[2],
         "mode": str(row[3]),
         "excluded": json.loads(row[4]) if row[4] else [],
+        **({"actions": json.loads(row[5])} if row[5] else {}),
     }
 
 

@@ -947,6 +947,12 @@ class GrantMode(BaseModel):
     mode: Mode
 
 
+class NewInPackage(BaseModel):
+    """What the person says yes to: the actions as they saw them."""
+
+    actions: list[str] = Field(min_length=1, max_length=50)
+
+
 class GivenYes(BaseModel):
     """What the person confirms: a holder of :func:`mvd.core.given.waiting` as they saw it."""
 
@@ -1755,7 +1761,15 @@ def router(core: Core) -> APIRouter:
             scope=f"principal:{principal_id}",
         )
         rules = core.identities.unused(found[0].principal) if found else {}
-        return [{**g.__dict__, "ended": passed(g.ends_at), **shown(rules, g.id)} for g in found]
+        return [
+            {
+                **g.__dict__,
+                "ended": passed(g.ends_at),
+                "new": core.permissions.new_in(g),
+                **shown(rules, g.id),
+            }
+            for g in found
+        ]
 
     @api.post("/principals/{principal_id}/grants", status_code=201)
     def add_grant(
@@ -2106,6 +2120,49 @@ def router(core: Core) -> APIRouter:
         )
         names = naming()
         return [{**r, "names": names(str(r["target"]))} for r in rows]
+
+    @api.post("/grants/{grant_id}/new")
+    def take_in(
+        grant_id: str, body: NewInPackage, who: BrowserDep, request: Request
+    ) -> dict[str, bool]:
+        """The yes to what MVD added to a package somebody has (ADR 0028 decision 12)."""
+        detail = f"grant={grant_id} new={' '.join(body.actions)}"[:600]
+        person_strong(request, who, "core.grant.manage", detail)
+
+        def run() -> bool:
+            try:
+                return core.permissions.take_in(grant_id, body.actions, by=who)
+            except GrantError as exc:
+                raise bad_request(exc) from None
+
+        affected = core.permissions.affected(grant_id)
+        if affected is None:
+            no_such_grant(who)
+        if not perform(core, who, "core.grant.manage", run, scope=affected, detail=detail):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such grant")
+        return {"counts": True}
+
+    @api.get("/packages")
+    def packages_to_give(who: CallerDep) -> list[dict[str, Any]]:
+        """The packages of rights, each with what is in it (ADR 0028 decision 12). ``held``: the
+        caller may give it everywhere."""
+
+        def run() -> list[dict[str, Any]]:
+            return [
+                {
+                    "name": name,
+                    "part": offer.part,
+                    "level": offer.level,
+                    "places": sorted(offer.places),
+                    "held": all(core.permissions.holds(who, a, None) for a in offer.actions),
+                    "actions": [
+                        {"name": a, "label": core.actions.get(a).label} for a in offer.actions
+                    ],
+                }
+                for name, offer in core.permissions.packages().items()
+            ]
+
+        return perform(core, who, "core.role.read", run)
 
     @api.delete("/grants/{grant_id}")
     def revoke_grant(grant_id: str, who: CallerDep) -> dict[str, bool]:

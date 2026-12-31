@@ -5,8 +5,8 @@ What is risky, or decides about others, stands apart: always by name, never alon
 What everybody has for their own account stands apart too. A domain says in its contract where each
 of its actions belongs; every action is in exactly one place.
 
-This only says how rights are shown. It gives nothing: the check is :meth:`Permissions.answers`,
-and what a page shows here comes from that same answer.
+This says how rights are shown and in which packages they can be given (:meth:`Packages.offers`).
+The check is :meth:`Permissions.answers`, and what a page shows here comes from that same answer.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from mvd.core.actions import ActionRegistry
-from mvd.core.permissions import Answer, Grant, HolderGrant
+from mvd.core.permissions import Answer, Grant, HolderGrant, Offer
 from mvd.core.rights_list import EVERYWHERE, Places
 
 if TYPE_CHECKING:
@@ -78,6 +78,19 @@ class Packages:
                     made.where[action] = (part.name, kind)
                     kinds.setdefault(kind, []).append(action)
         return made
+
+    def offers(self) -> dict[str, Offer]:
+        """Every package to give, by ``package:<part>.<level>``: a level with all before it."""
+        found = {}
+        for part, kinds in self.parts.items():
+            actions: list[str] = []
+            for level in LEVELS:
+                if kinds.get(level):
+                    actions += kinds[level]
+                    found[f"package:{part}.{level}"] = Offer(
+                        part, level, tuple(actions), frozenset(self.places[part])
+                    )
+        return found
 
     def foreign(self, part: str, place: str) -> bool:
         """Whether a place is only of other parts, such as a folder of the vault for the tasks: a
