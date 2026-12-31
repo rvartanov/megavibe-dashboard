@@ -130,14 +130,16 @@ def further_roles(
 ) -> tuple[list[str], Mode]:
     """The roles beside the first one that somebody gets while connecting, and the strictest mode
     in which ``who`` may give them. Each is a change of its own: it is held like the first, and
-    when any of them needs an approval the combined change is refused (one approval records one
-    action), so the person connects with fewer roles."""
+    when any of them, the first included, needs an approval the combined change is refused (one
+    approval records one action), so the person connects with fewer roles."""
+    if len(roles) < 2:
+        return [], Mode.FREE
     more = roles[1:]
     for extra in more:
         found = core.roles.role(extra)
         if found is None or not found.active:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "one of these roles is unknown")
-    modes = [core.permissions.mode(who, MANAGE, f"role:{r}") for r in more]
+    modes = [core.permissions.mode(who, MANAGE, f"role:{r}") for r in roles]
     for wrong, code, said in (
         (None, "role_not_allowed", "you may not give one of these roles"),
         (
@@ -147,7 +149,7 @@ def further_roles(
         ),
     ):
         if wrong in modes:
-            detail = f"connect name={name} role={more[modes.index(wrong)]}"
+            detail = f"connect name={name} role={roles[modes.index(wrong)]}"
             core.audit.append(who.actor, MANAGE, detail, "denied")
             raise HTTPException(status.HTTP_403_FORBIDDEN, {"code": code, "message": said})
     return more, strictest([*(m for m in modes if m is not None), Mode.FREE])

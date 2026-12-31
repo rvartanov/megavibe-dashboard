@@ -812,7 +812,7 @@ def test_separate_rights_become_a_role_of_this_connection_alone(
     names = {t["name"] for t in _tools(client, got["access_token"]).json()["result"]["tools"]}
     assert "monitoring_status" not in names
     entry = [e for e in core.audit.entries() if e.action == "core.role.manage"][-1]
-    assert "rights=monitoring.status.read@*:free" in entry.target
+    assert "rights=1: monitoring.status.read@*:free" in entry.target
 
 
 def test_separate_rights_are_only_what_the_person_may_give(core: Core, client: TestClient) -> None:
@@ -1057,13 +1057,14 @@ def test_more_roles_are_refused_where_one_of_them_needs_an_approval(
     )
     client.cookies.clear()
     request_id, _ = _pending(client, admin)
-    refused = client.post(
-        f"/api/core/oauth/requests/{request_id}/decision",
-        json={"approve": True, "role": watcher, "also": [other.id], "name": "z", "days": 30},
-        headers=ORIGIN,
-    )
-    assert refused.status_code == 403, refused.text
-    assert refused.json()["detail"]["code"] == "roles_need_approval"
+    for first, second in ((watcher, other.id), (other.id, watcher)):
+        refused = client.post(
+            f"/api/core/oauth/requests/{request_id}/decision",
+            json={"approve": True, "role": first, "also": [second], "name": "z", "days": 30},
+            headers=ORIGIN,
+        )
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["detail"]["code"] == "roles_need_approval"
     assert core.identities.by_name("z") is None
 
 

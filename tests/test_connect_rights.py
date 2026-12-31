@@ -166,13 +166,14 @@ def test_nobody_else_gets_a_key_of_an_agent_somebody_connected(
     core: Core, client: TestClient, route: str
 ) -> None:
     """Its maker gives it more later, because nobody else has seen its key."""
-    maker = core.identities.add("person-b", Kind.PERSON)
-    core.permissions.grant(maker, by=maker, bootstrap=True, role="admin")
-    for pattern in ("core.role.manage", RISKY):
-        core.permissions.grant(maker, by=maker, bootstrap=True, pattern=pattern)
+    maker, giver = (core.identities.add(n, Kind.PERSON) for n in ("person-b", "person-c"))
+    for person in (maker, giver):
+        core.permissions.grant(person, by=person, bootstrap=True, role="admin")
+        for pattern in ("core.role.manage", RISKY):
+            core.permissions.grant(person, by=person, bootstrap=True, pattern=pattern)
     agent, _ = core.roles.connect_alone("agent-a", by=maker, days=1)
     role = _role(core, maker, "tells-roles", RISKY)
-    core.roles.assign(role, by=maker, principal=agent)
+    core.roles.assign(role, by=giver, principal=agent)
     core.roles.set_role_active(role, False, by=maker)
     _person(core, client)  # does not hold what the role gives
 
