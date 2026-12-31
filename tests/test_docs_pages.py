@@ -171,6 +171,7 @@ def test_the_title_is_the_first_heading() -> None:
         ("text\n#\t Closed  ##  \nmore", "Closed"),
         ("## Second\n# First # of all #", "First # of all"),
         ("# #", "#"),
+        ("#\u00a0Pasted", "Pasted"),
         ("#none\n# ", "page"),
     ):
         assert title_of("a/page", body) == title

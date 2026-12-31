@@ -39,7 +39,7 @@ SEARCH_LIMIT = 50
 SNIPPET = 60  # characters on each side of the first hit
 
 PATH = re.compile(r"[a-z0-9][a-z0-9-]*(?:/[a-z0-9][a-z0-9-]*){0,5}")
-_HEADING = re.compile(r"^#[ \t]+(\S.*)$", re.MULTILINE)  # what stands behind it: title_of
+_HEADING = re.compile(r"^#[^\S\n]+(\S.*)$", re.MULTILINE)  # what stands behind it: title_of
 
 
 class PageError(ValueError):
