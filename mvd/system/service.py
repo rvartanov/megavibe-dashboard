@@ -1094,19 +1094,23 @@ class Service:
                 begun.append(runtime.start(safe))
 
             recovered = self._recover(intents, state, start_safely) is None
-        found = self._compare(state)
-        final = self._final_state(state, found)
-        if begun:
-            if final != loaded[0]:  # only a state proven to match (or smaller) is ever loaded
+        started = bool(begun and begun[0])
+        try:
+            found = self._compare(state)
+            final = self._final_state(state, found)
+            if not begun:
+                started = runtime.start(final)
+            elif final != loaded[0]:  # only a state proven to match (or smaller) is ever loaded
                 runtime.load(runtime.config(final))
-            started = begun[0]
-        else:
-            started = runtime.start(final)
-        # Only now that Caddy runs with the stored routes is the unfinished change closed and
-        # a pause lifted: a start that failed leaves both as they were.
-        if intents and recovered:
-            self._close_intents(intents)
-        self._settle(found, recovered, bool(intents))
+            # Only now that Caddy runs with the stored routes is the unfinished change closed and
+            # a pause lifted: a start that failed leaves both as they were.
+            if intents and recovered:
+                self._close_intents(intents)
+            self._settle(found, recovered, bool(intents))
+        except BaseException:
+            if started:  # nobody gets the runtime, so nobody else would ever stop it
+                runtime.stop()
+            raise
         return runtime if started else None
 
     @staticmethod

@@ -724,6 +724,12 @@ def compared_to(world: World, **ago: float) -> None:
         conn.execute("UPDATE system_machine SET orders_compared_to = ?", (then,))
 
 
+def test_a_journal_with_a_clock_that_is_centuries_off_is_refused(world: World) -> None:
+    body = {"since": 0, "until": 2**40, "now": 2**40, "numbers": []}
+    answer = world.client.post(f"{BASE}/agent/journal", json=body, headers=world.agent)
+    assert 400 <= answer.status_code < 500
+
+
 def test_an_order_that_is_not_in_the_journal_is_told_once(world: World) -> None:
     compared_to(world, hours=2)
     ran_before(world, minutes=30)

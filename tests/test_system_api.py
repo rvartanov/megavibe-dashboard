@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import sqlite3
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -1000,3 +1001,32 @@ def test_a_report_on_a_public_apply_names_the_change_once(world: World) -> None:
     reports = w.core.approvals.reports()
     assert len(reports) == 1
     assert "revision=0 authorized" in str(reports[0]["target"])
+
+
+def test_a_slow_preview_holds_up_nobody(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    w = build(tmp_path)
+    auth = operator(w.core)
+    free: list[bool] = []
+
+    def slow(document: Any) -> None:
+        # What another process of MVD meets while Caddy is still looking.
+        other = sqlite3.connect(w.core.store.path, timeout=0)
+        other.execute("BEGIN IMMEDIATE")
+        other.rollback()
+        other.close()
+        free.append(True)
+
+    monkeypatch.setattr(w.runtime, "validate", slow)
+    assert preview(w, auth, {"action": "save_route", "route": route()}).status_code == 200
+    assert free == [True]
+
+    def refuses(document: Any) -> None:
+        raise RuntimeFailure("caddy_rejected")
+
+    monkeypatch.setattr(w.runtime, "validate", refuses)
+    assert preview(w, auth, {"action": "save_route", "route": route()}).status_code >= 400
+    lines = [e for e in w.core.audit.entries() if e.action == "system.route.preview"]
+    assert [e.outcome for e in lines] == ["ok", "ok", "failed"]
+    w.core.store.close()

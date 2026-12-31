@@ -225,6 +225,16 @@ def router(
             )
         return {"revision": done.revision, "routes": done.routes, "public": done.public}
 
+    def looked(who: Principal, look: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        """The gate and its line in the log first: ``look`` asks Caddy, Tailscale or the kernel,
+        which may take long, and nothing outside MVD ever holds the store."""
+        perform(core, who, actions.ROUTE_PREVIEW, lambda: None, detail="started")
+        try:
+            return look()
+        except Exception:
+            core.audit.append(who.actor, actions.ROUTE_PREVIEW, "system", "failed")
+            raise
+
     @api.get("/status")
     def read_status(who: CallerDep) -> dict[str, Any]:
         with _errors():
@@ -238,7 +248,7 @@ def router(
     @api.get("/discovery")
     def read_discovery(who: CallerDep) -> dict[str, Any]:
         with _errors():
-            return perform(core, who, actions.ROUTE_PREVIEW, service().discovery)
+            return looked(who, service().discovery)
 
     @api.post("/routes/preview")
     def preview(body: PreviewBody, who: CallerDep) -> dict[str, Any]:
@@ -248,7 +258,7 @@ def router(
             return service().plan(change, body.revision).to_json()
 
         with _errors():
-            return perform(core, who, actions.ROUTE_PREVIEW, run)
+            return looked(who, run)
 
     @api.post("/routes/apply")
     def apply(body: ApplyBody, who: CallerDep) -> dict[str, Any]:
