@@ -406,15 +406,20 @@ def test_people_hear_at_once_of_what_only_they_can_approve(
     assert _told(core, admin) == {"admin": 1}
 
 
+@pytest.mark.parametrize("gone", ["paused", "no key"])
 def test_without_an_ai_as_concierge_people_hear_of_every_proposal(
-    core: Core, monkeypatch: pytest.MonkeyPatch
+    core: Core, monkeypatch: pytest.MonkeyPatch, gone: str
 ) -> None:
     monkeypatch.setattr(type(core.push), "ways", lambda *_a, **_k: (True, False))
     admin, _ = _admin(core)
     _concierge(core, admin)
     filler = core.identities.by_name("concierge-ai")
     assert filler is not None
-    core.identities.set_active(filler.id, False)
+    if gone == "paused":
+        core.identities.set_active(filler.id, False)
+    else:
+        for key in core.identities.tokens(filler.id):
+            core.identities.revoke_token(str(key["id"]))
     _, token = _agent(core)
     assert _propose(_client(core), token).status_code == 202
     assert _told(core, admin) == {"admin": 1}

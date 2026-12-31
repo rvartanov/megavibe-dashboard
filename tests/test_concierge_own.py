@@ -256,5 +256,8 @@ def test_the_built_in_agent_does_not_count_while_the_ai_is_off(
     me = {"Authorization": f"Bearer {core.identities.issue_token(maintainer.id, 't')[1]}"}
     [held] = client.get("/api/concierge/holders", headers=me).json()["holders"]
     assert held["name"] == "concierge"
+    # The same for who hears of a proposal: it looks at them only while it works.
+    assert core.proposals.inside() == own.agent_id(core)
     core.settings.save(PROVIDER, "off", "person:maintainer")
+    assert core.proposals.inside() is None
     assert client.get("/api/concierge/holders", headers=me).json() == {"holders": []}

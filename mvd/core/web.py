@@ -905,7 +905,10 @@ def notify_approvals(core: Core) -> int:
         deciders = [p for p in people if core.approvals.may_decide(p, request)]
         sent += _tell(core, core.approvals.notices, request, deciders)
     holders = map(core.identities.get, core.wakes.role_holders(CONCIERGE))
-    ais = [h for h in holders if h is not None and h.active and h.kind is Kind.AGENT]
+    # Only who can come in now decides anything: with a key or sign-in, or inside MVD itself.
+    there: set[str | None] = {p.id for *_, p in core.identities.working_tokens()}
+    there |= {p.id for _, p in core.oauth.working_grants()} | {core.proposals.inside()}
+    ais = [h for h in holders if h is not None and h.kind is Kind.AGENT and h.id in there]
     for proposal in core.proposals.to_notify(ais):
         able = [p for p in people if core.proposals.authority(p, proposal) is not None]
         sent += _tell(core, core.proposals.notices, proposal, able)

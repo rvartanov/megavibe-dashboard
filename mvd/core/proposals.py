@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import secrets
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
@@ -112,6 +112,8 @@ class Proposals:
         self._permissions = permissions
         self._actions = actions
         self.notices = Notices(store, "proposal")
+        # The id of MVD's own agent while its AI works (:mod:`mvd.concierge`): it has no key.
+        self.inside: Callable[[], str | None] = lambda: None
 
     # -- filing -----------------------------------------------------------
 
