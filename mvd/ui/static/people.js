@@ -3,11 +3,11 @@
 import { esc } from "/static/ds/js/nav.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import {
-  API, NAME_PATTERN, bindOnce, bindRights, changer, confirmPart, errorText, keepOnce, loadRights, onEach, onceBoxes,
-  optional, quietIcon, recentPart, rights, rightsPart, seenText, send,
+  API, NAME_PATTERN, bindOnce, bindRights, bindSleeping, changer, confirmPart, errorText, keepOnce, loadRights, onEach, onceBoxes,
+  optional, quietIcon, recentPart, rights, rightsPart, seenText, send, sleeping,
 } from "/static/access.js";
 import { roleShown } from "/static/actor.js";
-import { mayPart } from "/static/may.js";
+import { loadMay, mayPart } from "/static/may.js";
 import { addPanel, bindAddPanels } from "/static/add_panel.js";
 
 const PAGE = "#/who";
@@ -91,7 +91,7 @@ export function bindAddPerson(ctx, me, may) {
   });
 }
 
-function rolesPart(ctx, person, roles, may, me) {
+function rolesPart(ctx, person, roles, may, me, asleep = []) {
   const { t } = ctx;
   if (!person.roles) return "";
   const rows = person.roles.map((r) => {
@@ -99,7 +99,7 @@ function rolesPart(ctx, person, roles, may, me) {
     const end = may("core.role.manage") && !r.group
       ? confirmPart(ctx, { label: t("agents.role.end"), named: t("agents.role.end_named", { name: roleShown(r.name) }), text: t("people.role.end_text", { name: roleShown(r.name) }), attr: `data-end-role="${esc(r.assignment)}"` })
       : "";
-    return `<li class="mvd-route"><span class="mvd-route__body"><a href="#/roles/${esc(r.id)}"><strong>${esc(roleShown(r.name))}</strong></a>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${end}</li>`;
+    return `<li class="mvd-route"><span class="mvd-route__body"><a href="#/roles/${esc(r.id)}"><strong>${esc(roleShown(r.name))}</strong></a>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${asleep.some((a) => a.assignment === r.assignment) ? sleeping(ctx, may("core.role.manage") ? `estate/assignments/${r.assignment}` : "", roleShown(r.name)) : ""}${end}</li>`;
   }).join("");
   const free = roles.filter((r) => r.active && !person.roles.some((own) => own.id === r.id));
   // Nobody fills a role by their own hand, also not through a person they added.
@@ -179,7 +179,7 @@ export async function showPerson(ctx, id) {
     may("core.role.manage") && may("core.role.read") ? optional(ctx.json(`${API}/estate/roles`), []) : [],
     loadRights(ctx, may),
     may("core.audit.read") ? recentPart(ctx, "person", person.name) : "",
-    mayPart(ctx, person),
+    loadMay(ctx, person),
   ]);
   const own = person.id === me.id;
   const made = person.created_by
@@ -194,8 +194,8 @@ export async function showPerson(ctx, id) {
   main.innerHTML = `${back}<h1>${esc(own ? t("people.you", { name: person.name }) : person.name)}</h1><p id="people-status" role="status"></p>${onceBoxes(ctx, me)}
     <p class="mvd-mon-head">${quietIcon(ctx, person.active ? "circle-check" : "clock", state, person.active ? "healthy" : "unknown")} ${esc(state)}</p>
     <p>${esc(seenText(ctx, person))}<br><span class="ds-muted">${esc(made)}</span></p>
-    ${allowed}${signInPart(ctx, person, may, me)}${rolesPart(ctx, person, roles, may, me)}
-    ${rightsPart(ctx, { title: t("people.rights"), grants, rights: choice, can: may("core.grant.manage") && !own, empty: t("people.rights.empty") })}
+    ${mayPart(ctx, person, allowed)}${signInPart(ctx, person, may, me)}${rolesPart(ctx, person, roles, may, me, allowed?.roles_asleep)}
+    ${rightsPart(ctx, { title: t("people.rights"), grants, rights: choice, asleep: allowed?.asleep, can: may("core.grant.manage") && !own, empty: t("people.rights.empty") })}
     ${tokensPart(ctx, tokens, may, own)}${recent}
     ${pause ? `<section class="mvd-mon-section">${pause}</section>` : ""}`;
   bindOnce(ctx, main);
@@ -206,6 +206,7 @@ export async function showPerson(ctx, id) {
 
   const change = changer(ctx, me, "people-status", () => showPerson(ctx, id));
   const on = onEach(main);
+  bindSleeping(ctx, change);
   bindRights(ctx, change, `${API}/principals/${at}/grants`);
   on("[data-link]", "click", () => change(() => makeLink(ctx, person, me), "people.link.made"));
   on("[data-end-role]", "click", (el) =>

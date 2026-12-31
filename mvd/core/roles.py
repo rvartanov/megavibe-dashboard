@@ -552,11 +552,7 @@ class Roles:
                 found = self._identities.get(member)
                 if found is not None:
                     self._check_giver(by, found)
-        if self._permissions.part_of(by, role.holder):
-            raise RoleError("nobody hands out a role they fill")
-        if self._permissions.touches_stand_in(by, role.holder):
-            raise RoleError("a standing order never hands out a role its agent fills")
-        self._check_holder(by, role.holder)
+        self._check_hands_out(by, role)
         assignment = Assignment(
             "a_" + secrets.token_hex(8),
             role.id,
@@ -582,6 +578,36 @@ class Roles:
         guard()
         given.record(conn, assignment.id)
         return assignment
+
+    def _check_hands_out(self, by: Principal, role: Role) -> None:
+        if self._permissions.part_of(by, role.holder):
+            raise RoleError("nobody hands out a role they fill")
+        if self._permissions.touches_stand_in(by, role.holder):
+            raise RoleError("a standing order never hands out a role its agent fills")
+        self._check_holder(by, role.holder)
+
+    def count(self, assignment_id: str, *, by: Principal) -> bool:
+        """Let a role that somebody has and that sleeps (from before rights added up) count
+        along from now on (ADR 0028 decision 22): checked as giving it now. False when nobody
+        has it by this assignment any more."""
+        with self._store.unit() as conn:
+            found = self.assignment(assignment_id)
+            who = self._identities.get(found.principal) if found and found.principal else None
+            role = self.role(found.role) if found else None
+            if role is None or who is None or live_assignment(conn, assignment_id, who.id) is None:
+                return False
+            row = conn.execute(
+                "SELECT adds_up FROM assignment WHERE id = ?", (assignment_id,)
+            ).fetchone()
+            if row[0]:
+                return True
+            self._check_giver(by, who, role=True)
+            self._check_hands_out(by, role)
+            guard = self._permissions.address_guard(conn)
+            conn.execute("UPDATE assignment SET adds_up = 1 WHERE id = ?", (assignment_id,))
+            guard()
+            given.record(conn, assignment_id)
+        return True
 
     def connect(
         self,

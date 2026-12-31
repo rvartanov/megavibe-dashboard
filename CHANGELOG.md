@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- A role or single right from before rights added up says "Does not count yet" where it stands on the page of a person or agent, with a button to let it count (ADR 0028 decision 22). That is checked as giving it.
+- Een rol of los recht van voordat rechten samen telden, zegt "Telt nog niet" waar het staat op de pagina van een persoon of agent, met een knop om het te laten meetellen (ADR 0028 besluit 22). Dat wordt nagekeken alsof je het nu geeft.
 - Connecting gives roles, single rights or both, the same for an app that signs in, a key and a secret address (ADR 0028 decisions 3 and 7). Single rights go to the agent itself; MVD no longer makes a role `NAME-rights` for them. Whoever gives an agent a new key or sign-in must hold its single rights too. The page of an agent shows its single rights, to add, change or remove.
 - Verbinden geeft rollen, losse rechten of allebei, hetzelfde bij een app die zich aanmeldt, een sleutel en een geheim adres (ADR 0028 besluit 3 en 7). Losse rechten krijgt de agent zelf; MVD maakt er geen rol `NAAM-rights` meer voor. Wie een agent een nieuwe sleutel of aanmelding geeft, moet ook de losse rechten van die agent hebben. De pagina van een agent toont zijn losse rechten; je kunt ze daar toevoegen, wijzigen of weghalen.
 - Roles and single rights add up, for a person and for an AI (ADR 0028 decision 3). Nobody gets anything by this: what somebody had and did not count stays asleep, and the page says so. What came through a role is still not handed on, and only a person gives out keys. Back up first: this changes the database (core.identity 12 and core.permissions 11).

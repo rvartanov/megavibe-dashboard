@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from older import as_before
 from strong import make_strong
 
 from mvd.app import build_core, create_app
@@ -239,3 +240,24 @@ def test_what_a_connection_may_leave_out(core: Core, client: TestClient) -> None
     assert client.post(path, json=asked, headers=ORIGIN).status_code == 201
     unknown = client.post(path.replace(role, "a%20b"), json=asked, headers=ORIGIN)
     assert unknown.status_code == 404
+
+
+def test_the_page_lets_what_sleeps_count(core: Core, client: TestClient) -> None:
+    person = _person(core, client)
+    role = _role(core, person, "keeps-the-wiki", "docs.page.write")
+    agent, _, token = core.roles.connect(role, "agent-a", by=person, days=1)
+    grant = core.permissions.grant(agent, by=person, pattern=WRITE)
+    other = core.identities.add("person-b", Kind.PERSON)
+    given = core.roles.assign(role, by=person, principal=other)
+    as_before(core.store)
+    for what in (f"grants/{grant.id}", f"estate/assignments/{given.id}"):
+        answer = client.post(f"{API}/{what}/count", headers=ORIGIN)
+        assert answer.status_code == 200, answer.text
+        assert answer.json() == {"counts": True}
+        by_key = {"Authorization": f"Bearer {core.identities.issue_token(person.id, 'k')[1]}"}
+        assert TestClient(client.app).post(f"{API}/{what}/count", headers=by_key).status_code == 403
+    who = core.identities.authenticate(token or "")
+    assert who is not None
+    assert core.permissions.allowed(who, WRITE)
+    assert core.permissions.allowed(other, "docs.page.write")
+    assert client.post(f"{API}/grants/g_unknown/count", headers=ORIGIN).status_code == 404

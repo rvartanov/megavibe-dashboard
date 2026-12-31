@@ -83,7 +83,9 @@ def _really(
 def overview(core: Core, target: Principal) -> dict[str, Any]:
     """``may``: per set of ways in that can do the same, the lines of
     :func:`mvd.core.packages.lines`, and in ``refused`` the rights that do nothing because the
-    action asks for more than a right. ``asleep``: the single rights that count for no way in."""
+    action asks for more than a right. ``asleep``: the single rights that count for no way in;
+    ``roles_asleep``: the roles, each with the assignment to switch it on by (none through a
+    group)."""
     parts = packages.Packages.collect(core.domains)
     through = _through(core)
     ways = ways_of(core).get(target.id, [])
@@ -115,14 +117,19 @@ def overview(core: Core, target: Principal) -> dict[str, Any]:
     count = {g.id for *_, who in ways for g in core.permissions.effective_grants(who)}
     with core.store.reading() as conn:
         adding = {role for _, role, _ in direct_roles(conn, target.id, adding=True)}
-    roles = {role.id for _, role in core.roles.live_roles(target)}
     in_a_role = any(who.assignment is not None for *_, who in ways)
     return {
         "may": list(told.values()),
         "asleep": [g.id for g in core.permissions.grants(target) if g.id not in count]
         if ways
         else [],
-        "roles_asleep": bool(ways) and not in_a_role and bool(roles - adding),
+        "roles_asleep": [
+            {"assignment": given.id if given.principal else None, "name": role.name}
+            for given, role in core.roles.live_roles(target)
+            if role.id not in adding
+        ]
+        if ways and not in_a_role
+        else [],
     }
 
 

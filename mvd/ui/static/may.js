@@ -110,13 +110,15 @@ function groupPart(ctx, group, several) {
     ${count ? `<details class="mvd-mon-more"><summary>${esc(ctx.t("rights.details", { count }))}</summary><ul class="mvd-role__list">${group.lines.map((l) => detailRow(ctx, l)).join("")}</ul></details>` : ""}${refusedPart(ctx, group)}`;
 }
 
-export async function mayPart(ctx, who) {
+// What `mayPart` shows, with what sleeps in `asleep` and `roles_asleep`; null for who may not see it.
+export const loadMay = (ctx, who) => optional(ctx.json(`${API}/principals/${encodeURIComponent(who.id)}/may`), null);
+
+export function mayPart(ctx, who, found) {
   const { t } = ctx;
-  const found = await optional(ctx.json(`${API}/principals/${encodeURIComponent(who.id)}/may`), null);
   if (!found) return "";
   const notes = [
     found.asleep.length ? t(found.asleep.length > 1 ? "rights.asleep.singles" : "rights.asleep.single", { count: found.asleep.length }) : "",
-    found.roles_asleep ? t(who.kind === "person" ? "rights.asleep.roles" : "rights.asleep.roles_agent") : "",
+    found.roles_asleep.length ? t(who.kind === "person" ? "rights.asleep.roles" : "rights.asleep.roles_agent") : "",
   ].filter(Boolean);
   const body = found.may.length
     ? `${found.may.length > 1 ? `<p>${esc(t("rights.per_way"))}</p>` : ""}${found.may.map((g) => groupPart(ctx, g, found.may.length > 1)).join("")}`

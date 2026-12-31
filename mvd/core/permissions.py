@@ -526,15 +526,7 @@ class Permissions:
             if row is not None and row[0] is not None:
                 raise GrantError("this agent was removed")
             if not bootstrap:
-                if by.id == principal.id:
-                    raise GrantError("nobody grants rights to themselves")
-                if by.standing is not None and by.standing.agent == principal.id:
-                    raise GrantError("a standing order never widens its own agent")
-                if by.standing is not None and _created_by(conn, principal.id) in (
-                    by.standing.agent,
-                    by.id,
-                ):
-                    raise GrantError("a standing order never widens a principal its agent made")
+                self._check_receiver(conn, principal.id, by)
                 self._check_holds(by, patterns, scope, chosen, cut)
             grant = Grant(
                 "g_" + secrets.token_hex(8), principal.id, role, pattern, scope, chosen, cut
@@ -558,6 +550,41 @@ class Permissions:
             guard()
             given.record(conn, grant.id)
         return grant
+
+    def count(self, grant_id: str, *, by: Principal) -> bool:
+        """Let a single right that sleeps (from before rights added up) count along from now
+        on (ADR 0028 decision 22): checked as giving it now. False when there is none."""
+        with self._store.unit() as conn:
+            row = conn.execute(
+                "SELECT principal, role, pattern, scope, mode, excluded, adds_up FROM grant_entry"
+                " WHERE id = ?",
+                (grant_id,),
+            ).fetchone()
+            if row is None:
+                return False
+            if row[6]:
+                return True
+            self._check_receiver(conn, str(row[0]), by)
+            cut = _decode_excluded(row[5])
+            asked = self._check_request(row[1], row[2], row[3])
+            self._check_holds(by, asked, row[3], Mode(str(row[4])), cut)
+            guard = self.address_guard(conn)
+            conn.execute("UPDATE grant_entry SET adds_up = 1 WHERE id = ?", (grant_id,))
+            guard()
+            given.record(conn, grant_id)
+        return True
+
+    @staticmethod
+    def _check_receiver(conn: sqlite3.Connection, principal_id: str, by: Principal) -> None:
+        if by.id == principal_id:
+            raise GrantError("nobody grants rights to themselves")
+        if by.standing is not None and by.standing.agent == principal_id:
+            raise GrantError("a standing order never widens its own agent")
+        if by.standing is not None and _created_by(conn, principal_id) in (
+            by.standing.agent,
+            by.id,
+        ):
+            raise GrantError("a standing order never widens a principal its agent made")
 
     def set_mode(self, grant_id: str, mode: Mode | str, *, by: Principal) -> bool:
         """Change the mode of a grant to a principal (``g_``) or a role or group (``hg_``).

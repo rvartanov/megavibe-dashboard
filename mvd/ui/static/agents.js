@@ -3,12 +3,12 @@
 import { esc } from "/static/ds/js/nav.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import {
-  API, agentsOrigin, bindOnce, bindRights, changer, confirmPart, credentialEntry, errorText, keepOnce, onceBoxes, onEach,
-  bindDisplayName, displayNamePart, loadRights, optional, quietIcon, recentPart, rights, rightsPart, seenText, send, technicalName, wakeErrorText,
+  API, agentsOrigin, bindOnce, bindRights, bindSleeping, changer, confirmPart, credentialEntry, errorText, keepOnce, onceBoxes, onEach,
+  bindDisplayName, displayNamePart, loadRights, optional, quietIcon, recentPart, rights, rightsPart, seenText, send, sleeping, technicalName, wakeErrorText,
 } from "/static/access.js";
 import { agentShown, roleShown } from "/static/actor.js";
 import { chosen, nameField, rightsField, rolesField, withoutRisky } from "/static/connect.js";
-import { mayPart } from "/static/may.js";
+import { loadMay, mayPart } from "/static/may.js";
 import { readerPart } from "/static/vault_reader.js";
 
 const PAGE = "#/who";
@@ -181,7 +181,7 @@ export async function showRemove(ctx, said = "", chosen = null) {
 
 // -- one agent -------------------------------------------------------------------------------
 
-function rolesPart(ctx, agent, roles, may) {
+function rolesPart(ctx, agent, roles, may, asleep = []) {
   const { t } = ctx;
   if (!agent.roles) return "";
   const rows = agent.roles.map((r) => {
@@ -189,7 +189,7 @@ function rolesPart(ctx, agent, roles, may) {
     const end = may(MANAGE) && !r.group
       ? confirmPart(ctx, { label: t("agents.role.end"), named: t("agents.role.end_named", { name: roleShown(r.name) }), text: t("agents.role.end_text", { name: roleShown(r.name) }), attr: `data-end-role="${esc(r.assignment)}"` })
       : "";
-    return `<li class="mvd-route"><span class="mvd-route__body"><a href="#/roles/${esc(r.id)}"><strong>${esc(roleShown(r.name))}</strong></a>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${end}</li>`;
+    return `<li class="mvd-route"><span class="mvd-route__body"><a href="#/roles/${esc(r.id)}"><strong>${esc(roleShown(r.name))}</strong></a>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${asleep.some((a) => a.assignment === r.assignment) ? sleeping(ctx, may("core.role.manage") ? `estate/assignments/${r.assignment}` : "", roleShown(r.name)) : ""}${end}</li>`;
   }).join("");
   const free = roles.filter((r) => r.active && !agent.roles.some((own) => own.id === r.id));
   const add = may(MANAGE) && agent.active && free.length
@@ -306,7 +306,7 @@ export async function showAgent(ctx, id) {
     loadWakes(ctx, may),
     may(MANAGE) && may("core.role.read") ? optional(ctx.json(`${API}/estate/roles`), []) : [],
     may("core.audit.read") ? recentPart(ctx, "agent", agent.name) : "",
-    mayPart(ctx, agent),
+    loadMay(ctx, agent),
     may("core.role.read") ? readerPart(ctx, id) : "",
   ]);
   const made = agent.created_by
@@ -322,8 +322,8 @@ export async function showAgent(ctx, id) {
     <p class="mvd-mon-head">${quietIcon(ctx, agent.active ? "circle-check" : "clock", t(agent.active ? "agents.state.active" : "agents.state.paused"), agent.active ? "healthy" : "unknown")} ${esc(t(agent.active ? "agents.state.active" : "agents.state.paused"))}</p>
     <p>${esc(seenText(ctx, agent))}<br><span class="ds-muted">${esc(made)}</span></p>
     ${agent.sort === "machine" ? "" : `<p>${esc(t(agent.sort ? `who.sort.${agent.sort}` : "who.sort.ask"))}</p>`}
-    ${allowed}${vault}${rolesPart(ctx, agent, roles, may)}
-    ${rightsPart(ctx, { title: t("people.rights"), grants, rights: choice, can: may("core.grant.manage") && agent.sort !== "machine", empty: t("agents.rights.empty") })}${connectionsPart(ctx, agent, clients, tokens, may, me)}
+    ${mayPart(ctx, agent, allowed)}${vault}${rolesPart(ctx, agent, roles, may, allowed?.roles_asleep)}
+    ${rightsPart(ctx, { title: t("people.rights"), grants, rights: choice, asleep: allowed?.asleep, can: may("core.grant.manage") && agent.sort !== "machine", empty: t("agents.rights.empty") })}${connectionsPart(ctx, agent, clients, tokens, may, me)}
     ${may("core.principal.manage") && !agent.name.startsWith("machine.") ? displayNamePart(ctx, agent) + sortPart(ctx, agent) : ""}
     ${wakes ? wakePart(ctx, wakes.get(id), may) : ""}${recent}
     ${pause ? `<section class="mvd-mon-section">${pause}</section>` : ""}`;
@@ -332,6 +332,7 @@ export async function showAgent(ctx, id) {
   const change = changer(ctx, me, "agents-status", () => showAgent(ctx, id));
   const on = onEach(main);
   bindDisplayName(ctx, change, `${API}/principals/${at}`);
+  bindSleeping(ctx, change);
   bindRights(ctx, change, `${API}/principals/${at}/grants`);
   on("[data-end-role]", "click", (el) =>
     change(() => send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.endRole)}`, "DELETE"), "agents.role.ended"));

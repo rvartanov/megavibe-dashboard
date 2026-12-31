@@ -13,7 +13,7 @@ from mvd.app import build_core
 from mvd.core import own_rights
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal, Restriction, Standing
-from mvd.core.permissions import Mode
+from mvd.core.permissions import GrantError, Mode
 from mvd.core.proposals import as_concierge
 from mvd.core.roles import Role, RoleError
 
@@ -329,3 +329,47 @@ def test_a_role_that_sleeps_is_ended_by_whoever_manages_roles(core: Core, admin:
     [_, key] = core.identities.tokens(agent.id)
     core.identities.revoke_token(str(key["id"]))
     assert core.roles.end_assignment(given[agent.id], by=third)
+
+
+def test_what_sleeps_counts_after_a_yes_of_who_may_give_it(core: Core, admin: Principal) -> None:
+    """Decision 22: checked as giving it now."""
+    role = _role(core, admin, "keeps-the-wiki", WIKI)
+    agent, _, token = core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    grant = core.permissions.grant(agent, by=admin, pattern=WRITE, scope="board:a")
+    person = core.identities.add("person-b", Kind.PERSON)
+    given = core.roles.assign(role.id, by=admin, principal=person)
+    as_before(core.store)
+    who = _came_in(core, token)
+    third = core.identities.add("person-c", Kind.PERSON)
+    core.permissions.grant(third, by=admin, pattern=RISKY)
+    with pytest.raises(GrantError, match="do not hold"):
+        core.permissions.count(grant.id, by=third)
+    with pytest.raises(RoleError, match="do not hold"):
+        core.roles.count(given.id, by=third)
+    with pytest.raises(GrantError, match="themselves"):
+        core.permissions.count(grant.id, by=agent)
+    order = Standing("so_1", agent.id, "agent:agent-a", ("core.grant.manage", RISKY))
+    with pytest.raises(GrantError, match="its own agent"):
+        core.permissions.count(grant.id, by=replace(admin, standing=order))
+    assert core.permissions.mode(who, WRITE, "board:a") is None
+    assert core.permissions.mode(person, WIKI) is None
+    assert core.permissions.count(grant.id, by=admin)
+    assert core.roles.count(given.id, by=admin)
+    assert core.permissions.mode(who, WRITE, "board:a") is Mode.FREE
+    assert core.permissions.mode(person, WIKI) is Mode.FREE
+    core.roles.end_assignment(given.id, by=admin)
+    assert not core.roles.count(given.id, by=admin)
+    assert not core.permissions.count("g_unknown", by=admin)
+
+
+def test_a_risky_right_that_sleeps_stays_asleep_beside_a_secret_address(
+    core: Core, admin: Principal
+) -> None:
+    role = _role(core, admin, "keeps-the-wiki", WIKI)
+    agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    grant = core.permissions.grant(agent, by=admin, pattern=RISKY)
+    as_before(core.store)
+    with core.store.transaction() as conn:  # an address from before the two were kept apart
+        conn.execute("UPDATE token SET via = 'url' WHERE principal = ?", (agent.id,))
+    with pytest.raises(GrantError, match="secret address"):
+        core.permissions.count(grant.id, by=admin)
