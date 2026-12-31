@@ -246,7 +246,7 @@ class Cases:
                         )
                         for lang in LANGUAGES
                     }
-                    names = {"kind": kind, "subject": subject}
+                    names = _plain({**(data or {}), "kind": kind, "subject": subject})
                     # A round tells the same every time: that it does not fit is told once.
                     full = {"key": key, "data": names, "text": told}
                     if not reopen and self._heard(conn, OVERFLOW, full):
@@ -274,6 +274,18 @@ class Cases:
         if row is None and self._on_open is not None:
             self._on_open(kind, subject)
         return case_id
+
+    def told_revision(self, kind: str, subject: str, revision: object) -> bool:
+        """Whether the latest case about this, open or closed, has a signal of this revision."""
+        with self._store.reading() as conn:
+            found = conn.execute(
+                "SELECT 1 FROM concierge_case_entry WHERE source = 'signal'"
+                " AND json_extract(body, '$.data.revision') = ? AND case_id ="
+                " (SELECT id FROM concierge_case WHERE kind = ? AND subject = ?"
+                " ORDER BY rowid DESC LIMIT 1)",
+                (revision, kind, subject),
+            ).fetchone()
+        return found is not None
 
     @staticmethod
     def _heard(conn: Any, case: tuple[str, str], body: dict[str, Any]) -> bool:
@@ -795,10 +807,15 @@ def listen(cases: Cases, subscribe: Any) -> None:
         quiet = cases.quiet_subjects(APPLY)
         for one in machines:
             subject = f"machine:{one['machine']}"
-            if one["paused"] and one["code"] is None:
-                continue  # an older revision came through after the failure: still paused
             if one["paused"]:
-                data = {k: one[k] for k in ("revision", "code")}
+                code = one["code"]
+                if code is None:
+                    # An older revision came through after the failure: still paused, and why
+                    # is not known any more.
+                    if cases.told_revision(APPLY, subject, one["revision"]):
+                        continue
+                    code = "apply_failed"
+                data = {"revision": one["revision"], "code": code}
                 # Not again what someone closed by hand.
                 cases.signal(
                     APPLY, subject, key="case.signal.apply_failed", data=data, reopen=False

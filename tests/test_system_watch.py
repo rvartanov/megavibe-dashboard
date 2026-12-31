@@ -342,3 +342,20 @@ def test_a_round_tells_which_machines_are_paused_and_which_have_nothing_new(
     state("revision 8 failed", None, 9)
     watch(core, NOW)
     assert open_cases(core) == {}
+    # The failure was missed and only then an older revision came through: why is not known.
+    state("revision 10 failed", None, 9)
+    watch(core, NOW)
+    watch(core, NOW)
+    assert open_cases(core) == {paused: 1}
+
+
+def test_the_first_revision_can_fail_too(world: tuple[Core, TestClient]) -> None:
+    core, _ = world
+    seen(core, timedelta(minutes=1))
+    with core.store.transaction() as conn:
+        conn.execute(
+            "UPDATE system_machine SET paused_reason = 'revision 0 failed',"
+            " apply_error = 'managed_foreign'"
+        )
+    watch(core, NOW)
+    assert open_cases(core) == {("system.apply", "machine:server-a"): 1}

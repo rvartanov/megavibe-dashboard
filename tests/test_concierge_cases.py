@@ -398,6 +398,10 @@ def test_what_does_not_fit_any_more_is_told_once(world: tuple[Core, TestClient])
         checked(core, *missed)
     full = next(c for c in Cases(core.store).all(open_only=True) if c.kind == "concierge.overflow")
     assert full.entries == 3
+    # Another problem of the same check is news.
+    checked(core, (2000, "late-0"))
+    full = next(c for c in Cases(core.store).all(open_only=True) if c.kind == "concierge.overflow")
+    assert full.entries == 4
 
 
 def test_two_names_that_look_the_same_in_dns_stay_two(world: tuple[Core, TestClient]) -> None:

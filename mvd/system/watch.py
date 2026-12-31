@@ -105,7 +105,7 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
     for name, reason, error, applied in rows:
         failed = _failed_revision(reason) if reason else None
         # Not any more once the machine has that revision, or a newer one, after all.
-        paused = failed is not None and failed > (applied or 0)
+        paused = failed is not None and (applied is None or failed > applied)
         revision = failed if paused else applied
         routes.append({"machine": name, "paused": paused, "revision": revision, "code": error})
     seen_before = Inventory(core)
