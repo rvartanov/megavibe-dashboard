@@ -175,7 +175,11 @@ def test_the_maintainer_marks_one_after_seeing_who_reads_it(
     assert client.put(path, json={"on": True}, headers=_auth(a_token)).status_code in (401, 403)
     _browser(core, client, admin)
     assert client.get(path).json() == {"may_mark": True, "readers": ["agent-b"]}
-    done = client.put(path, json={"on": True}, headers=ORIGIN)
+    # Not for others than were shown.
+    for seen in ([], ["agent-b", "agent-c"]):
+        other = client.put(path, json={"on": True, "readers": seen}, headers=ORIGIN)
+        assert (other.status_code, other.json()["detail"]["code"]) == (409, "other_readers")
+    done = client.put(path, json={"on": True, "readers": ["agent-b"]}, headers=ORIGIN)
     assert done.status_code == 200, done.text
     client.cookies.clear()
     assert len(_read(client, b_token, talk["id"]).json()["messages"]) == 1

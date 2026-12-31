@@ -62,6 +62,7 @@ from mvd.communication.conversations import (
     NeedsRight,
     NotFound,
     OldPage,
+    OtherReaders,
     Stopped,
     TooMany,
     check_space,
@@ -277,13 +278,22 @@ class Service:
         some = sorted({*self.store.spaces(), *named})
         return [space for space in some if through(who, scope_of(space), True) == GROUP]
 
-    def mark(self, who: Principal, conversation_id: str, on: bool) -> dict[str, Any]:
-        """Only who may give rights: it opens the whole history to who takes part in the group."""
+    def mark(
+        self, who: Principal, conversation_id: str, on: bool, seen: Sequence[str] = ()
+    ) -> dict[str, Any]:
+        """Only who may give rights: it opens the whole history to who takes part in the group,
+        and only to those that ``who`` saw (names, as ``readers`` gives them)."""
         conversation = self.store.visible(who, conversation_id)
+
+        def run() -> Conversation:
+            if on and sorted(seen) != self._new_readers(conversation):
+                raise OtherReaders
+            return self.store.mark(who, conversation.id, on)
+
         marked: Conversation = self._perform(
             who,
             GIVES,
-            lambda: self.store.mark(who, conversation.id, on),
+            run,
             scope=conversation.scope,
             detail=f"conversation={conversation.id} group={'on' if on else 'off'}",
         )
@@ -296,14 +306,16 @@ class Service:
             who, GIVES, conversation.scope
         ):
             return {"may_mark": False, "readers": []}
+        return {"may_mark": True, "readers": self._new_readers(conversation)}
+
+    def _new_readers(self, conversation: Conversation) -> list[str]:
         names = {p.id: p.name for p in self._core.identities.all()}
         by_invitation = {m.principal for m in conversation.members if not m.oversees}
-        found = sorted(
+        return sorted(
             names[pid]
             for pid, right in self._by_right(conversation.scope, True).items()
             if right == GROUP and pid not in by_invitation
         )
-        return {"may_mark": True, "readers": found}
 
     def readable(self, who: Principal) -> list[Conversation]:
         """The caller's conversations that a grant lets it read."""
@@ -1012,6 +1024,12 @@ class Switch(BaseModel):
     on: StrictBool
 
 
+class Mark(BaseModel):
+    on: StrictBool
+    # Who would then read it, as shown before.
+    readers: list[str] = Field(default_factory=list, max_length=2000)
+
+
 class UpTo(BaseModel):
     up_to: int | None = Field(default=None, ge=0)
 
@@ -1041,6 +1059,10 @@ def _old_page(core: Core, who: Principal, http: HttpRequest) -> Iterator[None]:
     """A page of the release before knows no options: say so in the words of its reader."""
     try:
         yield
+    except OtherReaders as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, {"code": "other_readers", "message": str(exc)}
+        ) from None
     except OldPage:
         browser = http.headers.get("accept-language", "").split(",")[0]
         said = i18n.translate(
@@ -1137,11 +1159,11 @@ def router(core: Core) -> APIRouter:
 
     @api.put("/conversations/{conversation_id}/group")
     def mark(
-        conversation_id: str, body: Switch, who: BrowserDep, request: HttpRequest
+        conversation_id: str, body: Mark, who: BrowserDep, request: HttpRequest
     ) -> dict[str, Any]:
         with _errors():
             person_strong(request, who, GIVES, f"conversation={conversation_id}")
-            return {"conversation": service.mark(who, conversation_id, body.on)}
+            return {"conversation": service.mark(who, conversation_id, body.on, body.readers)}
 
     @api.delete("/conversations/{conversation_id}/members/me", status_code=204)
     def leave(conversation_id: str, who: CallerDep) -> None:

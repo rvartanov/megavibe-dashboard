@@ -243,6 +243,13 @@ class OldPage(ConversationError):
     """An answer from a page that does not know what the question takes."""
 
 
+class OtherReaders(ConversationError):
+    """Who would read it is no longer who was shown."""
+
+    def __init__(self) -> None:
+        super().__init__("who would read this has changed; look again who it is")
+
+
 class NotAssignee(ConversationError):
     """Only the member a task is given to moves it; the hub's ``/v0`` answers this 403."""
 
@@ -1092,7 +1099,9 @@ class Conversations:
     @staticmethod
     def reads_along(who: Principal, conversation: Conversation) -> bool:
         """Whether ``who`` is only there because it oversees the space."""
-        return any(m.oversees and m.principal == who.id for m in conversation.members)
+        return any(
+            m.oversees and not m.by_group and m.principal == who.id for m in conversation.members
+        )
 
     @staticmethod
     def _bring_rate(conn: sqlite3.Connection, who: Principal) -> None:

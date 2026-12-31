@@ -43,6 +43,7 @@ function errorText(ctx, error) {
   if (aboutFile) return aboutFile;
   if (error?.status === 429) return ctx.t("communication.error.too_many");
   if (error?.status === 404) return ctx.t("communication.error.not_found");
+  if (error?.detail?.code === "other_readers") return ctx.t("communication.of_group.changed");
   if (error?.detail?.code === "needs_right") return ctx.t("communication.error.needs_right");
   if (error?.detail?.code === "stopped") return ctx.t("communication.error.stopped");
   if (error?.detail?.code === "strong_sign_in") return ctx.t("error.strong_sign_in");
@@ -312,7 +313,7 @@ async function showConversation(ctx, id, again = false) {
   const groupButton = main.querySelector("[data-group]");
   groupButton?.addEventListener("click", () => {
     const on = groupButton.dataset.group === "true";
-    act(groupButton, () => json(`${API}/conversations/${encodeURIComponent(id)}/group`, { method: "PUT", body: JSON.stringify({ on }) }), t(on ? "communication.of_group.on_done" : "communication.of_group.off_done"));
+    act(groupButton, () => json(`${API}/conversations/${encodeURIComponent(id)}/group`, { method: "PUT", body: JSON.stringify({ on, readers: on ? group.readers : [] }) }), t(on ? "communication.of_group.on_done" : "communication.of_group.off_done"));
   });
   const leave = main.querySelector("[data-leave]");
   leave?.addEventListener("click", async () => {

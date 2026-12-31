@@ -998,6 +998,7 @@
   "communication.newest": "Newest messages",
   "communication.no_messages": "No messages yet.",
   "communication.of_group": "of the group",
+  "communication.of_group.changed": "Nothing changed: who would read this is different now. Open the conversation again and look who it is.",
   "communication.of_group.is": "This is a conversation of the group {group}: who takes part in that group reads everything and writes along, without an invitation.",
   "communication.of_group.nobody": "Nobody else takes part in the group {group} now.",
   "communication.of_group.off": "By invitation again",

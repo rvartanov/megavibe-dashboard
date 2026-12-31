@@ -998,6 +998,7 @@
   "communication.newest": "Nieuwste berichten",
   "communication.no_messages": "Nog geen berichten.",
   "communication.of_group": "van de groep",
+  "communication.of_group.changed": "Er is niets veranderd: wie dit dan leest, is nu anders. Open het gesprek opnieuw en kijk wie dat zijn.",
   "communication.of_group.is": "Dit is een gesprek van de groep {group}: wie in die groep meedoet, leest alles en schrijft mee, zonder uitnodiging.",
   "communication.of_group.nobody": "Er doet nu verder niemand mee in de groep {group}.",
   "communication.of_group.off": "Weer op uitnodiging",
