@@ -2,10 +2,11 @@
 
 ``mvd system watch`` runs from a timer. For every enrolled machine it publishes whether the
 agent has gone silent or is back, and for every certificate in the agent's last report whether
-it expires soon or not. For every active agent it publishes whether its tokens run out within
-a week (issue #101), so nobody has to look at token expiry, and for every order to a machine
-that it never came back (ADR 0016). The Concierge's cases follow these events; publishing the same
-state again changes nothing there. No secrets and no report text beyond host names and dates.
+it expires soon or not. For every machine's agent it publishes whether its token runs out within a
+week (issue #101), for everybody else what stops soon (:mod:`mvd.core.ending`), so nobody has to
+look at ends, and for every order to a machine that it never came back (ADR 0016). The Concierge's
+cases follow these events; publishing the same state again changes nothing there.
+No secrets and no report text beyond host names and dates.
 """
 
 from __future__ import annotations
@@ -14,8 +15,9 @@ import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from mvd.core import ending
 from mvd.core.context import Core
-from mvd.core.identity import Kind
+from mvd.core.identity import MACHINE, Kind
 from mvd.system.certificates import when
 from mvd.system.inventory import Inventory
 from mvd.system.orders import Orders
@@ -137,6 +139,7 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
         core.events.publish("system.orders.not_compared", ACTOR, {"machine": name})
     counts["tokens_ending"] = 0
     ends_of = core.identities.agent_token_ends()
+    ends_of = [e for e in ends_of if e[1].startswith(MACHINE)]
     watched = {agent for _, agent, _ in ends_of}
     # An agent no longer watched (blocked, or its last token revoked) has nothing to
     # renew: clear a case that may still be open for it.
@@ -157,4 +160,21 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
             )
         else:
             core.events.publish("core.token.renewed", ACTOR, {"agent": agent})
+    # What stops soon of everybody else: one notice, that closes when it is not near any more.
+    endings = ending.soon(core.store, now)
+    counts["ending"] = len(endings)
+    for one in endings:
+        core.events.publish(
+            "core.access.ending",
+            ACTOR,
+            {
+                "who": one.who,
+                "kind": one.kind,
+                "what": ", ".join(one.what),
+                "day": one.ends_at[:10],
+            },
+        )
+    core.events.publish(
+        "core.access.checked", ACTOR, {"ending": [f"{one.kind}:{one.who}" for one in endings]}
+    )
     return counts

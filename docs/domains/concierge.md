@@ -23,7 +23,8 @@ again with a note, unless a newer one about the same is open.
 | `system.orders_not_compared` | `machine:<name>` | `system.orders.not_compared` (no comparison for two days after an order ran) | `system.orders.compared` |
 | `system.inventory` | `machine:<name>` | `system.inventory.new` (a service, timer, container or open port that was not there before) | `system.inventory.settled` (marked as expected, or gone) |
 | `system.certificate` | `host:<name>@<machine>` | `system.certificate.expiring` (the last 14 days, or the last sixth of its lifetime when that is shorter) | `system.certificate.renewed` |
-| `core.token` | `agent:<name>` | `core.token.ending` (the agent's last token runs out within 7 days) | `core.token.renewed` |
+| `core.token` | `agent:machine.<name>` | `core.token.ending` (the last token of a machine's agent runs out within 7 days, so it did not renew itself) | `core.token.renewed` |
+| `core.ending` | `agent:<name>` or `person:<name>` | `core.access.ending` (a key, sign-in, role or single right stops within a week, or within a day when it lasts less than two weeks) | `core.access.checked` without it (extended, used, replaced or ended) |
 | `docs.date` | `register:<name>.<key>.<field>` | `docs.date.due` (a due date in a register is 30, 7 or 1 days away, or the days in its `warn_days`) | `docs.dates.checked` without it (the date moved, the entry retired) |
 | `security.vault_reads` | `agent:<name>` or `person:<name>` | `security.vault.reads_unusual` (a credential reaches the read limit, reads far more secrets than before, or makes many vault tokens) | by hand |
 | `security.vault_removed` | `agent:<name>` | `security.vault.removed_asked` (an agent asks for a secret that is in the bin) | `security.vault.removed_settled` (it was restored or erased) |
@@ -43,7 +44,7 @@ Concierge page lists them with a form to close one with a note.
 The handlers run in the process that publishes the event, also `mvd monitoring run` from a
 timer, so a case opens when the incident does. Silent machines, certificates, agent tokens and
 register dates come from `mvd system watch --data DIR`, which looks at every enrolled machine's
-last report, at when each active agent's tokens end and at the due dates in the registers; run
+last report, at what ends soon of every active person and agent and at the due dates in the registers; run
 it from a timer (every five minutes is enough). The same state told again adds no entry to a
 case. Each run also ends with `system.machines.checked`: cases about a machine that was removed
 from MVD, and certificate cases of a name that the machine no longer serves, then close (not
@@ -54,7 +55,8 @@ stand now: machines whose changes are paused, machines with nothing new left, an
 (`monitoring.incidents.checked`) the problems that are open. So a case is put right that did not
 open or close at the time, because MVD stopped or its database was busy: a machine that is paused gets one
 at the next run, the others once the signal is ten minutes old. What someone closed or opened again by hand
-stays so. A `docs.date` case closed by hand stays closed until the next warning for that date.
+stays so. A `docs.date` case closed by hand stays closed until the next warning for that date, and a
+`core.ending` case until something else is about to stop.
 
 ```ini
 # /etc/systemd/system/mvd-watch.timer (with an mvd-watch.service that runs the command as

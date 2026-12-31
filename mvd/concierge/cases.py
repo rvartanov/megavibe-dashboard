@@ -672,6 +672,7 @@ ERRORS = "system.errors"
 ORDER_LOST = "system.order_lost"
 ORDERS_DIFFER = "system.orders_differ"
 ORDERS_NOT_COMPARED = "system.orders_not_compared"
+ENDING = "core.ending"
 TOKEN = "core.token"  # noqa: S105 (a case kind, not a secret)
 DATE = "docs.date"
 DROPBOX = "files.dropbox"
@@ -880,6 +881,24 @@ def listen(cases: Cases, subscribe: Any) -> None:
         if isinstance(agent, str):
             cases.clear(TOKEN, f"agent:{agent}", key="case.signal.token_renewed")
 
+    def access_ending(event: Event) -> None:
+        kind, who = event.data.get("kind"), event.data.get("who")
+        if kind in ("agent", "person") and isinstance(who, str):
+            cases.signal(
+                ENDING,
+                f"{kind}:{who}",
+                key="case.signal.access_ending",
+                data={k: event.data.get(k) for k in ("what", "day")},
+                reopen=False,  # one notice (ADR 0028 decision 30)
+            )
+
+    def access_checked(event: Event) -> None:
+        still = event.data.get("ending")
+        if isinstance(still, list):
+            for subject in cases.open_subjects(ENDING):
+                if subject not in still:
+                    cases.clear(ENDING, subject, key="case.signal.access_settled")
+
     def date_due(event: Event) -> None:
         subject, within = _date_subject(event.data), event.data.get("within")
         if subject is not None and isinstance(within, int):
@@ -965,6 +984,8 @@ def listen(cases: Cases, subscribe: Any) -> None:
     subscribe("security.vault.removed_settled", vault_settled)
     subscribe("core.token.ending", token_ending)
     subscribe("core.token.renewed", token_renewed)
+    subscribe("core.access.ending", access_ending)
+    subscribe("core.access.checked", access_checked)
     subscribe("system.machine.silent", machine_silent)
     subscribe("system.machine.back", machine_back)
     subscribe("system.machines.checked", machines_checked)

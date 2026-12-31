@@ -143,11 +143,11 @@ function tokensPart(ctx, tokens, may, own) {
     : "";
   if (!live.length && !add) return "";
   const rows = live.map((k) => {
-    const facts = [t("agents.connection.made", { date: formatDay(k.created_at) }), untilText(ctx, { ends_at: k.expires_at, ended: past(k) }) || t("people.token.no_end")];
+    const facts = [t("agents.connection.made", { date: formatDay(k.created_at) }), untilText(ctx, { ...k, ends_at: k.expires_at, ended: past(k) }) || t("people.token.no_end")];
     const revoke = may("core.token.revoke")
       ? confirmPart(ctx, { label: t("people.token.revoke"), named: t("people.token.revoke_named", { name: k.label }), text: t("people.token.revoke_text"), attr: `data-revoke="${esc(k.id)}"` })
       : "";
-    return `<li class="mvd-route"><span class="mvd-route__body"><strong>${esc(k.label)}</strong><span class="ds-muted">${esc(facts.join(" · "))}</span></span>${own && may("core.token.issue") && !k.replaced_by ? changeEnd(ctx, `tokens/${encodeURIComponent(k.id)}`, k.label, past(k), { start: "quarter" }) : ""}${revoke}</li>`;
+    return `<li class="mvd-route"><span class="mvd-route__body"><strong>${esc(k.label)}</strong><span class="ds-muted">${esc(facts.join(" · "))}</span></span>${own && may("core.token.issue") && !k.replaced_by ? changeEnd(ctx, `tokens/${encodeURIComponent(k.id)}`, k.label, past(k), { start: "quarter", unused: k.unused_days }) : ""}${revoke}</li>`;
   }).join("");
   return `<section class="mvd-mon-section"><h2>${esc(t("people.tokens"))}</h2><p class="ds-muted">${esc(t("people.tokens.about"))}</p>${rows ? `<ul class="mvd-role__list">${rows}</ul>` : `<p class="ds-muted">${esc(t("people.tokens.empty"))}</p>`}${add}</section>`;
 }

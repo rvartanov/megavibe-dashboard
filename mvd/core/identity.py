@@ -26,6 +26,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
+from mvd.core import idle
 from mvd.core.ends import End, stored
 from mvd.core.i18n import LANGUAGES, catalogue
 from mvd.core.storage import Migration, Schema, Store, utc_now
@@ -280,6 +281,7 @@ SCHEMA = Schema(
                 "UPDATE assignment SET adds_up = 0",
             ),
         ),
+        Migration(13, "what stops after days without use", idle.TABLES),
     ),
 )
 
@@ -779,16 +781,34 @@ class Identities:
                 if live_assignment(conn, assignment, principal_id) is None:
                     raise IdentityError("the assignment does not give this principal a role")
         token = new_token()
-        token_id = self.import_token_hash(
-            principal_id,
-            token_hash(token),
-            label,
-            expires,
-            restriction=restriction,
-            assignment=assignment,
-            via=via,
-        )
+        with self._store.unit() as conn:
+            token_id = self.import_token_hash(
+                principal_id,
+                token_hash(token),
+                label,
+                expires,
+                restriction=restriction,
+                assignment=assignment,
+                via=via,
+            )
+            if isinstance(days, End) and days.unused_days is not None:
+                self._stops_unused(conn, principal, token_id, expires, days.unused_days)
         return token_id, token
+
+    @staticmethod
+    def _stops_unused(
+        conn: sqlite3.Connection,
+        who: Principal,
+        token_id: str,
+        last: datetime | None,
+        days: int | None,
+    ) -> str | None:
+        """Store how long a key lasts and whether it stops without use; the end it has now."""
+        if days is not None and who.name.startswith(MACHINE):
+            raise IdentityError("what belongs to a machine never stops for not being used")
+        until = idle.keep(conn, "key", token_id, who.id, stored(last), days)
+        conn.execute("UPDATE token SET expires_at = ? WHERE id = ?", (until, token_id))
+        return until
 
     def import_token_hash(
         self,
@@ -934,6 +954,11 @@ class Identities:
                     str(row[13]),
                 ),
             )
+            idle.hand_on(conn, token_id, new_id if days is None else None)
+            if isinstance(days, End) and days.unused_days is not None:
+                owner = Principal(str(row[0]), str(row[1]), Kind(str(row[2])), bool(row[3]))
+                until = self._stops_unused(conn, owner, new_id, expires, days.unused_days)
+                expires = datetime.fromisoformat(until) if until is not None else None
         return new_id, token, expires
 
     def set_token_end(self, token_id: str, end: End) -> datetime | None:
@@ -941,26 +966,32 @@ class Identities:
         that was revoked or replaced: it may have leaked."""
         with self._store.unit() as conn:
             row = conn.execute(
-                "SELECT via FROM token WHERE id = ? AND revoked_at IS NULL AND replaced_by IS NULL",
+                "SELECT via, principal FROM token WHERE id = ? AND revoked_at IS NULL"
+                " AND replaced_by IS NULL",
                 (token_id,),
             ).fetchone()
-            if row is None:
+            who = self.get(str(row[1])) if row is not None else None
+            if row is None or who is None:
                 raise IdentityError("this token was already renewed or revoked")
             expires = key_end(end, str(row[0]))
-            conn.execute(
-                "UPDATE token SET expires_at = ? WHERE id = ?", (stored(expires), token_id)
-            )
+            until = self._stops_unused(conn, who, token_id, expires, end.unused_days)
             # What it replaced may still work for a while: never past this end.
             old = conn.execute("SELECT id FROM token WHERE replaced_by = ?", (token_id,)).fetchone()
-            while old is not None and expires is not None:
+            while old is not None and until is not None:
                 conn.execute(
                     "UPDATE token SET expires_at = min(expires_at, ?) WHERE id = ?",
-                    (stored(expires), str(old[0])),
+                    (until, str(old[0])),
                 )
                 old = conn.execute(
                     "SELECT id FROM token WHERE replaced_by = ?", (str(old[0]),)
                 ).fetchone()
-        return expires
+        return datetime.fromisoformat(until) if until is not None else None
+
+    def unused(self, principal_id: str) -> dict[str, idle.Idle]:
+        """What of somebody stops after days without use, by the id of the way in, the giving of
+        a role or the single right."""
+        with self._store.reading() as conn:
+            return idle.of(conn, principal_id)
 
     def agent_token_ends(self) -> list[tuple[str, str, datetime]]:
         """For every active agent with a token that was not revoked: ``(principal id, name,

@@ -39,6 +39,7 @@ const SENTENCES = [
   ["you cannot grant for longer than you hold it: {name}", "grant_longer"],
   ["a right of a role or group has no end of its own", "end_of_role"],
   ["nobody changes how long they have a right themselves", "own_end"],
+  ["what belongs to a machine never stops for not being used", "machine_unused"],
   ["nobody changes how long they have a role themselves", "own_role_end"],
   ["the right of the first administrator has no end", "first_admin_end"],
   ["when this ends, a freer right for the same would be left: {name}", "loose_end"],

@@ -174,6 +174,10 @@ other tokens, such as ones carried over from an earlier service, are not.
 The timer that earlier versions had for this (`mvd-token-renew@.timer`) does nothing any more and may be removed: extend the token in MVD. The token
 of a machine that MVD manages has no role and is not renewed here: enrol the machine again when it nears its end.
 
+Whether it renews itself or not, `mvd system watch` opens a Concierge case `core.ending` for the
+agent a week before a key of it runs out (a day before when it lasts less than two weeks), and
+closes it once the end is moved or has passed, so nobody has to look at expiry dates.
+
 ## Revoking
 
 Ending the assignment, disabling the role, the entity, the service or the audience role, or

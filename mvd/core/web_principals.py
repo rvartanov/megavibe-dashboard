@@ -20,7 +20,7 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, status
 from pydantic import BaseModel
 
-from mvd.core import ends, removal
+from mvd.core import ends, idle, removal
 from mvd.core.connecting import way_in_mode
 from mvd.core.context import Core
 from mvd.core.ends import End
@@ -78,6 +78,7 @@ def _view(
     sort: str | None,
 ) -> dict[str, Any]:
     created, seen = times.get(p.id, (None, None))
+    rules = core.identities.unused(p.id)
     return {
         **_principal_json(p),
         "created_at": created,
@@ -90,6 +91,7 @@ def _view(
                 # The role comes through a group: ended on the group, not here.
                 "group": a.group,
                 "ends_at": a.ends_at,
+                **idle.shown(rules, a.id),
             }
             for a, role in core.roles.live_roles(p)
         ]
@@ -424,7 +426,7 @@ def routes(api: APIRouter, core: Core) -> None:
         scope: str | None = f"principal:{owner}"
         if core.identities.token_assignment(token_id) is not None:
             action, (scope, strict) = GIVE, way_in_mode(core, who, target, said)
-        end = End(ends_at=body.moment())
+        end = End(ends_at=body.moment(), unused_days=body.unused_days)
 
         def run() -> str | None:
             if (
@@ -436,10 +438,13 @@ def routes(api: APIRouter, core: Core) -> None:
                     status.HTTP_409_CONFLICT, "the end of this key does not change here"
                 )
             now = core.identities.token_info(token_id) or {}
+            rules = core.identities.unused(target.id)
             via = core.identities.token_via(token_id)
             try:
                 key_end(end, via or "")
-                if target.id != who.id and ends.outlasts(end.until(), now.get("expires_at")):
+                if target.id != who.id and idle.longer(
+                    now.get("expires_at"), rules.get(token_id), end.until(), end.unused_days
+                ):
                     core.roles.check_way_in(target, by=who, whole=action == ISSUE)
                     if via == "url":
                         core.permissions.check_address(target.id)
@@ -460,14 +465,17 @@ def routes(api: APIRouter, core: Core) -> None:
         person_strong(request, who, GIVE, said)
         target = target_of(core.oauth.connection_owner(connection_id) or "unknown")
         scope, strict = way_in_mode(core, who, target, said)
-        end = End(ends_at=body.moment())
+        end = End(ends_at=body.moment(), unused_days=body.unused_days)
 
         def run() -> str | None:
             now = {c.id: c for c in core.oauth.connections(target.id, ended=True)}
+            rules = core.identities.unused(target.id)
             try:
                 key_end(end, "")
                 found = now.get(connection_id)
-                if found is not None and ends.outlasts(end.until(), found.expires_at):
+                if found is not None and idle.longer(
+                    found.expires_at, rules.get(connection_id), end.until(), end.unused_days
+                ):
                     core.roles.check_way_in(target, by=who, whole=not found.assignment)
                 return core.oauth.set_end(connection_id, end)
             except (IdentityError, RoleError, GrantError) as exc:
@@ -494,6 +502,7 @@ def routes(api: APIRouter, core: Core) -> None:
                         **c.__dict__,
                         "principal_name": names.get(c.principal),
                         "role": role.name if role and roles else None,
+                        **idle.shown(core.identities.unused(c.principal), c.id),
                     }
                 )
             return found

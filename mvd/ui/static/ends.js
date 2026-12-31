@@ -6,9 +6,12 @@ import { formatDateTime } from "/static/ds/js/i18n.js";
 const CHOICES = [["never", {}], ["hour", { hours: 1 }], ["day", { days: 1 }], ["month", { days: 30 }], ["quarter", { days: 90 }]];
 
 // `start`: what is chosen beforehand; "" asks for a choice. `never`: whether it can also have no end.
-export const endField = (ctx, { label = "ends.how_long", name = "end", start = "never", never = true, hint = "" } = {}) => `<label class="ds-field"><span class="ds-label">${esc(ctx.t(label))}</span>
+export const endField = (ctx, { label = "ends.how_long", name = "end", start = "never", never = true, hint = "", unused = 0 } = {}) => `<label class="ds-field"><span class="ds-label">${esc(ctx.t(label))}</span>
   <select class="ds-select" name="${name}" data-end${start ? "" : " required"}>${start ? "" : `<option value="">${esc(ctx.t("ends.choose"))}</option>`}${[...CHOICES.map(([c]) => c), "date"].map((c) => `<option value="${c}"${c === start ? " selected" : ""}${c === "never" && !never ? " disabled hidden" : ""}>${esc(ctx.t(`ends.${c}`))}</option>`).join("")}</select>${hint ? `<span class="ds-hint">${esc(hint)}</span>` : ""}</label>
-  <label class="ds-field" hidden><span class="ds-label">${esc(ctx.t("ends.last_day"))}</span><input class="ds-input" type="date" name="${name}_date"></label>`;
+  <label class="ds-field" hidden><span class="ds-label">${esc(ctx.t("ends.last_day"))}</span><input class="ds-input" type="date" name="${name}_date"></label>
+  <label class="ds-field"><span class="ds-label">${esc(ctx.t("ends.unused"))}</span>
+  <select class="ds-select" name="${name}_unused"><option value="">${esc(ctx.t("ends.unused.no"))}</option>${[...new Set([7, 30, 90, ...(unused ? [unused] : [])])].sort((a, b) => a - b).map((d) => `<option value="${d}"${d === unused ? " selected" : ""}>${esc(ctx.t("ends.unused.days", { days: d }))}</option>`).join("")}</select>
+  <span class="ds-hint">${esc(ctx.t("ends.unused_hint"))}</span></label>`;
 
 // The day is asked only for "until a day".
 export function bindDates(root) {
@@ -23,15 +26,24 @@ export function bindDates(root) {
 
 // What `endField` says, for the server: through the end of the chosen day here.
 export function endOf(data, name = "end") {
-  if (data.get(name) !== "date") return Object.fromEntries(CHOICES)[data.get(name)] || {};
-  return { ends_at: new Date(`${data.get(`${name}_date`)}T23:59:59`).toISOString() };
+  const days = Number(data.get(`${name}_unused`));
+  const unused = days ? { unused_days: days } : {};
+  if (data.get(name) !== "date") return { ...Object.fromEntries(CHOICES)[data.get(name)], ...unused };
+  return { ends_at: new Date(`${data.get(`${name}_date`)}T23:59:59`).toISOString(), ...unused };
 }
 
 // For a new key, address or sign-in: there no end is said, because saying nothing is the usual time.
-export const wayEndOf = (data) => (data.get("end") === "never" ? { no_end: true } : endOf(data));
+export const wayEndOf = (data) => ({ ...endOf(data), ...(data.get("end") === "never" ? { no_end: true } : {}) });
 
-export const untilText = (ctx, what) => (what.ends_at
-  ? ctx.t(what.ended ? "ends.expired" : "ends.until", { date: formatDateTime(what.ends_at) }) : "");
+export function untilText(ctx, what) {
+  const { t } = ctx;
+  if (!what.ends_at) return "";
+  const date = formatDateTime(what.ends_at);
+  if (what.ended) return t("ends.expired", { date });
+  if (!what.unused_days) return t("ends.until", { date });
+  const last = what.last_end ? `${t("ends.until", { date: formatDateTime(what.last_end) })} · ` : "";
+  return last + t("ends.if_unused", { days: what.unused_days, date });
+}
 
 // The form to change the end of one thing; `where`: "grants/ID", "estate/assignments/ID",
 // "tokens/ID" or "oauth/connections/ID". For what has an end already, "no end" is never the default.

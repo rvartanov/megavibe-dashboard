@@ -28,8 +28,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from mvd.core import ends, given
+from mvd.core import ends, given, idle
 from mvd.core.identity import (
+    MACHINE,
     NAME,
     Identities,
     IdentityError,
@@ -526,12 +527,20 @@ class Roles:
         principal: Principal | None = None,
         group_id: str | None = None,
         ends_at: datetime | None = None,
+        unused_days: int | None = None,
     ) -> Assignment:
-        """Give a principal or a group a role, with all of the role's grants."""
+        """Give a principal or a group a role, with all of the role's grants. ``unused_days``: it
+        also stops after that many days without use, for a principal only."""
         if (principal is None) == (group_id is None):
             raise RoleError("assign a role to either a principal or a group")
         with self._store.unit() as conn:
-            return self._assign(role_id, by, principal, group_id, ends_at, conn)
+            guard = self._permissions.guard(conn)
+            made = self._assign(role_id, by, principal, group_id, ends_at, conn)
+            if principal is None or unused_days is None:
+                return made
+            until = self._stops_unused(conn, made.id, principal, made.ends_at, unused_days)
+            guard()
+        return replace(made, ends_at=until)
 
     def _assign(
         self,
@@ -609,7 +618,12 @@ class Roles:
         return list(found.values())
 
     def set_end(
-        self, assignment_id: str, ends_at: datetime | None, *, by: Principal
+        self,
+        assignment_id: str,
+        ends_at: datetime | None,
+        *,
+        by: Principal,
+        unused_days: int | None = None,
     ) -> Assignment | None:
         """Let a role that somebody has end at another moment, or (None) not at all: also after it
         ended. Longer is checked as giving it now (ADR 0028 decision 29). None when nobody
@@ -624,15 +638,31 @@ class Roles:
             self._check_authority(by)
             if who.id == by.id:
                 raise RoleError("nobody changes how long they have a role themselves")
-            longer = ends.outlasts(until, found.ends_at)
+            rule = idle.of(conn, who.id).get(found.id)
+            longer = idle.longer(found.ends_at, rule, until, unused_days)
             if longer:
                 self._check_giver(by, who, role=True, again=role.active)
                 self._check_hands_out(by, role, until)
             guard = self._permissions.guard(conn)
-            conn.execute("UPDATE assignment SET ends_at = ? WHERE id = ?", (until, found.id))
+            until = self._stops_unused(conn, found.id, who, until, unused_days)
             guard()
             given.record(conn, found.id, changed=not longer)
         return replace(found, ends_at=until)
+
+    @staticmethod
+    def _stops_unused(
+        conn: sqlite3.Connection,
+        assignment_id: str,
+        who: Principal,
+        last: str | None,
+        days: int | None,
+    ) -> str | None:
+        """Store how long somebody has a role and whether it stops without use; the end now."""
+        if days is not None and who.name.startswith(MACHINE):
+            raise RoleError("what belongs to a machine never stops for not being used")
+        until = idle.keep(conn, "role", assignment_id, who.id, last, days)
+        conn.execute("UPDATE assignment SET ends_at = ? WHERE id = ?", (until, assignment_id))
+        return until
 
     def count(self, assignment_id: str, *, by: Principal) -> bool:
         """Let a role that somebody has and that sleeps (from before rights added up) count
@@ -655,6 +685,7 @@ class Roles:
                 conn, who.id, self._permissions.holder_grants(role.holder)
             )
             conn.execute("UPDATE assignment SET adds_up = 1 WHERE id = ?", (assignment_id,))
+            idle.move(conn, idle.due(conn, who.id, [assignment_id]))
             given.record(conn, assignment_id)
         return True
 
@@ -668,6 +699,7 @@ class Roles:
         via: str | None = "bearer",
         sort: Sort | None = None,
         role_ends_at: datetime | None = None,
+        role_unused_days: int | None = None,
     ) -> tuple[Principal, Assignment, str | None]:
         """Connect an AI service as a role (ADR 0003 decision 9): a new agent entity, its
         assignment of the role and one credential for it, in one step.
@@ -704,6 +736,8 @@ class Roles:
                 (assignment.id, role.id, entity.id, by.actor, utc_now(), until),
             )
             given.record(conn, assignment.id)
+            if role_unused_days is not None:
+                self._stops_unused(conn, assignment.id, entity, until, role_unused_days)
             if via is None:
                 return entity, assignment, None
             if via == "url":
