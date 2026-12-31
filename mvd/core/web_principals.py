@@ -92,6 +92,13 @@ def _view(
         # Who fills which role is for whoever may read the roles.
         if core.permissions.allowed(who, ROLES)
         else None,
+        # What ended by itself, to be extended or taken away.
+        "expired_roles": [
+            {"id": role.id, "name": role.name, "assignment": a.id, "ends_at": a.ends_at}
+            for a, role in core.roles.expired(p)
+        ]
+        if core.permissions.allowed(who, ROLES)
+        else [],
         # What people read instead of the name (decision 20).
         "display_name": shown.get(p.id),
         "sort": sort,

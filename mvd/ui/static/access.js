@@ -5,6 +5,7 @@ import { refusalReason } from "/static/refusals.js";
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 import { loadDisplayNames, roleShown } from "/static/actor.js";
+import { changeEnd, endField, endOf, untilText } from "/static/ends.js";
 import { needsSignIn } from "/static/oauth.js";
 
 export const API = "/api/core";
@@ -326,6 +327,33 @@ export const sleeping = (ctx, what, name) => `<span class="ds-muted">${esc(ctx.t
 export const bindSleeping = (ctx, change) => onEach(ctx.main)("[data-count]", "click", (el) =>
   change(() => send(ctx, `${API}/${el.dataset.count}/count`, "POST"), "rights.asleep.counts"));
 
+// Everywhere `endField` or `changeEnd` stands on the page.
+export function bindEnds(ctx, change) {
+  const on = onEach(ctx.main);
+  on('select[name="end"]', "change", (el) => {
+    const day = el.closest("form").querySelector("[data-end-date]");
+    day.hidden = el.value !== "date";
+    day.querySelector("input").required = !day.hidden;
+  });
+  on("form[data-end-of]", "submit", (el, data) =>
+    change(() => send(ctx, `${API}/${el.dataset.endOf}/end`, "PUT", endOf(data)), "access.saved"));
+}
+
+// The roles somebody has, and under them what ended by itself. `endText`: what ending does.
+export function roleRows(ctx, who, { can, asleep = [], endText }) {
+  const { t } = ctx;
+  const row = (r) => {
+    const name = roleShown(r.name);
+    const facts = [r.group ? t("access.role.through_group") : "", untilText(ctx, r)].filter(Boolean).join(" · ");
+    const mine = can && !r.group;
+    const end = mine
+      ? changeEnd(ctx, `estate/assignments/${r.assignment}`, name, r.ended) + confirmPart(ctx, { label: t("agents.role.end"), named: t("agents.role.end_named", { name }), text: t(endText, { name }), attr: `data-end-role="${esc(r.assignment)}"` })
+      : "";
+    return `<li class="mvd-route"><span class="mvd-route__body"><a href="#/roles/${esc(r.id)}"><strong>${esc(name)}</strong></a>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${asleep.some((a) => a.assignment === r.assignment) ? sleeping(ctx, mine ? `estate/assignments/${r.assignment}` : "", name) : ""}${end}</li>`;
+  };
+  return [...who.roles, ...(who.expired_roles || []).map((r) => ({ ...r, ended: true }))].map(row).join("");
+}
+
 function rightRow(ctx, grant, rights, can, asleep = []) {
   const { t } = ctx;
   const what = rightText(ctx, grant, rights);
@@ -334,21 +362,23 @@ function rightRow(ctx, grant, rights, can, asleep = []) {
     grant.pattern && what !== grant.pattern ? grant.pattern : "",
     grant.scope ? t("access.right.only", { scope: grant.scope }) : "",
     grant.excluded?.length ? t("access.right.except", { scope: grant.excluded.join(", ") }) : "",
+    untilText(ctx, grant),
+    grant.note || "",
   ].filter(Boolean).join(" · ");
-  const mode = can
+  const mode = can && !grant.ended
     ? `<span class="mvd-modes" role="group" aria-label="${esc(t("access.mode.of", { name: what }))}">${MODES.map((m) =>
       `<button class="ds-btn" type="button" data-grant="${esc(grant.id)}" data-mode="${m}" aria-pressed="${m === grant.mode}">${esc(t(`access.mode.${m}`))}</button>`).join("")}</span>`
     : `<span class="ds-muted">${esc(t(`access.mode.${grant.mode}`))}</span>`;
   const remove = can
     ? confirmPart(ctx, { label: t("access.right.remove"), named: t("access.right.remove_named", { name: what }), text: t(grant.mode === "free" ? "access.right.remove_text" : "access.right.remove_stricter"), attr: `data-remove-grant="${esc(grant.id)}"` })
     : "";
-  return `<li class="mvd-right"><span class="mvd-route__body"><strong>${esc(what)}</strong>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${mode}${asleep.includes(grant.id) ? sleeping(ctx, can ? `grants/${grant.id}` : "", what) : ""}${remove}</li>`;
+  return `<li class="mvd-right"><span class="mvd-route__body"><strong>${esc(what)}</strong>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${mode}${can && grant.id.startsWith("g_") ? changeEnd(ctx, `grants/${grant.id}`, what, grant.ended) : ""}${asleep.includes(grant.id) ? sleeping(ctx, can ? `grants/${grant.id}` : "", what) : ""}${remove}</li>`;
 }
 
 // Rights to read only, without the templates and actions to choose from.
 export const rightRows = (ctx, grants) => grants.map((g) => rightRow(ctx, g, { templates: [] }, false)).join("");
 
-function rightForm(ctx, rights) {
+function rightForm(ctx, rights, ends) {
   const { t } = ctx;
   const option = (value, text) => `<option value="${esc(value)}">${esc(text)}</option>`;
   // Every beginning that more than one action shares: monitoring, monitoring.check...
@@ -378,13 +408,15 @@ function rightForm(ctx, rights) {
     <input class="ds-input" name="scope" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false"><span class="ds-hint">${esc(t("access.right.scope_hint"))}</span></label>
     <label class="ds-field"><span class="ds-label">${esc(t("access.mode"))}</span>
     <select class="ds-select" name="mode">${MODES.map((m) => option(m, t(`access.mode.${m}_long`))).join("")}</select></label>
+    ${ends ? `${endField(ctx)}<label class="ds-field"><span class="ds-label">${esc(t("access.right.note"))}</span><input class="ds-input" name="note" maxlength="200" autocomplete="off"><span class="ds-hint">${esc(t("access.right.note_hint"))}</span></label>` : ""}
     <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("access.right.give"))}</button></div></form></details>`;
 }
 
-export function rightsPart(ctx, { title, grants, rights, can, empty, asleep }) {
+// `ends`: rights of somebody self, which can stop by themselves; those of a role cannot.
+export function rightsPart(ctx, { title, grants, rights, can, empty, asleep, ends }) {
   const rows = grants.map((g) => rightRow(ctx, g, rights, can, asleep)).join("");
   return `<section class="mvd-mon-section"><h2>${esc(title)}</h2>
-    ${rows ? `<ul class="mvd-role__list">${rows}</ul>` : `<p class="ds-muted">${esc(empty)}</p>`}${can ? rightForm(ctx, rights) : ""}</section>`;
+    ${rows ? `<ul class="mvd-role__list">${rows}</ul>` : `<p class="ds-muted">${esc(empty)}</p>`}${can ? rightForm(ctx, rights, ends) : ""}</section>`;
 }
 
 // `url` is where a new right of this role or person is posted.
@@ -400,6 +432,6 @@ export function bindRights(ctx, change, url) {
   on("form[data-add-grant]", "submit", (el, data) => {
     const [kind, ...rest] = data.get("what").split(":");
     const scope = data.get("scope").trim();
-    change(() => send(ctx, url, "POST", { [kind]: rest.join(":"), mode: data.get("mode"), ...(scope ? { scope } : {}) }), "access.right.given");
+    change(() => send(ctx, url, "POST", { [kind]: rest.join(":"), mode: data.get("mode"), ...(scope ? { scope } : {}), ...(data.has("end") ? { ...endOf(data), note: data.get("note") } : {}) }), "access.right.given");
   });
 }

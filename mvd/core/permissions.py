@@ -40,9 +40,10 @@ import secrets
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime
 from enum import StrEnum
 
-from mvd.core import given
+from mvd.core import ends, given
 from mvd.core.actions import (
     RETIRED,
     Action,
@@ -258,6 +259,15 @@ SCHEMA = Schema(
                 "UPDATE grant_entry SET adds_up = 0",
             ),
         ),
+        Migration(
+            12,
+            "until when a single right lasts, and why it is there",
+            (
+                # NULL: it has no end. What ended gives nothing, and stays to be extended.
+                "ALTER TABLE grant_entry ADD COLUMN ends_at TEXT",
+                "ALTER TABLE grant_entry ADD COLUMN note TEXT NOT NULL DEFAULT ''",
+            ),
+        ),
     ),
 )
 
@@ -301,6 +311,8 @@ class Grant:
     scope: str | None
     mode: Mode = Mode.FREE
     excluded: tuple[str, ...] = ()
+    ends_at: str | None = None  # None: no end
+    note: str = ""
 
 
 @dataclass(frozen=True)
@@ -352,6 +364,14 @@ class AddressError(GrantError):
     def __init__(self, names: Iterable[str]) -> None:
         told = ", ".join(names)
         super().__init__(f"a secret address and a risky right do not go together: {told}")
+
+
+class EndError(GrantError):
+    """Something that asks first or reports ends while a freer right for the same goes on."""
+
+    def __init__(self, names: Iterable[str]) -> None:
+        told = ", ".join(names)
+        super().__init__(f"when this ends, a freer right for the same would be left: {told}")
 
 
 CORE_ROLES = (
@@ -513,9 +533,15 @@ class Permissions:
         mode: Mode | str = Mode.FREE,
         bootstrap: bool = False,
         excluded: Iterable[str] = (),
+        ends_at: str | None = None,
+        note: str = "",
     ) -> Grant:
         """Give a principal a role template or an action pattern, optionally limited
-        to ``scope`` and with ``excluded`` sub-scopes it does not reach."""
+        to ``scope``, with ``excluded`` sub-scopes it does not reach and until ``ends_at``."""
+        until = _end(ends_at)
+        note = note.strip()
+        if len(note) > ends.MAX_NOTE:
+            raise GrantError(f"a note has at most {ends.MAX_NOTE} characters")
         patterns = self._check_request(role, pattern, scope)
         cut = self._check_excluded(scope, excluded)
         chosen = Mode(mode)
@@ -527,14 +553,22 @@ class Permissions:
                 raise GrantError("this agent was removed")
             if not bootstrap:
                 self._check_receiver(conn, principal.id, by)
-                self._check_holds(by, patterns, scope, chosen, cut)
+                self._check_holds(by, patterns, scope, chosen, cut, until=until)
             grant = Grant(
-                "g_" + secrets.token_hex(8), principal.id, role, pattern, scope, chosen, cut
+                "g_" + secrets.token_hex(8),
+                principal.id,
+                role,
+                pattern,
+                scope,
+                chosen,
+                cut,
+                until,
+                note,
             )
-            guard = self.address_guard(conn)
+            guard = self.guard(conn)
             conn.execute(
                 "INSERT INTO grant_entry (id, principal, role, pattern, scope, mode, granted_by,"
-                " granted_at, excluded) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " granted_at, excluded, ends_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     grant.id,
                     principal.id,
@@ -545,6 +579,8 @@ class Permissions:
                     by.actor,
                     utc_now(),
                     _encode_excluded(cut),
+                    until,
+                    note,
                 ),
             )
             guard()
@@ -556,18 +592,18 @@ class Permissions:
         on (ADR 0028 decision 22): checked as giving it now. False when there is none."""
         with self._store.unit() as conn:
             row = conn.execute(
-                "SELECT principal, role, pattern, scope, mode, excluded, adds_up FROM grant_entry"
-                " WHERE id = ?",
+                "SELECT principal, role, pattern, scope, mode, excluded, adds_up, ends_at"
+                " FROM grant_entry WHERE id = ?",
                 (grant_id,),
             ).fetchone()
-            if row is None:
+            if row is None or ends.passed(row[7]):
                 return False
             if row[6]:
                 return True
             self._check_receiver(conn, str(row[0]), by)
             cut = _decode_excluded(row[5])
             asked = self._check_request(row[1], row[2], row[3])
-            self._check_holds(by, asked, row[3], Mode(str(row[4])), cut)
+            self._check_holds(by, asked, row[3], Mode(str(row[4])), cut, until=row[7])
             self.check_wakes(
                 conn, str(row[0]), [g for g in self.grants_of(str(row[0])) if g.id == grant_id]
             )
@@ -587,6 +623,44 @@ class Permissions:
         ):
             raise GrantError("a standing order never widens a principal its agent made")
 
+    def set_end(self, grant_id: str, ends_at: str | None, *, by: Principal) -> Grant | None:
+        """Let a single right end at another moment, or (None) not at all: also one that ended
+        already. Longer is checked as giving it now (ADR 0028 decision 29). None when there is
+        no such right."""
+        until = _end(ends_at)
+        with self._store.unit() as conn:
+            found = self._changeable(grant_id, by)
+            if found is None:
+                return None
+            if not isinstance(found, Grant):
+                raise GrantError("a right of a role or group has no end of its own")
+            if found.principal == by.id:
+                raise GrantError("nobody changes how long they have a right themselves")
+            if self._from_the_start(conn, found):
+                raise GrantError("the right of the first administrator has no end")
+            longer = ends.outlasts(until, found.ends_at)
+            if longer:
+                self._check_receiver(conn, found.principal, by)
+                asked = self._check_request(found.role, found.pattern, found.scope)
+                self._check_holds(by, asked, found.scope, found.mode, found.excluded, until=until)
+            guard = self.guard(conn)
+            conn.execute("UPDATE grant_entry SET ends_at = ? WHERE id = ?", (until, grant_id))
+            guard()
+            given.record(conn, grant_id, changed=not longer)
+        return replace(found, ends_at=until)
+
+    @staticmethod
+    def _from_the_start(conn: sqlite3.Connection, grant: Grant) -> bool:
+        """The right that ``mvd init`` gave the first administrator."""
+        return grant.role == "admin" and (
+            conn.execute(
+                "SELECT 1 FROM grant_entry g JOIN principal p ON p.id = g.principal"
+                " WHERE g.id = ? AND g.granted_by = p.kind || ':' || p.name",
+                (grant.id,),
+            ).fetchone()
+            is not None
+        )
+
     def set_mode(self, grant_id: str, mode: Mode | str, *, by: Principal) -> bool:
         """Change the mode of a grant to a principal (``g_``) or a role or group (``hg_``).
 
@@ -602,10 +676,12 @@ class Permissions:
             if not self.holds_all(by, [replace(found, mode=mode)]):
                 raise GrantError("you cannot change what you do not hold")
             table = "holder_grant" if isinstance(found, HolderGrant) else "grant_entry"
+            guard = self.guard(conn)
             conn.execute(
                 f"UPDATE {table} SET mode = ? WHERE id = ?",  # noqa: S608 (fixed table name)
                 (mode.value, grant_id),
             )
+            guard()
             # A new decision on how it works; not on whether it was given.
             given.record(conn, grant_id, changed=True)
         return True
@@ -663,8 +739,8 @@ class Permissions:
                     _decode_excluded(row[6]),
                 )
             row = conn.execute(
-                "SELECT principal, role, pattern, scope, mode, excluded FROM grant_entry"
-                " WHERE id = ?",
+                "SELECT principal, role, pattern, scope, mode, excluded, ends_at, note"
+                " FROM grant_entry WHERE id = ?",
                 (grant_id,),
             ).fetchone()
         if row is None:
@@ -688,6 +764,8 @@ class Permissions:
             row[3],
             Mode(str(row[4])),
             _decode_excluded(row[5]),
+            row[6],
+            str(row[7]),
         )
 
     def affected(self, grant_id: str) -> str | None:
@@ -758,9 +836,13 @@ class Permissions:
         scope: str | None,
         mode: Mode,
         excluded: tuple[str, ...] = (),
+        *,
+        until: str | None = None,
     ) -> None:
         for p in patterns:
-            if not self.holds(by, p, scope, excluded):
+            if not self.holds(by, p, scope, excluded, until=until):
+                if self.holds(by, p, scope, excluded, until=utc_now()):
+                    raise GrantError(f"you cannot grant for longer than you hold it: {p}")
                 raise GrantError(f"you cannot grant what you do not hold: {p}")
             if _STRICTNESS[mode] < _STRICTNESS[self._floor(by, p, scope)]:
                 raise GrantError(f"you cannot grant {p} in a looser mode than you hold it")
@@ -824,7 +906,7 @@ class Permissions:
             grant = HolderGrant(
                 "hg_" + secrets.token_hex(8), holder, role, pattern, scope, chosen, cut
             )
-            guard = self.address_guard(conn)
+            guard = self.guard(conn)
             conn.execute(
                 "INSERT INTO holder_grant (id, role, grp, template, pattern, scope, mode,"
                 " granted_by, granted_at, excluded) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -891,21 +973,39 @@ class Permissions:
             ).fetchone()
         return row is not None
 
-    def holds_all(self, holder: Principal, grants: Iterable[Grant | HolderGrant]) -> bool:
+    def holds_all(
+        self,
+        holder: Principal,
+        grants: Iterable[Grant | HolderGrant],
+        *,
+        until: str | None = None,
+    ) -> bool:
         """Whether ``holder`` holds every one of ``grants``, pattern, scope and mode alike."""
-        return next(self._lacking(holder, grants), None) is None
+        return next(self._lacking(holder, grants, until), None) is None
 
-    def lacking(self, holder: Principal, grants: Iterable[Grant | HolderGrant]) -> list[str]:
+    def lacking(
+        self,
+        holder: Principal,
+        grants: Iterable[Grant | HolderGrant],
+        *,
+        until: str | None = None,
+    ) -> list[str]:
         """The patterns in ``grants`` that ``holder`` does not hold (:meth:`holds_all`)."""
-        return list(dict.fromkeys(self._lacking(holder, grants)))
+        return list(dict.fromkeys(self._lacking(holder, grants, until)))
 
-    def _lacking(self, holder: Principal, grants: Iterable[Grant | HolderGrant]) -> Iterator[str]:
+    def _lacking(
+        self, holder: Principal, grants: Iterable[Grant | HolderGrant], until: str | None
+    ) -> Iterator[str]:
+        """``until``: how long it is needed; a single right that ends itself sooner than that is
+        needed only until then (None: without an end)."""
         for g in grants:
+            own = g.ends_at if isinstance(g, Grant) else None
+            need = own if ends.outlasts(until, own) else until
             for p in self._patterns(g):
                 if p in RETIRED:
                     continue  # gives nothing, and never will
                 if not (
-                    self.holds(holder, p, g.scope, g.excluded)
+                    self.holds(holder, p, g.scope, g.excluded, until=need)
                     and _STRICTNESS[g.mode] >= _STRICTNESS[self._floor(holder, p, g.scope)]
                 ):
                     yield p
@@ -916,10 +1016,13 @@ class Permissions:
         pattern: str,
         scope: str | None,
         excluded: tuple[str, ...] = (),
+        *,
+        until: str | None = None,
     ) -> bool:
         """Whether ``holder`` may hand ``pattern`` on, for objects under ``scope``
-        except those under ``excluded``. A grant of the holder with exceptions counts
-        only when the new grant excepts at least as much inside ``scope``.
+        except those under ``excluded``, until ``until`` (None: without an end): nobody gives
+        for longer than they hold it (ADR 0028 decision 32). A grant of the holder with
+        exceptions counts only when the new grant excepts at least as much inside ``scope``.
 
         An exact action name needs that action at that scope. A wildcard needs a
         wildcard of the holder that contains it, so a delegated wildcard can never
@@ -933,7 +1036,7 @@ class Permissions:
             return False
         # Only the holder's own grants count: rights that come with a group are
         # used by its members, never handed on by them.
-        own = self.grants(holder)
+        own = [g for g in self.grants(holder) if not ends.outlasts(until, g.ends_at)]
         if not _is_wildcard(pattern):
             try:
                 registered = self._actions.get(pattern)
@@ -1020,18 +1123,31 @@ class Permissions:
     def grants(self, principal: Principal) -> list[Grant]:
         return self.grants_of(principal.id)
 
-    def grants_of(self, principal_id: str, *, adding: bool = False) -> list[Grant]:
+    def grants_of(
+        self, principal_id: str, *, adding: bool = False, ended: bool = False
+    ) -> list[Grant]:
         """Somebody's single rights; with ``adding`` only those that also count for whoever
-        signs in with a role."""
+        signs in with a role. ``ended``: also what ended, which gives nothing."""
         with self._store.reading() as conn:
             rows = conn.execute(
-                "SELECT id, principal, role, pattern, scope, mode, excluded FROM grant_entry"
-                " WHERE principal = ? AND adds_up >= ? ORDER BY granted_at, id",
+                "SELECT id, principal, role, pattern, scope, mode, excluded, ends_at, note"
+                " FROM grant_entry WHERE principal = ? AND adds_up >= ? ORDER BY granted_at, id",
                 (principal_id, int(adding)),
             ).fetchall()
         return [
-            Grant(str(r[0]), str(r[1]), r[2], r[3], r[4], Mode(str(r[5])), _decode_excluded(r[6]))
+            Grant(
+                str(r[0]),
+                str(r[1]),
+                r[2],
+                r[3],
+                r[4],
+                Mode(str(r[5])),
+                _decode_excluded(r[6]),
+                r[7],
+                str(r[8]),
+            )
             for r in rows
+            if ended or not ends.passed(r[7])
         ]
 
     def grants_mode(
@@ -1070,7 +1186,7 @@ class Permissions:
             )
         )
 
-    def _holds_back(self, strict: HolderGrant, other: Grant | HolderGrant) -> bool:
+    def _holds_back(self, strict: Grant | HolderGrant, other: Grant | HolderGrant) -> bool:
         if _STRICTNESS[strict.mode] <= _STRICTNESS[other.mode]:
             return False
         # Where both could reach: the narrower of the two, unless one makes an exception of it.
@@ -1081,6 +1197,79 @@ class Permissions:
             a.risk is not Risk.READ and self.gives(strict, a) and self.gives(other, a)
             for a in self._actions
         )
+
+    # -- what ends and holds something back (ADR 0028 decision 32) ------------------
+
+    def guard(self, conn: sqlite3.Connection) -> Callable[[], None]:
+        """Call it before a change to what somebody has, and what it returns after it, in the same
+        transaction: it raises for :meth:`address_guard`, and when a right that asks first or
+        reports now ends while a freer one for the same thing goes on."""
+        addresses, before = self.address_guard(conn), self._loose_ends(conn)
+
+        def check() -> None:
+            addresses()
+            more = {
+                pair[0]
+                for pair, end in self._loose_ends(conn).items()
+                if pair not in before or ends.outlasts(before[pair], end)
+            }
+            if more:
+                raise EndError(_names(conn, more))
+
+        return check
+
+    def _loose_ends(self, conn: sqlite3.Connection) -> dict[tuple[str, str, str], str]:
+        """``(who, strict right, freer right)``, with the end of the strict one, wherever the
+        freer one outlasts it.
+        Also what does not count now, such as of a role that is off."""
+        now = utc_now()
+        some = conn.execute(
+            "SELECT principal FROM grant_entry WHERE ends_at > :now AND mode <> 'free'"
+            " UNION SELECT a.principal FROM assignment a WHERE a.principal IS NOT NULL"
+            "  AND a.ended_at IS NULL AND a.ends_at > :now AND EXISTS"
+            "  (SELECT 1 FROM holder_grant h WHERE h.role = a.role AND h.mode <> 'free')"
+            " UNION SELECT m.principal FROM group_member m WHERE EXISTS"
+            "  (SELECT 1 FROM assignment a WHERE a.grp IS NOT NULL AND a.ended_at IS NULL"
+            "   AND a.ends_at > :now)",
+            {"now": now},
+        ).fetchall()
+        found: dict[tuple[str, str, str], str] = {}
+        for (who,) in some:
+            has = self._with_ends(conn, str(who))
+            for strict, end in has.values():
+                if end is None or strict.mode is Mode.FREE:
+                    continue
+                found |= {
+                    (str(who), strict.id, other.id): end
+                    for other, last in has.values()
+                    if ends.outlasts(last, end) and self._holds_back(strict, other)
+                }
+        return found
+
+    def _with_ends(
+        self, conn: sqlite3.Connection, who: str
+    ) -> dict[str, tuple[Grant | HolderGrant, str | None]]:
+        """Everything somebody has, each with the last moment it is there."""
+        found: dict[str, tuple[Grant | HolderGrant, str | None]] = {
+            g.id: (g, g.ends_at) for g in self.grants_of(who)
+        }
+        groups = principal_groups(conn, who)
+        for group in groups:
+            found |= {g.id: (g, None) for g in self.holder_grants(Holder("group", group))}
+        marks = ",".join("?" * len(groups))
+        rows = conn.execute(
+            "SELECT role, ends_at FROM assignment WHERE ended_at IS NULL"  # noqa: S608 (placeholders only)
+            f" AND (principal = ? OR grp IN ({marks}))",
+            (who, *groups),
+        ).fetchall()
+        for role, end in rows:
+            if ends.passed(end):
+                continue
+            for g in self.holder_grants(Holder("role", str(role))):
+                known = found.get(g.id)
+                if known is None or ends.outlasts(end, known[1]):
+                    found[g.id] = (g, end)
+        return found
 
     def within_limit(self, limit: Restriction, action: str, scope: str | None) -> bool:
         """Whether the limit of a token leaves ``action`` on ``scope`` open."""
@@ -1332,6 +1521,13 @@ def _mode(
         # On a person's instruction, a risky change still waits for that person.
         return Mode.APPROVE
     return found
+
+
+def _end(moment: str | None) -> str | None:
+    try:
+        return ends.stored(datetime.fromisoformat(moment) if moment is not None else None)
+    except ValueError as exc:
+        raise GrantError(str(exc)) from None
 
 
 def _addressed(conn: sqlite3.Connection) -> set[str]:

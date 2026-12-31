@@ -3,10 +3,11 @@
 import { esc } from "/static/ds/js/nav.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import {
-  API, NAME_PATTERN, bindOnce, bindRights, bindSleeping, changer, confirmPart, errorText, keepOnce, loadRights, onEach, onceBoxes,
-  optional, quietIcon, recentPart, rights, rightsPart, seenText, send, sleeping,
+  API, NAME_PATTERN, bindEnds, bindOnce, bindRights, bindSleeping, changer, confirmPart, errorText, keepOnce, loadRights, onEach, onceBoxes,
+  optional, quietIcon, recentPart, rights, rightsPart, seenText, roleRows, send,
 } from "/static/access.js";
 import { roleShown } from "/static/actor.js";
+import { endField, endOf } from "/static/ends.js";
 import { loadMay, mayPart } from "/static/may.js";
 import { addPanel, bindAddPanels } from "/static/add_panel.js";
 
@@ -94,14 +95,8 @@ export function bindAddPerson(ctx, me, may) {
 function rolesPart(ctx, person, roles, may, me, asleep = []) {
   const { t } = ctx;
   if (!person.roles) return "";
-  const rows = person.roles.map((r) => {
-    const facts = [r.group ? t("access.role.through_group") : "", r.ends_at ? t("access.role.until", { date: formatDay(r.ends_at) }) : ""].filter(Boolean).join(" · ");
-    const end = may("core.role.manage") && !r.group
-      ? confirmPart(ctx, { label: t("agents.role.end"), named: t("agents.role.end_named", { name: roleShown(r.name) }), text: t("people.role.end_text", { name: roleShown(r.name) }), attr: `data-end-role="${esc(r.assignment)}"` })
-      : "";
-    return `<li class="mvd-route"><span class="mvd-route__body"><a href="#/roles/${esc(r.id)}"><strong>${esc(roleShown(r.name))}</strong></a>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${asleep.some((a) => a.assignment === r.assignment) ? sleeping(ctx, may("core.role.manage") ? `estate/assignments/${r.assignment}` : "", roleShown(r.name)) : ""}${end}</li>`;
-  }).join("");
-  const free = roles.filter((r) => r.active && !person.roles.some((own) => own.id === r.id));
+  const rows = roleRows(ctx, person, { can: may("core.role.manage"), asleep, endText: "people.role.end_text" });
+  const free = roles.filter((r) => r.active && ![...person.roles, ...(person.expired_roles || [])].some((own) => own.id === r.id));
   // Nobody fills a role by their own hand, also not through a person they added.
   let add = "";
   if (may("core.role.manage") && person.active && person.id !== me.id) {
@@ -110,7 +105,7 @@ function rolesPart(ctx, person, roles, may, me, asleep = []) {
       add = `<details class="mvd-mon-more"><summary>${esc(t("people.role.add"))}</summary><form class="mvd-route-form" data-add-role>
         <label class="ds-field"><span class="ds-label">${esc(t("agents.key.role"))}</span>
         <select class="ds-select" name="role">${free.map((r) => `<option value="${esc(r.id)}">${esc(roleShown(r.name))}</option>`).join("")}</select></label>
-        <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("agents.role.give"))}</button></div></form></details>`;
+        ${endField(ctx)}<div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("agents.role.give"))}</button></div></form></details>`;
     }
   }
   return `<section class="mvd-mon-section"><h2>${esc(t("agents.roles"))}</h2>
@@ -195,7 +190,7 @@ export async function showPerson(ctx, id) {
     <p class="mvd-mon-head">${quietIcon(ctx, person.active ? "circle-check" : "clock", state, person.active ? "healthy" : "unknown")} ${esc(state)}</p>
     <p>${esc(seenText(ctx, person))}<br><span class="ds-muted">${esc(made)}</span></p>
     ${mayPart(ctx, person, allowed)}${signInPart(ctx, person, may, me)}${rolesPart(ctx, person, roles, may, me, allowed?.roles_asleep)}
-    ${rightsPart(ctx, { title: t("people.rights"), grants, rights: choice, asleep: allowed?.asleep, can: may("core.grant.manage") && !own, empty: t("people.rights.empty") })}
+    ${rightsPart(ctx, { title: t("people.rights"), grants, rights: choice, asleep: allowed?.asleep, ends: true, can: may("core.grant.manage") && !own, empty: t("people.rights.empty") })}
     ${tokensPart(ctx, tokens, may, own)}${recent}
     ${pause ? `<section class="mvd-mon-section">${pause}</section>` : ""}`;
   bindOnce(ctx, main);
@@ -207,12 +202,13 @@ export async function showPerson(ctx, id) {
   const change = changer(ctx, me, "people-status", () => showPerson(ctx, id));
   const on = onEach(main);
   bindSleeping(ctx, change);
+  bindEnds(ctx, change);
   bindRights(ctx, change, `${API}/principals/${at}/grants`);
   on("[data-link]", "click", () => change(() => makeLink(ctx, person, me), "people.link.made"));
   on("[data-end-role]", "click", (el) =>
     change(() => send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.endRole)}`, "DELETE"), "agents.role.ended"));
   on("form[data-add-role]", "submit", (el, data) =>
-    change(() => send(ctx, `${API}/estate/roles/${encodeURIComponent(data.get("role"))}/assignments`, "POST", { principal: id }), "agents.role.given"));
+    change(() => send(ctx, `${API}/estate/roles/${encodeURIComponent(data.get("role"))}/assignments`, "POST", { principal: id, ...endOf(data) }), "agents.role.given"));
   on("form[data-token]", "submit", (el, data) =>
     change(async () => {
       const label = data.get("label").trim();

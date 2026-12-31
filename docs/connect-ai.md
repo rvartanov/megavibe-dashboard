@@ -290,6 +290,24 @@ other roles after it (`role:web-editor via agent:helper-a with role:assistant`).
 key or a sign-in ends no role: roles, tasks and conversations belong to the agent, and do nothing
 until it has a way in again.
 
+## Until when: roles and single rights
+
+A role somebody has and a single right can end by themselves (ADR 0028 decisions 26, 28, 29 and 32). While giving one you choose how long: 1 hour, 1 day, 30 days, 90 days, through a day
+you choose, or no end. A single right can have a note that says why it is there.
+
+- **What ended gives nothing from the next call on.** It stays on the page with "expired on", to extend or to take away. A person extends it, after a fresh strong sign-in, and only when they
+  could give it at that moment. What somebody took away by hand does not come back this way.
+- **Nobody gives something for longer than they have it themselves**, and nobody changes how long they have something themselves. The right of the first administrator has no end.
+- **An end never leaves something freer.** When a right asks first or reports, and a freer right covers the same, the strict one cannot end before the freer one. MVD refuses that end, and also
+  every later change that would lead to it.
+- The rights inside a role have no end of their own: the role ends for whoever has it.
+- **Extending a role that ended brings back what hung on it:** its keys and sign-ins of an app, and a standing order for it until the end of the order itself. End an order that should not come back.
+- The end of a role that a group has does not change: end it and give it to the group again.
+- Whoever holds something until a day gives nothing for longer. So a person whose own administrator role has an end gives no roles, rights or keys without an end.
+
+On the API: `hours`, `days` or `ends_at` with `POST /api/core/principals/{id}/grants` (also `note`) and `POST /api/core/estate/roles/{id}/assignments`, none for no end; and the same body with
+`PUT /api/core/grants/{id}/end` and `PUT /api/core/estate/assignments/{id}/end` for what is there already.
+
 ## A public entrance for agents, a private consent page
 
 When MVD itself is private (for example only on a tailnet) but AI services on the internet

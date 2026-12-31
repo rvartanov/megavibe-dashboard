@@ -129,6 +129,7 @@ _WAITING = """
     SELECT 'principal:' || g.principal, g.id, w.at FROM given w JOIN grant_entry g
       ON g.id = w.subject AND g.principal <> w.person
       WHERE w.way = 'server' AND w.confirmed_at IS NULL AND w.person = :person
+      AND (g.ends_at IS NULL OR g.ends_at > :now)
     UNION ALL
     SELECT CASE WHEN g.role IS NULL THEN 'group:' || g.grp ELSE 'role:' || g.role END, g.id, w.at
       FROM given w JOIN holder_grant g ON g.id = w.subject
@@ -136,7 +137,7 @@ _WAITING = """
     UNION ALL
     SELECT 'role:' || a.role, a.id, w.at FROM given w JOIN assignment a ON a.id = w.subject
       WHERE w.way = 'server' AND w.confirmed_at IS NULL AND w.person = :person
-      AND a.ended_at IS NULL
+      AND a.ended_at IS NULL AND (a.ends_at IS NULL OR a.ends_at > :now)
 """
 
 
@@ -144,7 +145,9 @@ def waiting(conn: sqlite3.Connection, person: str) -> list[dict[str, Any]]:
     """What was given on the server under this person's name and has no yes yet: one item per
     role, group or agent, with everything the yes covers. ``state`` marks exactly that."""
     held: dict[str, dict[str, str]] = {}
-    for holder, subject, at in conn.execute(_WAITING, {"person": person}).fetchall():
+    for holder, subject, at in conn.execute(
+        _WAITING, {"person": person, "now": utc_now()}
+    ).fetchall():
         held.setdefault(str(holder), {})[str(subject)] = str(at)
     found = []
     for holder, subjects in held.items():
@@ -205,7 +208,7 @@ def confirm(conn: sqlite3.Connection, person: str, holder: str, state: str) -> l
     covers, none when that is no longer what they saw. In the caller's write transaction."""
     if not any(i["holder"] == holder and i["state"] == state for i in waiting(conn, person)):
         return []
-    rows = conn.execute(_WAITING, {"person": person}).fetchall()
+    rows = conn.execute(_WAITING, {"person": person, "now": utc_now()}).fetchall()
     subjects = [str(r[1]) for r in rows if r[0] == holder]
     now = utc_now()
     for subject in subjects:

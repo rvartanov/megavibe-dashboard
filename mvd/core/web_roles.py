@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, status
@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from mvd.core.connecting import MAX_SINGLE, Singles, connect_new
 from mvd.core.context import Core
+from mvd.core.ends import End
 from mvd.core.identity import (
     MAX_TOKEN_DAYS,
     IdentityError,
@@ -103,9 +104,8 @@ class NewRoleGrant(BaseModel):
     mode: Mode = Mode.FREE
 
 
-class NewAssignment(BaseModel):
+class NewAssignment(End):
     principal: str
-    ends_at: datetime | None = None
 
 
 class NewConnection(BaseModel):
@@ -441,7 +441,7 @@ def routes(api: APIRouter, core: Core) -> None:
             if target is None:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown principal")
             return core.roles.assign(
-                role_of(role_id).id, by=who, principal=target, ends_at=body.ends_at
+                role_of(role_id).id, by=who, principal=target, ends_at=body.moment()
             )
 
         made = perform(
@@ -450,7 +450,7 @@ def routes(api: APIRouter, core: Core) -> None:
             MANAGE,
             checked(run),
             scope=f"role:{role_id}",
-            detail=f"assign principal={body.principal}",
+            detail=f"assign principal={body.principal} end={End.__str__(body)}",
             outcome_detail=lambda a: f"assignment={a.id}",
         )
         return dict(made.__dict__)
@@ -470,6 +470,26 @@ def routes(api: APIRouter, core: Core) -> None:
         if not ended:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no open assignment")
         return {"ended": True}
+
+    @api.put("/estate/assignments/{assignment_id}/end")
+    def end_of_role(
+        assignment_id: str, body: End, who: BrowserDep, request: Request
+    ) -> dict[str, str | None]:
+        """Let a role that somebody has end at another moment, also after it ended."""
+        detail = f"assignment={assignment_id} end={body}"
+        person_strong(request, who, MANAGE, detail)
+        found = core.roles.assignment(assignment_id)
+        changed = perform(
+            core,
+            who,
+            MANAGE,
+            checked(lambda: core.roles.set_end(assignment_id, body.moment(), by=who)),
+            scope=f"role:{found.role}" if found else None,
+            detail=detail,
+        )
+        if changed is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no open assignment")
+        return {"ends_at": changed.ends_at}
 
     @api.post("/estate/assignments/{assignment_id}/count")
     def count_role(assignment_id: str, who: BrowserDep, request: Request) -> dict[str, bool]:
