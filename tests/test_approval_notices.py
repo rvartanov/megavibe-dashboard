@@ -15,9 +15,9 @@ from strong import make_strong
 
 from mvd.app import build_core, create_app
 from mvd.core import web as core_web
-from mvd.core.approvals import NOTICE_LEASE
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
+from mvd.core.notices import NOTICE_LEASE
 from mvd.core.permissions import Mode
 
 MVD = "https://mvd.example.test"

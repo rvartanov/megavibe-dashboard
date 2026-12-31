@@ -1693,6 +1693,8 @@
   "mail.notice.link_for_you": "Iemand die MVD beheert heeft een eenmalige inloglink voor jou gemaakt",
   "mail.notice.subject": "Wijziging in je MVD-inlog",
   "mail.person.intro": "Deze mail is geschreven door {who} en verstuurd via MVD. Alles onder de streep komt van {who}, niet van MVD.",
+  "mail.proposal.body": "{who} stelt iets voor wat die zelf niet mag: {what}.\n\nBekijk het precieze verzoek en beslis hier: {link}\n\nHet voorstel vervalt vanzelf na 7 dagen.",
+  "mail.proposal.subject": "MVD: een voorstel wacht op jou",
   "mail.push.body": "{title}\n\n{text}\n\nOpen in MVD: {link}\n\nJe krijgt dit per mail omdat je mail hebt gekozen, of omdat geen apparaat met push het aannam. Je kunt dit wijzigen in MVD bij Meldingen.",
   "mail.push.footer": "Je krijgt dit per mail omdat je mail hebt gekozen, of omdat geen apparaat met push het aannam. Je kunt dit wijzigen in MVD bij Meldingen.",
   "mail.push.subject": "MVD: een bericht voor je",

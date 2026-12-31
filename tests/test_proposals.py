@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from strong import make_strong, strong_headers
 
 from mvd.app import build_core, create_app
+from mvd.core import web as core_web
 from mvd.core.approvals import RequestContext
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
@@ -359,3 +360,58 @@ def test_a_decision_is_taken_once(core: Core) -> None:
 def test_multi_step_routes_cannot_be_proposed(core: Core) -> None:
     for name in ("system.route.apply", "system.route.publish", "monitoring.check.run"):
         assert not core.actions.get(name).proposable
+
+
+def _told(core: Core, *people: Principal) -> dict[str, int]:
+    """How many notices each of these people got, through a round and one after it."""
+    core_web.notify_approvals(core)
+    core_web.notify_approvals(core)
+    with core.store.reading() as conn:
+        rows = conn.execute("SELECT principal, count(*) FROM push_told GROUP BY principal")
+        found = {str(r[0]): int(r[1]) for r in rows.fetchall()}
+    return {p.name: found.get(p.id, 0) for p in people}
+
+
+def test_people_hear_of_a_proposal_that_waits_for_them(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(type(core.push), "ways", lambda *_a, **_k: (True, False))
+    admin, _ = _admin(core)
+    viewer = core.identities.add("person-c", Kind.PERSON)
+    core.permissions.grant(viewer, by=viewer, bootstrap=True, role="viewer")
+    concierge = _concierge(core, admin)
+    _, token = _agent(core)
+    client = _client(core)
+    proposal = _propose(client, token).json()["detail"]["proposal"]
+    # The Concierge looks at it first; only what it passes on goes to a person.
+    assert _told(core, admin, viewer) == {"admin": 0, "person-c": 0}
+    assert _decide(client, concierge, proposal, "escalate").status_code == 200
+    assert _told(core, admin, viewer) == {"admin": 1, "person-c": 0}
+
+
+def test_people_hear_at_once_of_what_only_they_can_approve(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(type(core.push), "ways", lambda *_a, **_k: (True, False))
+    admin, _ = _admin(core)
+    _concierge(core, admin)
+    agent, _ = _agent(core)
+    context = RequestContext("a" * 64, "PUT /made-up", body=b"{}")
+    risky = "monitoring.registry.manage"
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern=risky)
+    assert core.proposals.file(agent, risky, "machine:made-up", context)
+    assert _told(core, admin) == {"admin": 1}
+
+
+def test_without_an_ai_as_concierge_people_hear_of_every_proposal(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(type(core.push), "ways", lambda *_a, **_k: (True, False))
+    admin, _ = _admin(core)
+    _concierge(core, admin)
+    filler = core.identities.by_name("concierge-ai")
+    assert filler is not None
+    core.identities.set_active(filler.id, False)
+    _, token = _agent(core)
+    assert _propose(_client(core), token).status_code == 202
+    assert _told(core, admin) == {"admin": 1}
