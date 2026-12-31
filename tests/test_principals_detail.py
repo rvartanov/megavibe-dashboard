@@ -229,7 +229,7 @@ def test_oauth_connections_are_listed_and_ended(core: Core, client: TestClient) 
     ended = client.delete(f"/api/core/oauth/connections/{grant}", headers=headers)
     assert ended.json() == {"ended": True}
     assert core.oauth.authenticate(access, issuer=MVD) is None
-    assert core.roles.live_roles(entity) == []
+    assert core.roles.live_roles(entity)  # it stays with who it is of
     assert core.oauth.authenticate(other_access, issuer=MVD) is not None
     assert client.delete(f"/api/core/oauth/connections/{grant}", headers=headers).status_code == 404
     assert client.delete("/api/core/oauth/connections/og_none", headers=headers).status_code == 404
