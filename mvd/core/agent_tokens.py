@@ -180,10 +180,14 @@ def exchange(
         raise OAuthError("invalid_target", "the audience is unknown or not allowed", 400)
     # The token names one role (``sub``, ``mvd_role``), so that role alone must allow the
     # audience: a connection's other roles (plan step 0c) do not lend it their rights here.
+    # What makes it stricter still counts: a single right in mode "report" is reported.
+    at_least = core.permissions.mode(who, USE_ACTION, scope) or Mode.FREE
     if who.assignment is not None and who.role is not None:
         who = replace(who, roles=(who.role,), adds=False)
     try:
-        token = core.perform(who, USE_ACTION, issue, scope=scope, detail="agent-token")
+        token = core.perform(
+            who, USE_ACTION, issue, scope=scope, detail="agent-token", at_least=at_least
+        )
     except (Forbidden, ApprovalRequired, ProposalFiled):
         raise OAuthError("invalid_target", "the audience is unknown or not allowed", 400) from None
     return {

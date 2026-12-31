@@ -361,12 +361,16 @@ def test_a_token_never_leans_on_a_role_it_does_not_name(core: Core, client: Test
     core.permissions.revoke(own.id)
     assert _introspect(client, service, access).json() == {"active": False}
     # And a stricter single right counts for the key with the role.
-    core.permissions.grant(
+    stricter = core.permissions.grant(
         agent,
         by=_admin(core),
         bootstrap=True,
         pattern="core.service.use",
         scope="service:svc",
-        mode="approve",
+        mode="report",
     )
+    told = len(core.approvals.reports())
+    assert "access_token" in _ask(client, token, "service:svc").json()
+    assert len(core.approvals.reports()) == told + 1
+    core.permissions.set_mode(stricter.id, "approve", by=_admin(core))
     assert _ask(client, token, "service:svc").json()["error"] == "invalid_target"

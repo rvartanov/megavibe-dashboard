@@ -102,6 +102,23 @@ class Assignment:
     ended_at: str | None
 
 
+def _sleeps(conn: sqlite3.Connection, assignment_id: str, who: Principal) -> bool:
+    """Whether a role somebody had before rights added up (ADR 0028 decision 22) does nothing:
+    it only counts for a way in that was made for a role, and they have others."""
+    adding, in_a_role, others = conn.execute(
+        "SELECT (SELECT adds_up FROM assignment WHERE id = ?1),"
+        " EXISTS (SELECT 1 FROM token WHERE principal = ?2 AND revoked_at IS NULL"
+        " AND assignment IS NOT NULL)"
+        " OR EXISTS (SELECT 1 FROM oauth_grant WHERE principal = ?2 AND revoked_at IS NULL"
+        " AND assignment <> ''),"
+        " EXISTS (SELECT 1 FROM token WHERE principal = ?2 AND revoked_at IS NULL)"
+        " OR EXISTS (SELECT 1 FROM oauth_grant WHERE principal = ?2 AND revoked_at IS NULL)",
+        (assignment_id, who.id),
+    ).fetchone()
+    # An agent without any way in may still work inside MVD, in its role.
+    return not adding and not in_a_role and (bool(others) or who.kind is Kind.PERSON)
+
+
 def _role(row: sqlite3.Row | tuple[object, ...]) -> Role:
     alias, shown = (None if value is None else str(value) for value in (row[4], row[5]))
     return Role(str(row[0]), str(row[1]), str(row[2]), bool(row[3]), alias, shown, str(row[6]))
@@ -745,6 +762,8 @@ class Roles:
             who = self._identities.get(member)
             if who is None or live_assignment(conn, gone.id, who.id) is None:
                 continue
+            if gone.principal is not None and _sleeps(conn, gone.id, who):
+                continue  # it holds nothing back: nobody acts with it
             left: list[Grant | HolderGrant] = list(self._permissions.grants_of(who.id))
             for group in principal_groups(conn, who.id):
                 left += self._permissions.holder_grants(Holder("group", group))

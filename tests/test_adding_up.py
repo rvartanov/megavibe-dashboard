@@ -230,3 +230,45 @@ def test_a_standing_order_does_not_skip_the_approval_of_its_person(
     assert core.permissions.mode(person, RISKY) is Mode.APPROVE
     order = Standing("so_1", "p_1", "agent:a", (RISKY,))
     assert core.permissions.mode(replace(person, standing=order), RISKY) is None
+
+
+def test_acting_in_one_role_is_never_freer_than_the_key_itself(
+    core: Core, admin: Principal
+) -> None:
+    """What another role holds back counts, and what it gives does not come along."""
+    role = _role(core, admin, "keeps-the-wiki", WIKI)
+    agent, _, token = core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    _held_back(core, admin, agent)
+    other = _role(core, admin, "asks-first", "docs.page.meta", mode=Mode.APPROVE)
+    core.roles.assign(other.id, by=admin, principal=agent)
+    may, key = core.permissions, _came_in(core, token)
+    assert may.mode(key, WRITE) is Mode.APPROVE
+    alone = core.all_of([(agent.id, role.name)])
+    assert alone is not None
+    assert (may.mode(alone, WRITE), may.mode(alone, WIKI)) == (Mode.APPROVE, Mode.FREE)
+    assert may.mode(key, "docs.page.meta") is Mode.APPROVE
+    assert may.mode(alone, "docs.page.meta") is None
+
+
+def test_a_role_that_sleeps_is_ended_by_whoever_manages_roles(core: Core, admin: Principal) -> None:
+    """Decision 22: it holds nothing back, so taking it away gives nobody anything."""
+    person = core.identities.add("person-b", Kind.PERSON)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.identities.issue_token(agent.id, "plain")
+    third = core.identities.add("person-c", Kind.PERSON)
+    core.permissions.grant(third, by=admin, pattern=RISKY)
+    role = _role(core, admin, "holds-back", WRITE, mode=Mode.APPROVE)
+    given = {}
+    for who in (person, agent):
+        core.permissions.grant(who, by=admin, pattern=WRITE)
+        given[who.id] = core.roles.assign(role.id, by=admin, principal=who).id
+    as_before(core.store)
+    assert core.permissions.mode(person, WRITE) is Mode.FREE
+    assert core.roles.end_assignment(given[person.id], by=third)
+    # A key made for that role still acts with it: then it does hold something back.
+    core.identities.issue_token(agent.id, "in-the-role", assignment=given[agent.id])
+    with pytest.raises(RoleError, match="do not hold freely"):
+        core.roles.end_assignment(given[agent.id], by=third)
+    [_, key] = core.identities.tokens(agent.id)
+    core.identities.revoke_token(str(key["id"]))
+    assert core.roles.end_assignment(given[agent.id], by=third)

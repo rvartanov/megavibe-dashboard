@@ -2406,7 +2406,7 @@
   "refusal.invalid_scope": "what this applies to is not filled in correctly.",
   "refusal.link_active": "this person is not active, so there is no sign-in link.",
   "refusal.link_self": "a sign-in link is for somebody else, not for yourself.",
-  "refusal.loosen_not_free": "you can only remove this right if you have it yourself as Free.",
+  "refusal.loosen_not_free": "you can only take this away if you have the right itself as Free. To stop an agent, pause it: that always works.",
   "refusal.no_briefing": "the role {name} has no instruction.",
   "refusal.no_key_to_renew": "this connection has no working key any more. Connect it again.",
   "refusal.no_name_left": "there is no free name left like {name}. Choose another.",

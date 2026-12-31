@@ -1085,8 +1085,15 @@ class Permissions:
 
             return both
 
+        aside: list[Grant | HolderGrant] | None = None
+
+        def covering(
+            grants: Iterable[Grant | HolderGrant], action: Action, scope: str | None
+        ) -> tuple[Grant | HolderGrant, ...]:
+            return tuple(g for g in grants if _grant_covers(g, scope) and self.gives(g, action))
+
         def one(action: str, scope: str | None) -> Answer:
-            nonlocal held
+            nonlocal held, aside
             if not principal.active:
                 return NO
             try:
@@ -1098,15 +1105,31 @@ class Permissions:
                 return NO
             if held is None:
                 held = self.effective_grants(principal)
-            because = tuple(
-                grant
-                for grant in held
-                if _grant_covers(grant, scope) and self.gives(grant, registered)
-            )
+            because = covering(held, registered, scope)
             mode = _mode(principal, registered, because)
-            return NO if mode is None else Answer(mode, because)
+            if mode is None:
+                return NO
+            if registered.risk is not Risk.READ and mode is not Mode.APPROVE:
+                if aside is None:
+                    aside = self._set_aside(principal)
+                mode = strictest([mode, *(g.mode for g in covering(aside, registered, scope))])
+            return Answer(mode, because)
 
         return one
+
+    def _set_aside(self, principal: Principal) -> list[Grant | HolderGrant]:
+        """What the roles give that somebody also fills but does not act in here. It adds nothing,
+        but its stricter mode counts: with the single rights along (``adds``), acting in one role
+        would otherwise be freer than the key of the same agent."""
+        if principal.assignment is None or not principal.adds:
+            return []
+        with self._store.reading() as conn:
+            others = [
+                role
+                for _, role, name in direct_roles(conn, principal.id)
+                if name not in principal.roles and name != principal.role
+            ]
+        return [g for role in others for g in self.holder_grants(Holder("role", role))]
 
     def holder_allowed(self, holder: Holder, action: str, scope: str | None = None) -> bool:
         """Whether an active role, or a group (with the umbrella groups over it), holds
