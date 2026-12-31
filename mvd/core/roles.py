@@ -144,6 +144,7 @@ class Roles:
         try:
             with self._store.unit() as conn:
                 self._check_free(conn, name)
+                self._check_nobody(name)
                 conn.execute(
                     "INSERT INTO role (id, name, description, created_by, created_at)"
                     " VALUES (?, ?, ?, ?, ?)",
@@ -196,6 +197,14 @@ class Roles:
                 "name_used",
                 {"name": name},
             )
+
+    def _check_nobody(self, name: str) -> None:
+        """A new name of a role is nobody's name (ADR 0028 decision 2), also not of who was
+        removed: the log still names them. What is double already keeps working."""
+        everybody = [p.name for p in self._identities.all(removed=True)]
+        everybody += self._identities.display_names().values()
+        if any(same_name(name, other) for other in everybody):
+            raise _name_used("role name already in use", name)
 
     def free_name(self, wanted: str) -> str:
         """``wanted``, or the first of ``wanted-2``, ``wanted-3``... that a new connection can
@@ -250,6 +259,12 @@ class Roles:
                 raise RoleError(f"the name {FIXED} belongs to one role and stays")
             for wanted in filter(None, (name, alias)):
                 self._check_free(conn, wanted, role.id)
+                # What this role is or was called stays its own, also when it is double.
+                once = conn.execute(
+                    "SELECT 1 FROM role_past_name WHERE role = ? AND name = ?", (role.id, wanted)
+                ).fetchone()
+                if wanted not in (role.name, role.alias) and once is None:
+                    self._check_nobody(wanted)
             if name != role.name:
                 conn.execute(
                     "INSERT OR IGNORE INTO role_past_name (name, role) VALUES (?, ?)",
@@ -263,7 +278,7 @@ class Roles:
 
     def set_display_name(self, role_id: str, text: str | None, *, by: Principal) -> Role:
         """What people read instead of the role's name; None or empty: the name itself. It is
-        never what another role or a person is called, and like the name not for whoever fills
+        never what another role or anybody is called, and like the name not for whoever fills
         the role."""
         self._check_authority(by)
         try:
@@ -283,6 +298,8 @@ class Roles:
             taken += [p.name for p in self._identities.all() if p.kind is Kind.PERSON]
             if shown and any(same_name(shown, n) for n in taken):
                 raise _name_used("role name already in use", shown)
+            if shown and shown != role.display_name:
+                self._check_nobody(shown)
             conn.execute("UPDATE role SET display_name = ? WHERE id = ?", (shown, role.id))
         return replace(role, display_name=shown)
 

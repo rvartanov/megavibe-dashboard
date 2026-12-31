@@ -142,7 +142,7 @@ class People:
             if p.existing:
                 ids[hub_id] = p.existing
                 continue
-            principal = identities.add(p.name, p.kind)
+            principal = identities.add(p.name, p.kind, beside_role=True)
             if not p.active:
                 identities.set_active(principal.id, False)
             ids[hub_id] = principal.id

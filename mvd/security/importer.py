@@ -215,7 +215,7 @@ def _when(seconds: int | None) -> datetime | None:
 def _service_principal(core: Core) -> Principal:
     """Make the domain's own principal: new, tokenless, holding every security action.
     ``run_import`` has checked that the name is free, so no existing identity is reused."""
-    found = core.identities.add(SERVICE_PRINCIPAL, Kind.AGENT, sort=Sort.PROGRAM)
+    found = core.identities.add(SERVICE_PRINCIPAL, Kind.AGENT, sort=Sort.PROGRAM, beside_role=True)
     for pattern in _ALL_SECURITY:
         core.permissions.grant(found, by=found, pattern=pattern, bootstrap=True)
     return found
@@ -262,7 +262,13 @@ def run_import(core: Core, vault: Vault, *, apply: bool = False) -> Report:
     with core.store.atomic() as conn:
         service = _service_principal(core)
         for p in plans:
-            who = core.identities.add(p.name, Kind.AGENT, created_by=service.id, sort=Sort.PROGRAM)
+            who = core.identities.add(
+                p.name,
+                Kind.AGENT,
+                created_by=service.id,
+                sort=Sort.PROGRAM,
+                beside_role=True,
+            )
             token_id = core.identities.import_token_hash(
                 who.id,
                 p.row.digest,

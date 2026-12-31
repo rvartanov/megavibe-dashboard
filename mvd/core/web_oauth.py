@@ -427,7 +427,7 @@ def api_routes(api: APIRouter, core: Core) -> None:
 
 
 def _connect_with_rights(core: Core, who: Principal, request_id: str, body: OAuthDecision) -> str:
-    """Approve with separate rights: one transaction makes a role named after the connection,
+    """Approve with separate rights: one transaction makes a role for the connection alone,
     gives it the rights (each checked as a grant by ``who``: nobody gives what they do not
     hold), connects the client to it and approves the request."""
     name, grants = body.name, body.grants or []
@@ -453,7 +453,9 @@ def _connect_with_rights(core: Core, who: Principal, request_id: str, body: OAut
 
     def run() -> tuple[Principal, str, str, str]:
         role = core.roles.create_role(
-            name, by=who, description=f"Rights of the connection {name} (OAuth)"
+            core.roles.free_name(f"{name[:38]}-rights"),
+            by=who,
+            description=f"Rights of the connection {name} (OAuth)",
         )
         for wanted in grants:
             core.permissions.grant_holder(

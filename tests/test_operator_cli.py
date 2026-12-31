@@ -39,8 +39,8 @@ def test_hub_setup_end_to_end(
     token_file = tmp_path / "one-token"
     assert op(data, "service", "--name", "hub", "--redirect-uri", HUB, "--secret-file",
               str(secret_file)) == 0  # fmt: skip
-    assert op(data, "role", "--name", "one", "--grant", "core.service.use@service:hub") == 0
-    assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file",
+    assert op(data, "role", "--name", "reader", "--grant", "core.service.use@service:hub") == 0
+    assert op(data, "connect", "--role", "reader", "--agent", "one", "--token-file",
               str(token_file)) == 0  # fmt: skip
     out = capsys.readouterr().out
     secret, token = private(secret_file), private(token_file)
@@ -90,7 +90,7 @@ def test_runs_again_without_changing_anything(
     assert op(data, *other) == 1
     assert not (tmp_path / "t").exists()
 
-    grant = ("role", "--name", "one", "--grant", "core.service.use@service:hub")
+    grant = ("role", "--name", "reader", "--grant", "core.service.use@service:hub")
     assert op(data, *grant) == 0
     assert "1 grant" in capsys.readouterr().out
     assert op(data, *grant) == 0
@@ -102,16 +102,20 @@ def test_runs_again_without_changing_anything(
 def test_connect_refuses_an_existing_agent_and_an_existing_file(
     data: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert op(data, "role", "--name", "one", "--grant", "core.service.use@service:hub") == 0
+    assert op(data, "role", "--name", "reader", "--grant", "core.service.use@service:hub") == 0
     taken = tmp_path / "taken"
     taken.write_text("keep")
-    assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file", str(taken)) == 1
+    assert (
+        op(data, "connect", "--role", "reader", "--agent", "one", "--token-file", str(taken)) == 1
+    )
     assert taken.read_text() == "keep"
     token_file = tmp_path / "tok"
-    assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file",
+    assert op(data, "connect", "--role", "reader", "--agent", "one", "--token-file",
               str(token_file)) == 0  # fmt: skip
     again = tmp_path / "again"
-    assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file", str(again)) == 1
+    assert (
+        op(data, "connect", "--role", "reader", "--agent", "one", "--token-file", str(again)) == 1
+    )
     assert not again.exists()
     assert op(data, "connect", "--role", "nope", "--agent", "two", "--token-file", str(again)) == 1
     assert not again.exists()
@@ -155,7 +159,7 @@ def test_only_what_the_person_could_do_in_the_browser(
 def test_a_grant_the_person_does_not_hold_is_refused(
     data: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert op(data, "role", "--name", "one", "--grant", "no.such.action") == 1
+    assert op(data, "role", "--name", "reader", "--grant", "no.such.action") == 1
     assert op(data, "role", "--name", "two", "--grant", "core.service.use@") == 1
     assert "Not a grant" in capsys.readouterr().err
 
@@ -170,8 +174,16 @@ def test_secret_file_rules(data: Path, tmp_path: Path, capsys: pytest.CaptureFix
 
 
 def test_bad_days(data: Path, tmp_path: Path) -> None:
-    assert op(data, "role", "--name", "one", "--grant", "core.service.use@service:hub") == 0
-    args = ("connect", "--role", "one", "--agent", "one", "--token-file", str(tmp_path / "t"))
+    assert op(data, "role", "--name", "reader", "--grant", "core.service.use@service:hub") == 0
+    args = (
+        "connect",
+        "--role",
+        "reader",
+        "--agent",
+        "one",
+        "--token-file",
+        str(tmp_path / "t"),
+    )
     assert op(data, *args, "--days", "0") == 1
     assert not (tmp_path / "t").exists()
 
@@ -184,14 +196,14 @@ def test_a_failed_write_keeps_nothing(
 
     from mvd.app import build_core
 
-    assert op(data, "role", "--name", "one", "--grant", "core.service.use@service:hub") == 0
+    assert op(data, "role", "--name", "reader", "--grant", "core.service.use@service:hub") == 0
 
     def full(fd: int, data: bytes) -> int:
         raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
 
     monkeypatch.setattr(os, "write", full)
     token_file, secret_file = tmp_path / "tok", tmp_path / "sec"
-    assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file",
+    assert op(data, "connect", "--role", "reader", "--agent", "one", "--token-file",
               str(token_file)) == 1  # fmt: skip
     assert op(data, "service", "--name", "hub", "--redirect-uri", HUB, "--secret-file",
               str(secret_file)) == 1  # fmt: skip
@@ -208,7 +220,7 @@ def test_a_failed_write_keeps_nothing(
     finally:
         core.store.close()
     # Nothing in the way of doing it again.
-    assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file",
+    assert op(data, "connect", "--role", "reader", "--agent", "one", "--token-file",
               str(token_file)) == 0  # fmt: skip
 
 
@@ -234,9 +246,9 @@ def test_short_writes_are_completed_and_no_progress_fails(
         core.store.close()
 
     monkeypatch.setattr(os, "write", lambda fd, b: 0)
-    assert op(data, "role", "--name", "one", "--grant", "core.service.use@service:hub") == 0
+    assert op(data, "role", "--name", "reader", "--grant", "core.service.use@service:hub") == 0
     token_file = tmp_path / "tok"
-    assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file",
+    assert op(data, "connect", "--role", "reader", "--agent", "one", "--token-file",
               str(token_file)) == 1  # fmt: skip
     assert not token_file.exists()
     assert "undone" in capsys.readouterr().err
@@ -254,14 +266,14 @@ def test_a_failed_commit_after_the_write_removes_the_file(
             raise OSError(28, "No space left on device")
         return real(self, actor, action, target, outcome)
 
-    assert op(data, "role", "--name", "one", "--grant", "core.service.use@service:hub") == 0
+    assert op(data, "role", "--name", "reader", "--grant", "core.service.use@service:hub") == 0
     monkeypatch.setattr(AuditChain, "append", broken)
     token_file = tmp_path / "tok"
-    assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file",
+    assert op(data, "connect", "--role", "reader", "--agent", "one", "--token-file",
               str(token_file)) == 1  # fmt: skip
     assert not token_file.exists()
     monkeypatch.undo()
-    assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file",
+    assert op(data, "connect", "--role", "reader", "--agent", "one", "--token-file",
               str(token_file)) == 0  # fmt: skip
 
 
@@ -271,10 +283,10 @@ def test_renew_writes_a_new_token_and_ends_the_old_one(
     from mvd.app import build_core
 
     first, second = tmp_path / "one-token", tmp_path / "one-token-2"
-    assert op(data, "role", "--name", "one", "--grant", "core.service.use@service:hub") == 0
-    assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file",
+    assert op(data, "role", "--name", "reader", "--grant", "core.service.use@service:hub") == 0
+    assert op(data, "connect", "--role", "reader", "--agent", "one", "--token-file",
               str(first)) == 0  # fmt: skip
-    assert op(data, "renew", "--role", "one", "--agent", "one", "--token-file",
+    assert op(data, "renew", "--role", "reader", "--agent", "one", "--token-file",
               str(second), "--grace-hours", "0") == 0  # fmt: skip
     out = capsys.readouterr().out
     old, new = private(first), private(second)
@@ -296,9 +308,9 @@ def test_renew_writes_a_new_token_and_ends_the_old_one(
 def test_renew_refuses_an_agent_that_does_not_fill_the_role(
     data: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert op(data, "role", "--name", "one") == 0
+    assert op(data, "role", "--name", "reader") == 0
     target = tmp_path / "token"
-    assert op(data, "renew", "--role", "one", "--agent", "nobody", "--token-file",
+    assert op(data, "renew", "--role", "reader", "--agent", "nobody", "--token-file",
               str(target)) == 1  # fmt: skip
     assert "does not fill" in capsys.readouterr().err
     assert not target.exists()
@@ -310,10 +322,10 @@ def test_renew_issues_a_fresh_token_when_only_a_grace_period_token_is_left(
     from mvd.app import build_core
 
     first, second, third = (tmp_path / n for n in ("t1", "t2", "t3"))
-    assert op(data, "role", "--name", "one", "--grant", "core.service.use@service:hub") == 0
-    assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file",
+    assert op(data, "role", "--name", "reader", "--grant", "core.service.use@service:hub") == 0
+    assert op(data, "connect", "--role", "reader", "--agent", "one", "--token-file",
               str(first)) == 0  # fmt: skip
-    assert op(data, "renew", "--role", "one", "--agent", "one", "--token-file",
+    assert op(data, "renew", "--role", "reader", "--agent", "one", "--token-file",
               str(second)) == 0  # fmt: skip
     core = build_core(data)
     try:
@@ -323,7 +335,7 @@ def test_renew_issues_a_fresh_token_when_only_a_grace_period_token_is_left(
         core.identities.revoke_token(tid)
     finally:
         core.store.close()
-    assert op(data, "renew", "--role", "one", "--agent", "one", "--token-file",
+    assert op(data, "renew", "--role", "reader", "--agent", "one", "--token-file",
               str(third)) == 0  # fmt: skip
     core = build_core(data)
     try:

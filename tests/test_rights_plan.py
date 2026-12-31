@@ -202,8 +202,8 @@ def test_what_sleeps_and_what_a_yes_would_open(core: Core) -> None:
 
 def test_names_groups_and_addresses(core: Core) -> None:
     admin = _admin(core)
-    head = core.identities.add("agent-a", Kind.AGENT)
     core.roles.create_role("agent-a", by=admin)
+    head = core.identities.add("agent-a", Kind.AGENT, beside_role=True)
     core.roles.create_group("group-a", by=admin)
     core.permissions.grant(head, by=admin, pattern="core.proposal.decide", bootstrap=True)
     for who in (admin, head):

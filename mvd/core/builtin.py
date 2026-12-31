@@ -103,7 +103,7 @@ def agent(core: Core, fills: Role, name: str) -> Principal:
         for wanted in (name, f"{name}-ai", *(f"{name}-ai-{n}" for n in range(2, 100))):
             there = core.identities.by_name(wanted)
             if there is None:
-                found = core.identities.add(wanted, Kind.AGENT)
+                found = core.identities.add(wanted, Kind.AGENT, beside_role=True)
                 made = f"principal:{found.id} name={wanted}"
                 core.audit.append(ACTOR, "core.principal.manage", made, "ok")
                 break

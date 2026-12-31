@@ -100,7 +100,7 @@ def _agent(core: Core, maintainer: Principal, *actions: str, reply: Mode = Mode.
     for pattern in (THREAD_READ, *actions):
         core.permissions.grant_holder(role.holder, by=maintainer, pattern=pattern)
     core.permissions.grant_holder(role.holder, by=maintainer, pattern=THREAD_REPLY, mode=reply)
-    agent = core.identities.add("concierge", Kind.AGENT)
+    agent = core.identities.add("concierge", Kind.AGENT, beside_role=True)
     core.roles.assign(role.id, by=maintainer, principal=agent)
     own.remember(core, agent.id)
     return agent

@@ -665,7 +665,7 @@ def test_a_role_gets_a_name(core: Core, client: TestClient) -> None:
     admin = _admin(core)
     me = _bearer(core, admin)
     role = core.roles.create_role("agent-x", by=admin)
-    agent = core.identities.add("agent-x", Kind.AGENT)
+    agent = core.identities.add("agent-x", Kind.AGENT, beside_role=True)
     # A role is renamed in a strong sign-in only, like its other lasting changes.
     path = f"/api/core/estate/roles/{role.id}"
     names = {"name": "devops", "alias": "agent-x", "description": "Keeps things running"}
@@ -736,14 +736,15 @@ def test_a_display_name_is_set_in_a_strong_sign_in(core: Core, client: TestClien
     agent = core.identities.add("agent-x", Kind.AGENT)
     role = core.roles.create_role("devops", by=admin)
     _strong(core, client, admin)
-    for path, name in (
-        (f"principals/{agent.id}", "agent-x"),
-        (f"estate/roles/{role.id}", "devops"),
+    for path, name, wanted in (
+        (f"principals/{agent.id}", "agent-x", "Agent X"),
+        (f"estate/roles/{role.id}", "devops", "Dev Ops"),
     ):
+        spaced = f" {wanted.replace(' ', '  ')} "
         url = f"/api/core/{path}/display-name"
-        set_to = client.put(url, json={"display_name": " Agent  X "}, headers=ORIGIN)
+        set_to = client.put(url, json={"display_name": spaced}, headers=ORIGIN)
         assert set_to.status_code == 200, set_to.text
-        assert (set_to.json()["name"], set_to.json()["display_name"]) == (name, "Agent X")
+        assert (set_to.json()["name"], set_to.json()["display_name"]) == (name, wanted)
         assert client.put(url, json={"display_name": "<b>"}, headers=ORIGIN).status_code == 400
         cleared = client.put(url, json={"display_name": None}, headers=ORIGIN)
         assert cleared.json()["display_name"] is None

@@ -797,7 +797,7 @@ def test_separate_rights_become_a_role_of_this_connection_alone(
     names = {t["name"] for t in _tools(client, got["access_token"]).json()["result"]["tools"]}
     assert "monitoring_status" in names
     assert "core_audit_read" not in names
-    role = core.roles.role_by_name("helper")
+    role = core.roles.role_by_name("helper-rights")
     assert role is not None
     entity = core.identities.by_name("helper")
     assert entity is not None

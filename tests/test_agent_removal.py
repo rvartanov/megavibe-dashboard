@@ -314,7 +314,7 @@ def test_nobody_else_gets_the_name_people_read(core: Core) -> None:
 @pytest.mark.parametrize("filled", [False, True])
 def test_mvd_does_not_take_over_a_removed_agent(core: Core, filled: bool) -> None:
     admin = _admin(core)
-    old = core.identities.add("concierge", Kind.AGENT)
+    old = core.identities.add("concierge", Kind.AGENT, beside_role=True)
     if filled:
         own.make_role(core)
         role = core.roles.role_by_name("concierge")

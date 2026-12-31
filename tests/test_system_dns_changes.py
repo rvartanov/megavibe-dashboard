@@ -403,7 +403,7 @@ def test_a_public_change_through_the_concierge_waits_for_approval(
 ) -> None:
     core, _, provider = world
     admin = person(core, "admin").principal
-    agent = core.identities.add("concierge", Kind.AGENT)
+    agent = core.identities.add("concierge", Kind.AGENT, beside_role=True)
     for pattern in ("system.dns.read", "system.dns.manage"):
         core.permissions.grant(agent, by=admin, bootstrap=True, pattern=pattern)
     core.permissions.grant(
@@ -434,7 +434,7 @@ def test_the_ai_changes_dns_for_a_person(
     role = core.roles.create_role("concierge", by=admin)
     for right in (THREAD_READ, THREAD_REPLY, *rights):
         core.permissions.grant_holder(role.holder, by=admin, pattern=right)
-    agent = core.identities.add("concierge", Kind.AGENT)
+    agent = core.identities.add("concierge", Kind.AGENT, beside_role=True)
     core.roles.assign(role.id, by=admin, principal=agent)
     core.settings.save(PROVIDER, "anthropic", "person:admin")
     results: list[dict[str, Any]] = []
