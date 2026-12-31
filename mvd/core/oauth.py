@@ -661,7 +661,8 @@ class OAuth:
         ``replace`` every sign-in of an app this entity had stops now (ADR 0028 decision 8).
 
         Runs in the caller's store unit, together with making the entity and its
-        assignment. Returns the address to send the browser back to.
+        assignment; an empty ``assignment`` is one without a role. Returns the
+        address to send the browser back to.
         """
         code = CODE_PREFIX + secrets.token_urlsafe(32)
         grant_id = GRANT_PREFIX + secrets.token_hex(12)
@@ -837,7 +838,9 @@ class OAuth:
                 if r[9] is not None:
                     uris = tuple(str(u) for u in json.loads(str(r[11])))
                     client = Client(str(r[3]), str(r[9]), str(r[10]), uris)
-                live = bool(r[8]) and live_assignment(conn, str(r[2]), str(r[1])) is not None
+                live = bool(r[8]) and (
+                    not r[2] or live_assignment(conn, str(r[2]), str(r[1])) is not None
+                )
                 found.append(
                     Connection(
                         id=str(r[0]),
@@ -915,6 +918,8 @@ class OAuth:
         if found is None or not found[3]:
             return None
         principal = Principal(str(found[0]), str(found[1]), Kind(str(found[2])), True)
+        if not row[1]:  # connected without a role: it acts as itself
+            return replace(principal, token=grant_id)
         role = live_assignment(conn, str(row[1]), principal.id)
         if role is None:
             return None

@@ -1,6 +1,6 @@
 # ADR 0028: Who, role and right: access that a person can read
 
-- Status: accepted, 27-12-2026, with the advice of all nine choices as they stand below; built so far: steps 1 and 2, the rule of decision 10 that only a person approves a risky action, and of step 3 AI or program (decision 1), names that are used once (decision 2), replacing a way in while the who stays (decision 8), a secret address without risky rights (decision 9), the end of "connection of" (decision 10) and one form for connecting (decision 7, without the services: those come with ADR 0027), and of step 4 that rights add up (decisions 3, 5 and 22). Splitting an account with several keys (decision 23) is not built yet
+- Status: accepted, 27-12-2026, with the advice of all nine choices as they stand below; built so far: steps 1 and 2, the rule of decision 10 that only a person approves a risky action, and of step 3 AI or program (decision 1), names that are used once (decision 2), replacing a way in while the who stays (decision 8), a secret address without risky rights (decision 9), the end of "connection of" (decision 10) and one form for connecting (decision 7, without the services: those come with ADR 0027), and of step 4 that rights add up (decisions 3, 5 and 22) and that connecting gives roles, single rights or both. Splitting an account with several keys (decision 23) is not built yet
 - Changes: [ADR 0003](0003-roles-and-entities.md) decisions 1, 2, 3, 4, 9, 15 and 19 (see "What changes in ADR 0003"), and that a key renews itself
   ([ADR 0027](0027-modules.md) decision 34)
 - Belongs with: [ADR 0027](0027-modules.md) (modules, and which services one sees), [ADR 0012](0012-vault-by-role.md) (vault by role),
@@ -76,6 +76,8 @@ What somebody may do = all their roles together + their single rights. There is 
 
    With b and c the app or program is the who. **The name is asked while connecting**: MVD fills in a proposal, such as the name of the app, and it can be
    changed later. A name that is in use is refused. The log names this who, and by which role or single right.
+   Who connects without a role comes in as itself. A role it gets later counts at once, but what only listens to a role by name (an order to a machine, a signed token
+   that names its role) needs a key or sign-in made with that role.
 7. **One screen for all three**: the name, one or more roles, single rights, the services of ADR 0027, and how long (part F). Rights are checked in core at every entrance: MCP, the
    API and the exchange for a signed token. The choice of services belongs to the same who, narrows and never gives a right, and works as ADR 0027 says. For a person's account
    the screen leaves out the services.

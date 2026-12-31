@@ -1,6 +1,6 @@
 # ADR 0028: Wie, rol en recht: toegang die een mens kan lezen
 
-- Status: aangenomen, 27-12-2026, met bij alle negen keuzes het advies zoals het hieronder staat; gebouwd tot nu toe: stap 1 en 2, de regel uit besluit 10 dat alleen een mens een riskante handeling goedkeurt, en van stap 3 AI of programma (besluit 1), namen die één keer voorkomen (besluit 2), een toegang vervangen terwijl de wie blijft (besluit 8), een geheim adres zonder riskante rechten (besluit 9), het einde van "verbinding van" (besluit 10) en één formulier om te verbinden (besluit 7, zonder de diensten: die komen met ADR 0027), en van stap 4 dat rechten optellen (besluiten 3, 5 en 22). Een account met meerdere sleutels splitsen (besluit 23) is nog niet gebouwd
+- Status: aangenomen, 27-12-2026, met bij alle negen keuzes het advies zoals het hieronder staat; gebouwd tot nu toe: stap 1 en 2, de regel uit besluit 10 dat alleen een mens een riskante handeling goedkeurt, en van stap 3 AI of programma (besluit 1), namen die één keer voorkomen (besluit 2), een toegang vervangen terwijl de wie blijft (besluit 8), een geheim adres zonder riskante rechten (besluit 9), het einde van "verbinding van" (besluit 10) en één formulier om te verbinden (besluit 7, zonder de diensten: die komen met ADR 0027), en van stap 4 dat rechten optellen (besluiten 3, 5 en 22) en dat verbinden rollen, losse rechten of allebei geeft. Een account met meerdere sleutels splitsen (besluit 23) is nog niet gebouwd
 - Wijzigt: [ADR 0003](0003-roles-and-entities.nl.md) besluit 1, 2, 3, 4, 9, 15 en 19 (zie "Wat er in ADR 0003 verandert"), en dat een sleutel zichzelf verlengt
   ([ADR 0027](0027-modules.nl.md) besluit 34)
 - Hoort bij: [ADR 0027](0027-modules.nl.md) (modules, en welke diensten iemand ziet), [ADR 0012](0012-vault-by-role.nl.md) (kluis per rol),
@@ -76,6 +76,8 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
 
    Bij b en c is de app of het programma zelf de wie. **De naam wordt gevraagd bij het koppelen**: MVD vult een voorstel in, zoals de naam van de app, en je kunt hem
    later wijzigen. Een naam die in gebruik is, wordt geweigerd. Het logboek noemt deze wie, en door welke rol of welk los recht.
+   Wie koppelt zonder rol, komt binnen als zichzelf. Een rol die er later bij komt telt meteen mee, maar wat alleen naar een rol bij naam luistert (een opdracht aan een machine,
+   een ondertekend bewijs dat zijn rol noemt) vraagt een sleutel of aanmelding die met die rol is gemaakt.
 7. **Eén scherm voor alle drie**: de naam, een of meer rollen, losse rechten, de diensten van ADR 0027, en hoelang (deel F). Rechten worden in de kern gecontroleerd bij elke ingang: MCP, de
    API en het omruilen voor een ondertekend token. De keuze van diensten hoort bij dezelfde wie, maakt smaller, geeft nooit een recht en werkt zoals ADR 0027 zegt. Bij het account van een mens
    laat het scherm de diensten weg.
