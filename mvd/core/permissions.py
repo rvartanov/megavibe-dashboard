@@ -1023,9 +1023,9 @@ class Permissions:
     def _holds_back(self, strict: HolderGrant, other: Grant | HolderGrant) -> bool:
         if _STRICTNESS[strict.mode] <= _STRICTNESS[other.mode]:
             return False
-        if not (
-            _scope_covers(strict.scope, other.scope) or _scope_covers(other.scope, strict.scope)
-        ):
+        # Where both could reach: the narrower of the two, unless one makes an exception of it.
+        both = other.scope if _scope_covers(strict.scope, other.scope) else strict.scope
+        if not (_grant_covers(strict, both) and _grant_covers(other, both)):
             return False
         return any(
             a.risk is not Risk.READ and self.gives(strict, a) and self.gives(other, a)

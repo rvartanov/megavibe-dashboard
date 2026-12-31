@@ -214,10 +214,31 @@ def test_a_role_that_holds_nothing_back_is_ended_by_whoever_manages_roles(
     core.permissions.grant_holder(
         role.holder, by=admin, pattern=WRITE, scope="board:b", mode=Mode.APPROVE
     )
+    # Everywhere, except the one place where the right of their own is.
+    core.permissions.grant_holder(
+        role.holder, by=admin, pattern=WRITE, mode=Mode.APPROVE, excluded=("board:a",)
+    )
     given = core.roles.assign(role.id, by=admin, principal=other)
+    assert core.permissions.mode(other, WRITE, "board:a") is Mode.FREE
     third = core.identities.add("person-c", Kind.PERSON)
     core.permissions.grant(third, by=admin, pattern=RISKY)
     assert core.roles.end_assignment(given.id, by=third)
+
+
+def test_an_exception_beside_a_right_of_ones_own_still_holds_it_back(
+    core: Core, admin: Principal
+) -> None:
+    other = core.identities.add("person-b", Kind.PERSON)
+    core.permissions.grant(other, by=admin, pattern=WRITE)
+    role = core.roles.create_role("strict", by=admin)
+    core.permissions.grant_holder(
+        role.holder, by=admin, pattern=WRITE, mode=Mode.APPROVE, excluded=("board:a",)
+    )
+    given = core.roles.assign(role.id, by=admin, principal=other)
+    third = core.identities.add("person-c", Kind.PERSON)
+    core.permissions.grant(third, by=admin, pattern=RISKY)
+    with pytest.raises(RoleError, match="do not hold freely"):
+        core.roles.end_assignment(given.id, by=third)
 
 
 def test_a_standing_order_does_not_skip_the_approval_of_its_person(
