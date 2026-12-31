@@ -212,7 +212,7 @@ class Roles:
     def free_name(self, wanted: str) -> str:
         """``wanted``, or the first of ``wanted-2``, ``wanted-3``... that a new connection can
         have: as an entity and as a role of its own. Only a suggestion; nothing is kept."""
-        for name in (wanted, *(f"{wanted}-{n}" for n in range(2, 100))):
+        for name in (wanted, *(f"{wanted[:45]}-{n}" for n in range(2, 100))):
             try:
                 self._identities.check_free(name)
                 with self._store.reading() as conn:
@@ -617,7 +617,9 @@ class Roles:
         try:
             return self._identities.add(name, Kind.AGENT, created_by=by.id, sort=sort)
         except NameTakenError as exc:
-            raise RoleError(str(exc), exc.code, exc.about) from None
+            free = self.free_name(name)
+            about = exc.about | ({"free": free} if free != name else {})
+            raise RoleError(str(exc), exc.code, about) from None
         except IdentityError as exc:
             raise RoleError(str(exc)) from None
 

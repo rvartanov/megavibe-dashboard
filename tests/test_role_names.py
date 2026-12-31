@@ -210,6 +210,12 @@ def test_a_new_name_is_used_once_over_roles_and_everybody(core: Core, admin: Pri
     with pytest.raises(RoleError) as refused:
         core.roles.connect(role.id, "wiki", by=admin, days=5)
     assert refused.value.code == "name_taken"
+    assert refused.value.about == {"name": "wiki", "free": "wiki-2"}
+    long = "a" * 48  # as long as a name can be
+    core.identities.add(long, Kind.AGENT)
+    with pytest.raises(RoleError) as refused:
+        core.roles.connect(role.id, long, by=admin, days=5)
+    assert refused.value.about["free"] == "a" * 45 + "-2"
     for name in ("agent-a", "agent.a", "little-helper", "person-a"):
         with pytest.raises(RoleError) as used:
             core.roles.create_role(name, by=admin)

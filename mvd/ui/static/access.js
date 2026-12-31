@@ -35,8 +35,8 @@ export const send = (ctx, url, method, body) =>
 
 // Why something was not handed out, in the reader's words; empty for any other answer.
 export function refusalText(ctx, error) {
-  const { code, kind, name, rights = [] } = error?.detail ?? {};
-  if (code === "name_taken") return ctx.t("access.error.name_taken", { name });
+  const { code, kind, name, free, rights = [] } = error?.detail ?? {};
+  if (code === "name_taken") return ctx.t(`access.error.name_taken${free ? "_but" : ""}`, { name, free });
   if (code === "name_used") return ctx.t("access.error.name_used", { name });
   if (code !== "not_held") return "";
   const label = (right) => {
