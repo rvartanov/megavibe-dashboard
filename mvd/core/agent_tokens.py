@@ -263,9 +263,12 @@ def introspect(core: Core, service: Service, token: str, *, issuer: str) -> dict
     if row is None or row[0] != audience or row[2] != issuer or str(row[3]) <= utc_now():
         return INACTIVE
     who = _live_credential(core, str(row[1]), issuer)
-    if who is not None and not _by_its_own(core, who, service_scope(service.name)):
-        return INACTIVE
     if who is not None:
+        scope = service_scope(service.name)
+        if not _by_its_own(core, who, scope):
+            return INACTIVE
+        if core.permissions.mode(who, USE_ACTION, scope) is Mode.APPROVE:
+            return INACTIVE  # no new token without a yes, so an earlier one stops too
         # As at the exchange: a signed agent token speaks for its own role only.
         who = replace(who, roles=(who.role,) if who.role else (), adds=False)
     if (
