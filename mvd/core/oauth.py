@@ -199,7 +199,7 @@ class Connection:
     expires_at: str | None
     # The client fetched its first tokens (a consent it never came back for stays False).
     used: bool
-    # It works now: the entity is active and its assignment still gives the role.
+    # It works now: not past its end, the entity active and its assignment still giving the role.
     live: bool
     # Its end passed; it works again when that is moved (:meth:`OAuth.set_end`).
     ended: bool = False
@@ -876,7 +876,8 @@ class OAuth:
                 if r[9] is not None:
                     uris = tuple(str(u) for u in json.loads(str(r[11])))
                     client = Client(str(r[3]), str(r[9]), str(r[10]), uris)
-                live = bool(r[8]) and (
+                past = _past(r[6])
+                live = (bool(r[8]) and not past) and (
                     not r[2] or live_assignment(conn, str(r[2]), str(r[1])) is not None
                 )
                 found.append(
@@ -891,7 +892,7 @@ class OAuth:
                         expires_at=None if str(r[6]) == NO_END else str(r[6]),
                         used=bool(r[7]),
                         live=live,
-                        ended=_past(r[6]),
+                        ended=past,
                     )
                 )
         return found
