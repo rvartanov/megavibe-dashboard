@@ -2503,7 +2503,7 @@
   "removal.stays.open_tasks": "open tasks on its name",
   "removal.stays.pages": "pages it answers for",
   "rights.asleep.count": "Let it count",
-  "rights.asleep.count_named": "Let {name} count",
+  "rights.asleep.count_named": "Let it count: {name}",
   "rights.asleep.count_text": "From now on this counts along with everything else this one has. Where more than one covers the same, the strictest decides.",
   "rights.asleep.counts": "It counts from now on.",
   "rights.asleep.here": "Does not count yet",

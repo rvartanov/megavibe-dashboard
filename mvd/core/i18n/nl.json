@@ -2503,7 +2503,7 @@
   "removal.stays.open_tasks": "open taken op zijn naam",
   "removal.stays.pages": "pagina's waar hij voor instaat",
   "rights.asleep.count": "Laat meetellen",
-  "rights.asleep.count_named": "Laat {name} meetellen",
+  "rights.asleep.count_named": "Laat meetellen: {name}",
   "rights.asleep.count_text": "Vanaf nu telt dit samen met al het andere dat deze heeft. Waar er meer over hetzelfde gaan, geldt de strengste.",
   "rights.asleep.counts": "Het telt vanaf nu mee.",
   "rights.asleep.here": "Telt nog niet",
