@@ -3,10 +3,11 @@
 import { esc } from "/static/ds/js/nav.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import {
-  API, NAME_PATTERN, agentsOrigin, bindOnce, changer, confirmPart, credentialEntry, errorText, keepOnce, onceBoxes, onEach,
+  API, agentsOrigin, bindOnce, changer, confirmPart, credentialEntry, errorText, keepOnce, onceBoxes, onEach,
   bindDisplayName, displayNamePart, optional, quietIcon, recentPart, rights, seenText, send, technicalName, wakeErrorText,
 } from "/static/access.js";
 import { agentShown, roleShown } from "/static/actor.js";
+import { chosenRoles, nameField, rolesField } from "/static/connect.js";
 import { mayPart } from "/static/may.js";
 import { readerPart } from "/static/vault_reader.js";
 
@@ -48,11 +49,8 @@ export async function showConnect(ctx) {
       <button class="ds-btn" type="button" data-copy>${esc(t("access.copy"))}</button></section>
     <details class="mvd-mon-more"${wanted ? " open" : ""}><summary>${esc(t("agents.key.title"))}</summary>
     ${roles.length ? `<form class="mvd-route-form" data-connect>
-      <label class="ds-field"><span class="ds-label">${esc(t("agents.key.name"))}</span>
-      <input class="ds-input" name="name" required maxlength="48" pattern="${NAME_PATTERN}" autocomplete="off" autocapitalize="none" spellcheck="false"><span class="ds-hint">${esc(t("agents.key.name_hint"))}</span></label>
-      <label class="ds-field"><span class="ds-label">${esc(t("agents.key.role"))}</span>
-      <select class="ds-select" name="role" required><option value="">${esc(t("agents.key.role_choose"))}</option>${roles.map((r) => `<option value="${esc(r.id)}"${r.risky ? " data-risky" : ""}${r.id === wanted ? " selected" : ""}>${esc(roleShown(r.name))}</option>`).join("")}</select>
-      <span class="ds-hint">${esc(t("agents.key.role_hint"))}</span></label>
+      ${nameField(t)}
+      ${rolesField(t, roles, wanted)}
       <fieldset class="ds-field mvd-choice"><legend class="ds-label">${esc(t("who.sort"))}</legend>
       ${["ai", "program"].map((s) => `<label class="ds-check"><input type="radio" name="sort" value="${s}" required> ${esc(t(`who.sort.${s}`))}</label>`).join("")}</fieldset>
       <fieldset class="ds-field mvd-choice"><legend class="ds-label">${esc(t("agents.key.via"))}</legend>
@@ -61,10 +59,12 @@ export async function showConnect(ctx) {
       <span class="ds-hint" data-address hidden>${esc(t("agents.key.via_url_hint"))}</span></fieldset>
       <label class="ds-field"><span class="ds-label">${esc(t("agents.key.days"))}</span>
       <input class="ds-input" name="days" type="number" min="1" max="365" value="90" required></label>
+      <p id="connect-status" role="status"></p>
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("agents.key.submit"))}</button></div></form>`
     : `<p>${esc(t("agents.key.no_roles"))} <a href="#/roles">${esc(t("roles.title"))}</a></p>`}</details>`;
   bindOnce(ctx, main);
-  const say = (text) => { document.getElementById("agents-status").textContent = text; };
+  // Right above the button: on a phone the top of this page is far out of sight.
+  const say = (text) => { document.getElementById("connect-status").textContent = text; };
   const fail = (error) => (error.signin ? ctx.signin() : say(errorText(ctx, error)));
   // A secret address: no role with risky rights, and shorter unless somebody says otherwise.
   const form = main.querySelector("form[data-connect]");
@@ -72,8 +72,10 @@ export async function showConnect(ctx) {
     way.addEventListener("change", () => {
       const secret = way.value === "url";
       form.querySelector("[data-address]").hidden = !secret;
-      for (const option of form.querySelectorAll("option[data-risky]")) option.disabled = secret;
-      if (secret && form.role.selectedOptions[0]?.disabled) form.role.value = "";
+      for (const role of form.querySelectorAll("input[data-risky]")) {
+        role.disabled = secret;
+        if (secret) role.checked = false;
+      }
       if (form.days.value === (secret ? "90" : "30")) form.days.value = secret ? "30" : "90";
     });
   }
@@ -82,10 +84,12 @@ export async function showConnect(ctx) {
     const button = event.target.querySelector("button[type=submit]");
     const data = new FormData(event.target);
     const name = data.get("name").trim();
+    const { role: first, also, wrong } = chosenRoles(t, data);
+    if (wrong) return say(wrong);
     button.disabled = true;
     try {
-      const answer = await send(ctx, `${API}/estate/roles/${encodeURIComponent(data.get("role"))}/connections`, "POST", { name, sort: data.get("sort"), via: data.get("via"), days: Number(data.get("days")) });
-      const role = roles.find((r) => r.id === data.get("role"))?.name || "";
+      const answer = await send(ctx, `${API}/estate/roles/${encodeURIComponent(first)}/connections`, "POST", { name, also, sort: data.get("sort"), via: data.get("via"), days: Number(data.get("days")) });
+      const role = roles.find((r) => r.id === first)?.name || "";
       keepOnce(answer.assignment, credentialEntry(ctx, answer, name, role, me));
       // Without the right to see agents there is no page to go to: show the key here.
       if (may("core.principal.read")) location.hash = `${PAGE}/${answer.principal}`;
