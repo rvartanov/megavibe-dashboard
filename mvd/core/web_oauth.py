@@ -453,7 +453,7 @@ def _connect_with_rights(core: Core, who: Principal, request_id: str, body: OAut
 
     def run() -> tuple[Principal, str, str, str]:
         role = core.roles.create_role(
-            core.roles.free_name(f"{name[:41]}-rights"),
+            core.roles.free_name(f"{name[:38]}-rights"),
             by=who,
             description=f"Rights of the connection {name} (OAuth)",
         )

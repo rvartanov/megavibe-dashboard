@@ -239,3 +239,14 @@ def test_a_name_that_was_double_keeps_working(core: Core, admin: Principal) -> N
     # One of the two gets another name. The old one stays the role's own, also as its alias.
     _rename(core, role, admin, "keeper")
     assert _rename(core, role, admin, "keeper", "wiki").alias == "wiki"
+
+
+def test_what_a_role_was_called_before_is_not_free(core: Core, admin: Principal) -> None:
+    """It may take that name again, and would then be double."""
+    role = core.roles.create_role("wiki", by=admin)
+    _rename(core, role, admin, "keeper")
+    with pytest.raises(NameTakenError):
+        core.identities.add("wiki", Kind.AGENT)
+    with pytest.raises(NameTakenError):
+        core.identities.check_free("wiki")
+    assert _rename(core, role, admin, "wiki").name == "wiki"

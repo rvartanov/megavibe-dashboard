@@ -423,9 +423,11 @@ def same_name(one: str, other: str) -> bool:
 
 
 def role_names(conn: sqlite3.Connection, but: str = "") -> list[str]:
-    """What every role is called: name, alias and display name."""
+    """What every role is called: name, alias and display name, and what it was called before:
+    it may take that name again."""
     rows = conn.execute("SELECT name, alias, display_name FROM role WHERE id <> ?", (but,))
-    return [str(n) for row in rows for n in row if n]
+    past = conn.execute("SELECT name FROM role_past_name WHERE role <> ?", (but,))
+    return [str(n) for row in (*rows, *past) for n in row if n]
 
 
 def new_token() -> str:
