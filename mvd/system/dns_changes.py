@@ -12,8 +12,10 @@ preview). Every other record is shown and left alone. A change is one of:
   removed, so the name never resolves to nothing).
 
 A change is previewed against the zone as the provider has it now, with a ``plan_id`` that
-covers the revision, the change and that zone; apply reads the zone again, refuses when
-anything moved, writes, reads the zone back and records what is really there. A change that
+covers the revision, the change and that zone. Applying it takes the revision first (once, in
+a short store transaction), then asks the provider with no transaction open: it reads the zone
+again, refuses when anything moved, writes and reads the zone back. A second short transaction
+records what is really there. A slow provider so holds up nobody else. A change that
 touches a record resolving for the public (anything but an address record into a private
 range) needs ``system.dns.publish`` as well as ``system.dns.manage``; the web layer decides
 that from ``public`` in the plan.
@@ -21,13 +23,18 @@ that from ``public`` in the plan.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import ipaddress
 import json
+import os
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from mvd.core.paths import ensure_private_file
 from mvd.core.storage import Store, utc_now
 from mvd.system.dns import Record, reach
 from mvd.system.errors import StateError
@@ -39,6 +46,7 @@ NAME = re.compile(
 )
 MAX_CONTENT = 1024
 ACTIONS = ("add", "remove", "replace")
+LOCK_FILE = "dns.lock"
 
 
 class Provider(Protocol):
@@ -57,6 +65,16 @@ class Change:
     zone: str
     record: Record | None = None  # the new record (add, replace)
     old: Record | None = None  # the managed record that goes (remove, replace)
+
+
+@dataclass(frozen=True)
+class Done:
+    """What came of a change at the provider."""
+
+    result: dict[str, Any]  # for the caller
+    unknown: bool  # the provider was asked to write, and the zone could not be read back
+    managed: list[Record]
+    unmanaged: list[Record]
 
 
 def _key(r: Record) -> tuple[str, str, str, int]:
@@ -162,11 +180,11 @@ class DnsChanges:
         return self._plan(change, revision)[0]
 
     def _plan(
-        self, change: Change, revision: int
+        self, change: Change, revision: int, *, claimed: bool = False
     ) -> tuple[dict[str, Any], dict[str, list[Record]]]:
         """The plan for the page or the tool, and its records as they are (a record read
         from the provider keeps its TTL, even one MVD would not choose itself)."""
-        if revision != self.revision():
+        if self.revision() != revision + claimed:  # a claim moved it by one
             raise StateError("dns_revision_changed", "the managed records changed")
         if change.zone not in self._provider.zones():
             raise StateError("dns_unknown_zone", "not a zone of the account")
@@ -233,24 +251,55 @@ class DnsChanges:
             "plan_id": plan_id,
         }, {"add": adds, "remove": removes, "take_over": adopt, "forget": forget}
 
-    def apply(self, change: Change, revision: int, plan_id: str, actor: str) -> dict[str, Any]:
-        """Write the planned change, read the zone back and record what is really there.
+    @contextmanager
+    def lock(self) -> Iterator[None]:
+        """One change at a time, across threads and processes: ``busy`` when another one is
+        going. The provider is slow at times, so nobody waits for it here."""
+        path = ensure_private_file(self._store.path.parent / LOCK_FILE)
+        fd = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | os.O_CLOEXEC)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise StateError("busy") from None
+            yield
+        finally:
+            os.close(fd)  # closing releases the lock, and so does a crash
 
-        Raises ``dns_plan_changed`` when the zone or the managed records moved since the
-        preview. When the read-back does not show the whole change, ``complete`` is false:
-        what did happen is still recorded (so MVD never loses track of a record it made) and
-        the caller reports the failure after the store has committed."""
-        found, parts = self._plan(change, revision)
+    def claim(self, revision: int) -> None:
+        """Take the revision of the preview, before the provider is asked to change anything.
+        It works once: after a crash halfway the same call is refused, and a new preview shows
+        what the provider really has."""
+        with self._store.unit() as conn:
+            if self.revision() != revision:
+                raise StateError("dns_revision_changed", "the managed records changed")
+            conn.execute(
+                "INSERT INTO system_dns_state (id, revision) VALUES (1, ?)"
+                " ON CONFLICT (id) DO UPDATE SET revision = excluded.revision",
+                (revision + 1,),
+            )
+
+    def carry_out(self, change: Change, revision: int, plan_id: str) -> Done:
+        """Write the planned change of a claimed revision and read the zone back. It asks the
+        provider, so never call it inside a store transaction; :meth:`record` keeps the result.
+
+        Raises ``dns_plan_changed`` when the zone moved since the preview: nothing is written
+        then. When the read-back does not show the whole change, ``complete`` is false; when
+        there is no read-back after a write, ``unknown`` is true as well."""
+        found, parts = self._plan(change, revision, claimed=True)
         if found["plan_id"] != plan_id:
             raise StateError("dns_plan_changed", "the zone changed since the preview")
         adds, removes = parts["add"], parts["remove"]
         adopt, forget = parts["take_over"], parts["forget"]
         problem: StateError | None = None
+        asked = False  # whether the provider was asked to write anything
+        unknown = False
         added: list[Record] = []  # what the provider acknowledged
         removed: list[Record] = []
         if adds or removes:
             try:
                 token = self._provider.write_token()
+                asked = True
                 # Add first, then remove, so the name never goes empty; but a CNAME must be
                 # alone on its name, so a removal that clashes with an addition goes first.
                 clash = [
@@ -279,18 +328,40 @@ class DnsChanges:
             # a record it made. A record that is not there after all can be removed later
             # (MVD then only stops managing it).
             problem = problem or exc
+            unknown = asked
             recorded_adds = [*added, *adopt]
             recorded_removes = removed
+        complete = len(recorded_adds) == len(adds) + len(adopt) and len(recorded_removes) == len(
+            removes
+        )
+        return Done(
+            result={
+                "complete": complete and problem is None,
+                "revision": revision + 1,
+                "added": len(adds),
+                "removed": len(removes),
+                "taken_over": len(adopt),
+                "forgotten": len(forget),
+                "public": found["public"],
+            },
+            unknown=unknown,
+            managed=recorded_adds,
+            unmanaged=[*recorded_removes, *forget],
+        )
+
+    def record(self, change: Change, done: Done, actor: str) -> None:
+        """Keep what really happened to the records MVD manages (:meth:`claim` already moved
+        the revision)."""
         now = utc_now()
         with self._store.unit() as conn:
             # Removals first: a replace that changes only the TTL keeps the same row key.
-            for r in [*recorded_removes, *forget]:
+            for r in done.unmanaged:
                 conn.execute(
                     "DELETE FROM system_dns_record"
                     " WHERE zone = ? AND name = ? AND type = ? AND content = ?",
                     (change.zone, r.name, r.type, r.content),
                 )
-            for r in recorded_adds:
+            for r in done.managed:
                 conn.execute(
                     "INSERT INTO system_dns_record"
                     " (zone, name, type, content, ttl, created_at, created_by)"
@@ -298,20 +369,3 @@ class DnsChanges:
                     " ON CONFLICT (zone, name, type, content) DO UPDATE SET ttl = excluded.ttl",
                     (change.zone, r.name, r.type, r.content, r.ttl, now, actor),
                 )
-            conn.execute(
-                "INSERT INTO system_dns_state (id, revision) VALUES (1, ?)"
-                " ON CONFLICT (id) DO UPDATE SET revision = excluded.revision",
-                (revision + 1,),
-            )
-        complete = len(recorded_adds) == len(adds) + len(adopt) and len(recorded_removes) == len(
-            removes
-        )
-        return {
-            "complete": complete and problem is None,
-            "revision": revision + 1,
-            "added": len(adds),
-            "removed": len(removes),
-            "taken_over": len(adopt),
-            "forgotten": len(forget),
-            "public": found["public"],
-        }

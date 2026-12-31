@@ -3271,6 +3271,7 @@
   "system.error.dns_invalid_record": "Dit DNS-record is niet geldig (naam, type, inhoud of TTL).",
   "system.error.dns_not_configured": "Er is geen DNS-provider ingesteld.",
   "system.error.dns_not_managed": "MVD beheert dit record niet en laat het dus met rust.",
+  "system.error.dns_outcome_unknown": "De provider bevestigde de wijziging niet, dus die kan wel of niet gedaan zijn. Lees DNS opnieuw en controleer de zone.",
   "system.error.dns_plan_changed": "De zone is gewijzigd sinds de controle. Controleer opnieuw.",
   "system.error.dns_record_exists": "MVD beheert dit record al.",
   "system.error.dns_record_gone": "Dit record staat niet meer bij de provider. Lees DNS opnieuw.",

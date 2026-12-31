@@ -3271,6 +3271,7 @@
   "system.error.dns_invalid_record": "This DNS record is not valid (name, type, content or TTL).",
   "system.error.dns_not_configured": "No DNS provider is set up.",
   "system.error.dns_not_managed": "MVD does not manage this record, so it leaves it alone.",
+  "system.error.dns_outcome_unknown": "The provider did not confirm the change, so it may or may not be made. Read DNS again and check the zone.",
   "system.error.dns_plan_changed": "The zone changed since the preview. Preview again.",
   "system.error.dns_record_exists": "MVD already manages this record.",
   "system.error.dns_record_gone": "This record is no longer at the provider. Read DNS again.",

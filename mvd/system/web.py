@@ -55,6 +55,7 @@ STATUS = {
     "dns_settings_invalid": 503,
     "dns_unknown_zone": 404,
     "dns_apply_incomplete": 502,
+    "dns_outcome_unknown": 502,
     "dns_not_configured": 409,
 }
 

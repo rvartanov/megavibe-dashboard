@@ -12,7 +12,9 @@ tools below:
   revision (``system.dns.read``).
 - ``dns_change_preview``: what a change does to the zone now, with a ``plan_id``
   (``system.dns.manage``; a public change also needs ``system.dns.publish``).
-- ``dns_change_apply``: the previewed change, written, read back and audited. A public change
+- ``dns_change_apply``: the previewed change, written, read back and audited. The rights, the
+  approval and the revision are settled first in one transaction, then the provider is asked
+  with none open, then the outcome is recorded. A public change
   is recorded under ``system.dns.publish`` with the stricter mode of both actions (a risky
   action: it waits for a person's approval) and must be acknowledged
   (``acknowledge_public``). Audit entries carry counts and the revision, never names or
@@ -131,41 +133,73 @@ def tools(core: Core, errors: Errors, shared: SharedDns) -> list[Tool]:
             reader = shared.get(core)
             flow = _changes(core, reader)
             change, revision = _parsed(args)
-            found = flow.plan(change, revision)
-            action, floor = actions.DNS_MANAGE, Mode.FREE
-            if found["public"]:
-                if args.get("acknowledge_public") is not True:
-                    raise StateError("dns_plan_changed", "acknowledge_public")
-                # One change, one decision: recorded under publish with the stricter mode of
-                # both, so one approval by someone who holds publish covers it.
-                action = actions.DNS_PUBLISH
-                modes = (core.permissions.mode(who, m) for m in (actions.DNS_MANAGE, action))
-                floor = strictest([m for m in modes if m is not None])
-            done = perform(
-                core,
-                who,
-                action,
-                lambda: flow.apply(change, revision, plan_id, who.actor),
-                at_least=floor,
-                detail=(
-                    f"dns revision={revision} add={len(found['add'])}"
-                    f" remove={len(found['remove'])} take-over={len(found['take_over'])}"
-                    f" forget={len(found['forget'])}"
-                ),
-                outcome_detail=lambda r: (
-                    f"revision={r['revision']} complete={r['complete']}".lower()
-                ),
-            )
-            reader.forget()
-            if not done["complete"]:
+            with flow.lock():
+                return _applied(who, args, reader, flow, change, revision, plan_id)
+
+    def _applied(
+        who: Principal,
+        args: Mapping[str, Any],
+        reader: Dns,
+        flow: DnsChanges,
+        change: Change,
+        revision: int,
+        plan_id: str,
+    ) -> dict[str, Any]:
+        found = flow.plan(change, revision)
+        action, floor = actions.DNS_MANAGE, Mode.FREE
+        if found["public"]:
+            if args.get("acknowledge_public") is not True:
+                raise StateError("dns_plan_changed", "acknowledge_public")
+            # One change, one decision: recorded under publish with the stricter mode of
+            # both, so one approval by someone who holds publish covers it.
+            action = actions.DNS_PUBLISH
+            refuse_unless(who, action)
+            modes = (core.permissions.mode(who, m) for m in (actions.DNS_MANAGE, action))
+            floor = strictest([m for m in modes if m is not None])
+        if found["plan_id"] != plan_id:  # before an approval is asked or used for it
+            raise StateError("dns_plan_changed", "the zone changed since the preview")
+        # Step 1, one transaction: the rights, the approval (used up), the revision (taken) and
+        # the audit entry. A crash after this leaves "started" without an outcome.
+        perform(
+            core,
+            who,
+            action,
+            lambda: flow.claim(revision),
+            at_least=floor,
+            detail=(
+                f"dns revision={revision} add={len(found['add'])}"
+                f" remove={len(found['remove'])} take-over={len(found['take_over'])}"
+                f" forget={len(found['forget'])} started"
+            ),
+        )
+        target = f"system dns revision={revision + 1}"
+        try:
+            # Step 2, outside any transaction: the provider, which may take long.
+            done = flow.carry_out(change, revision, plan_id)
+            # Step 3, one transaction: the result with its audit entry. No second check of the
+            # rights: what happened is recorded, also when a right was withdrawn meanwhile.
+            with core.store.unit():
+                flow.record(change, done, who.actor)
+                complete = done.result["complete"]
                 core.audit.append(
                     who.actor,
                     action,
-                    f"system dns revision={done['revision']} incomplete",
-                    "failed",
+                    f"{target} complete={complete}".lower() + (" unknown" if done.unknown else ""),
+                    "ok" if complete else "failed",
                 )
-                raise StateError("dns_apply_incomplete")
-            return done
+        except StateError as exc:  # before anything was written
+            core.audit.append(who.actor, action, f"{target} {exc.code}", "failed")
+            raise
+        except Exception:
+            core.audit.append(who.actor, action, f"{target} unknown", "failed")
+            raise
+        finally:
+            reader.forget()
+        if done.unknown:
+            raise StateError("dns_outcome_unknown")
+        if not done.result["complete"]:
+            raise StateError("dns_apply_incomplete")
+        return done.result
 
     return [
         Tool(

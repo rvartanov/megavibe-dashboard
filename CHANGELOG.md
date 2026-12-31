@@ -17,6 +17,8 @@
 - Een verzoek op het oude adres van de hub, of een moment voor "Gezien", waar MVD niets mee kan, krijgt een duidelijke weigering in plaats van een serverfout.
 - Waking an agent and sending a push message have a fixed time limit, however slowly the other side answers. A paused agent is not woken; what waits for it goes when it is on again. A webhook address that is not valid gets a clear refusal.
 - Een agent wekken en een pushbericht sturen hebben een vaste tijdslimiet, hoe traag de andere kant ook antwoordt. Een gepauzeerde agent wordt niet gewekt; wat op hem wacht, gaat weg als hij weer aanstaat. Een ongeldig webhookadres krijgt een duidelijke weigering.
+- MVD keeps answering everybody while the DNS provider is slow with a change. A change is never made twice, and when the provider does not confirm it, MVD says that the outcome is unknown.
+- MVD blijft iedereen antwoorden terwijl de DNS-provider traag is met een wijziging. Een wijziging wordt nooit dubbel gedaan, en bevestigt de provider haar niet, dan zegt MVD dat de uitkomst onbekend is.
 - MVD keeps answering everybody while Caddy or Tailscale is slow with the preview of a route. When a start of MVD fails late, no Caddy stays behind with the routes open.
 - MVD blijft iedereen antwoorden terwijl Caddy of Tailscale traag is met het voorbeeld van een route. Mislukt het starten van MVD op het laatst, dan blijft er geen Caddy achter met de routes open.
 - Every agent stands by itself: "Connection of" is gone (ADR 0028 decision 10). Each has its own tasks and is paused or removed alone; an open task stays with the one it was given to. No right changes. The API call `connection-of`, the field `agent` when connecting and the command `mvd operator connection` are gone too.

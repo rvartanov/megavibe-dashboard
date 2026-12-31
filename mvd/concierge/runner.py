@@ -315,6 +315,7 @@ ADDRESS = re.compile(r"(?i)://|\bwww\.|\w\.[a-z]{2,}(:\d+)?/")
 # Refusals of a change that was made, or partly: the person is told to look.
 HALFWAY = (
     "dns_apply_incomplete",
+    "dns_outcome_unknown",
     "its result cannot be shown now",
     "reconcile_required",
     "restore_failed",
