@@ -5,6 +5,7 @@ the tests are rewritten from the hub's handbook tests."""
 from __future__ import annotations
 
 import sqlite3
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ from mvd.app import build_core, create_app
 from mvd.core.context import Core
 from mvd.core.identity import Kind
 from mvd.core.permissions import Mode
-from mvd.docs.pages import Conflict, PageError, PageNotFound, Pages, title_of
+from mvd.docs.pages import MAX_BODY, Conflict, PageError, PageNotFound, Pages, title_of
 from mvd.docs.privacy import findings
 
 ORIGIN = "https://mvd.example.test"
@@ -146,6 +147,34 @@ def test_private_data_is_refused() -> None:
     # An allowed example domain counts at a label boundary only.
     assert findings("mail ops" + "@" + "notexample.com")
     assert findings("mail ops" + "@" + "mail.example.com") == []
+    # A name before the sign, not only signs; and an address right behind another one.
+    assert findings("run --" + "@" + "scope.name") == []
+    assert findings("mail ops@example.com.b" + "@" + "private-mail.test")
+    assert findings("at BOX.TAIL0000" + ".TS" + ".NET")
+
+
+@pytest.mark.parametrize(
+    "piece", ["a-", "a.", "a", " ", ".", "@", "a@", "a@a.", "# ", "#", "1.", "a:", "\n#", ".ts.net"]
+)
+def test_a_long_text_takes_a_time_that_grows_with_its_length_only(piece: str) -> None:
+    for start in ("", "# a"):
+        text = start + piece * (MAX_BODY // len(piece) - 2) + "!"
+        begun = time.perf_counter()
+        findings(text)
+        title_of("a/page", text)
+        assert time.perf_counter() - begun < 2  # in the old way: minutes to hours
+
+
+def test_the_title_is_the_first_heading() -> None:
+    for body, title in (
+        ("# Plain", "Plain"),
+        ("text\n#\t Closed  ##  \nmore", "Closed"),
+        ("## Second\n# First # of all #", "First # of all"),
+        ("# #", "#"),
+        ("#\u00a0Pasted", "Pasted"),
+        ("#none\n# ", "page"),
+    ):
+        assert title_of("a/page", body) == title
 
 
 def test_the_text_is_checked_before_it_is_kept(core: Core) -> None:

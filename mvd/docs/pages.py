@@ -39,7 +39,7 @@ SEARCH_LIMIT = 50
 SNIPPET = 60  # characters on each side of the first hit
 
 PATH = re.compile(r"[a-z0-9][a-z0-9-]*(?:/[a-z0-9][a-z0-9-]*){0,5}")
-_HEADING = re.compile(r"^#\s+(.+?)\s*#*\s*$", re.MULTILINE)
+_HEADING = re.compile(r"^#[^\S\n]+(\S.*)$", re.MULTILINE)  # what stands behind it: title_of
 
 
 class PageError(ValueError):
@@ -147,7 +147,10 @@ def clean(text: object, limit: int, field: str) -> str:
 def title_of(path: str, body: str) -> str:
     """The first ``# heading`` of the body, otherwise the last part of the path."""
     match = _HEADING.search(body)
-    return (match.group(1) if match else path.rsplit("/", 1)[-1])[:MAX_TITLE]
+    # The signs that may close a heading go off by hand: a pattern for them tries every way to
+    # divide the spaces of a long line, which takes the server hours.
+    found = match.group(1).rstrip() if match else path.rsplit("/", 1)[-1]
+    return (found.rstrip("#").rstrip() or found)[:MAX_TITLE]
 
 
 def diff_text(old: str, new: str, old_name: str, new_name: str) -> str:
