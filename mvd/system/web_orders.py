@@ -18,11 +18,11 @@ import asyncio
 import base64
 import binascii
 import time
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import timedelta
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypeVar
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi import Path as PathParam
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, ValidationError
@@ -50,10 +50,16 @@ DIGEST = "^[0-9a-f]{64}$"
 SMALL_NAME = "^[a-z][a-z0-9_-]{0,62}$"
 MAX_OUTPUT = 256 * 1024
 MAX_RESULT_BYTES = 400 * 1024
+# The courier takes 1 MiB from the runner, and the piece of 64 KiB it was reading.
+MAX_ACCESS_BYTES = 1100 * 1024
+MAX_JOURNAL_BYTES = 128 * 1024  # 5000 numbers of 16 digits
 AGENT_WAIT = 25
 RESULT_WAIT = 50
 LOOK_EVERY = 1.0
 JOURNAL_AGE = 2 * 3600  # seconds; the machine makes the list every five minutes
+
+
+Shape = TypeVar("Shape", bound=BaseModel)
 
 
 class Strict(BaseModel):
@@ -125,14 +131,30 @@ def _invalid() -> HTTPException:
     )
 
 
-async def _body(request: Request) -> bytes:
+async def _body(request: Request, limit: int = MAX_RESULT_BYTES) -> bytes:
     """The body, read no further than the limit."""
     raw = bytearray()
     async for chunk in request.stream():
         raw += chunk
-        if len(raw) > MAX_RESULT_BYTES:
+        if len(raw) > limit:
             raise _invalid()
     return bytes(raw)
+
+
+def _report(shape: type[Shape], limit: int) -> Callable[[Request], Awaitable[Shape]]:
+    """The body as ``shape``, read no further than the limit."""
+
+    async def read(request: Request) -> Shape:
+        try:
+            return shape.model_validate_json(await _body(request, limit))
+        except ValueError:
+            raise _invalid() from None
+
+    return read
+
+
+AccessBody = Annotated[AccessReport, Depends(_report(AccessReport, MAX_ACCESS_BYTES))]
+JournalBody = Annotated[JournalReport, Depends(_report(JournalReport, MAX_JOURNAL_BYTES))]
 
 
 def give(core: Core, held: Orders, who: Principal, name: str, body: NewOrder) -> dict[str, Any]:
@@ -331,7 +353,7 @@ def routes(api: APIRouter, core: Core, errors: Any, orders: Orders | None = None
     # -- the agent ------------------------------------------------------------------------
 
     @api.post("/agent/access")
-    def report_access(body: AccessReport, who: CallerDep) -> dict[str, bool]:
+    def report_access(who: CallerDep, body: AccessBody) -> dict[str, bool]:
         name = own_machine(who)
         found = None if body.access is None else body.access.model_dump(exclude_none=True)
         with errors():
@@ -355,7 +377,7 @@ def routes(api: APIRouter, core: Core, errors: Any, orders: Orders | None = None
             )
 
     @api.post("/agent/journal")
-    def journal(body: JournalReport, who: CallerDep) -> dict[str, int]:
+    def journal(who: CallerDep, body: JournalBody) -> dict[str, int]:
         """The orders that ran, by the machine's own journal, compared with the log here."""
         name = own_machine(who)
         if not body.since <= body.until <= body.now or body.now - body.until > JOURNAL_AGE:

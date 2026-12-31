@@ -141,7 +141,7 @@ class Sessions:
         ):
             raise RouteError("machine_command_invalid")
         found = self.own(who, session)
-        if who.via or who.standing:
+        if who.via or who.standing or who.within is not None:
             raise StateError("order_role_only")
         access = self._orders.runner_access(found["machine"])
         with self._store.unit() as conn:

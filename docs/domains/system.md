@@ -421,6 +421,9 @@ reports, the desired routes per machine and the agent's apply step are in.
   principal holds `system.agent.poll` and `system.agent.report`, scoped to `machine:<name>`,
   and nothing else; the token itself is restricted to those two actions on that machine. A wrong, used or expired code and an unknown machine all get the same
   401. Enrolling with a new code revokes the agent's earlier tokens.
+- **Size.** MVD reads what an agent sends no further than its limit and answers 400 (`report_invalid`)
+  above it: 4 KiB for enrolling and for the result of applying routes, 1100 KiB for what a machine
+  allows (`/agent/access`), 128 KiB for the journal, 400 KiB for the result of an order, 256 KiB for the rest.
 - **Polling and reporting.** `GET /agent/desired` is the agent's sign of life and answers the
   machine's desired revision, its routes and the exact import file to write. `POST /agent/report` keeps what the
   machine serves: the sites of its Caddy, listening ports, certificates with issuer and validity,
