@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from mvd.app import build_core, create_app
 from mvd.concierge import own
 from mvd.core.context import Core
-from mvd.core.identity import Kind, Principal
+from mvd.core.identity import Kind, Principal, Sort
 from mvd.core.oauth import digest
 from mvd.core.permissions import Mode
 from mvd.core.sessions import COOKIE, SessionError
@@ -775,3 +775,59 @@ def test_a_display_name_is_set_in_a_strong_sign_in(core: Core, client: TestClien
         ).status_code
         == 404
     )
+
+
+def test_ai_or_program_is_said_by_a_person_and_changes_no_right(
+    core: Core, client: TestClient
+) -> None:
+    admin = _admin(core, risky=(*RISKY, "core.principal.manage"))
+    role = core.roles.create_role("keeps-the-wiki", by=admin)
+    core.identities.add("machine.server-a", Kind.AGENT)
+    script = core.identities.add("script-a", Kind.AGENT, sort=Sort.PROGRAM)
+    _strong(core, client, admin)
+    url = f"/api/core/estate/roles/{role.id}/connections"
+    ids = {
+        name: client.post(url, json={"name": name, **more}, headers=ORIGIN).json()["principal"]
+        for name, more in {"agent-a": {}, "agent-b": {"sort": "ai"}}.items()
+    }
+    wrong = client.post(url, json={"name": "agent-c", "sort": "robot"}, headers=ORIGIN)
+    assert wrong.status_code == 422
+
+    def listed() -> dict[str, str | None]:
+        rows = client.get("/api/core/principals").json()
+        for row in rows:  # the page of one says the same
+            alone = client.get(f"/api/core/principals/{row['id']}").json()
+            assert alone["sort"] == row["sort"]
+        return {row["name"]: row["sort"] for row in rows}
+
+    assert listed() == {
+        "admin": "person",
+        "agent-a": None,
+        "agent-b": "ai",
+        "machine.server-a": "machine",
+        "script-a": "program",
+    }
+    agent = core.identities.get(ids["agent-a"])
+    assert agent is not None
+    before = core.permissions.effective_grants(agent)
+    at = f"/api/core/principals/{agent.id}/sort"
+    said = client.put(at, json={"sort": "ai"}, headers=ORIGIN)
+    assert (said.status_code, said.json()["sort"]) == (200, "ai")
+    assert client.put(at, json={"sort": "program"}, headers=ORIGIN).json()["sort"] == "program"
+    assert core.permissions.effective_grants(agent) == before
+    machine = core.identities.by_name("machine.server-a")
+    assert machine is not None
+    for never in (machine.id, admin.id):
+        there = f"/api/core/principals/{never}/sort"
+        assert client.put(there, json={"sort": "ai"}, headers=ORIGIN).status_code == 400
+    # Not with a key, whatever it may do.
+    client.cookies.clear()
+    core.permissions.grant(script, by=admin, bootstrap=True, pattern="core.principal.manage")
+    assert client.put(at, json={"sort": "ai"}, headers=_bearer(core, script)).status_code == 403
+
+
+def test_an_app_that_signs_in_is_an_ai(core: Core) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("keeps-the-wiki", by=admin)
+    app, _, _ = core.roles.connect(role.id, "app-a", by=admin, days=1, via=None)
+    assert core.identities.sorts() == {app.id: Sort.AI}

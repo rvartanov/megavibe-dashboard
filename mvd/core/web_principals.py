@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 from mvd.core import removal
 from mvd.core.context import Core
-from mvd.core.identity import IdentityError, Kind, Principal
+from mvd.core.identity import MACHINE, IdentityError, Kind, Principal, Sort
 from mvd.core.may import overview, reach
 from mvd.core.permissions import SCOPE, Mode
 from mvd.core.sessions import LINK_MINUTES, SessionError
@@ -49,6 +49,19 @@ def _works_as(core: Core, p: Principal) -> bool:
     return removal.works_in(core, p.id) is not None
 
 
+def _sort(core: Core, p: Principal, said: Sort | None, app: bool) -> str | None:
+    """Where somebody stands on the page (ADR 0028 decision 1): person, machine, ai or program.
+    None: nobody said yet whether this is an AI or a program. An app that signs in through MCP,
+    and who MVD itself works as, is an AI."""
+    if p.kind is Kind.PERSON:
+        return "person"
+    if p.name.startswith(MACHINE):
+        return "machine"
+    if said is not None:
+        return said.value
+    return Sort.AI.value if app or _works_as(core, p) else None
+
+
 def _view(
     core: Core,
     who: Principal,
@@ -56,6 +69,7 @@ def _view(
     times: dict[str, tuple[str, str | None]],
     connected: dict[str, str],
     shown: dict[str, str],
+    sort: str | None,
 ) -> dict[str, Any]:
     created, seen = times.get(p.id, (None, None))
     return {
@@ -80,7 +94,12 @@ def _view(
         "connection_of": connected.get(p.id),
         # What people read instead of the name (decision 20).
         "display_name": shown.get(p.id),
+        "sort": sort,
     }
+
+
+class SortOf(BaseModel):
+    sort: Sort
 
 
 class ConnectionOf(BaseModel):
@@ -110,7 +129,8 @@ def routes(api: APIRouter, core: Core) -> None:
 
     def one(who: Principal, p: Principal) -> dict[str, Any]:
         names = core.identities
-        return _view(core, who, p, names.times(), names.connected(), names.display_names())
+        sort = _sort(core, p, names.sorts().get(p.id), bool(core.oauth.connections(p.id)))
+        return _view(core, who, p, names.times(), names.connected(), names.display_names(), sort)
 
     @api.get("/display-names")
     def display_names(who: CallerDep) -> dict[str, dict[str, str]]:
@@ -154,9 +174,20 @@ def routes(api: APIRouter, core: Core) -> None:
             connected = core.identities.connected()
             shown = core.identities.display_names()
             tokens = core.identities.token_kinds()
-            clients = {c.principal for c in core.oauth.connections() if c.live}
+            sorts = core.identities.sorts()
+            apps = core.oauth.connections()
+            app_of = {c.principal for c in apps}
+            clients = {c.principal for c in apps if c.live}
             return [
-                _view(core, who, p, times, connected, shown)
+                _view(
+                    core,
+                    who,
+                    p,
+                    times,
+                    connected,
+                    shown,
+                    _sort(core, p, sorts.get(p.id), p.id in app_of),
+                )
                 | (
                     # How an agent connects: with a person's own sign-in, a key, a secret URL,
                     # or not at all, because MVD itself works as this one.
@@ -221,6 +252,25 @@ def routes(api: APIRouter, core: Core) -> None:
             return found
 
         return perform(core, who, READ, run)
+
+    @api.put("/principals/{principal_id}/sort")
+    def sort_of(
+        principal_id: str, body: SortOf, who: BrowserDep, request: Request
+    ) -> dict[str, Any]:
+        """Say whether this is an AI or a program. It changes where it stands on the page, never
+        what it may do."""
+        scope = f"principal:{principal_id}"
+        person_strong(request, who, MANAGE, scope)
+
+        def run() -> dict[str, Any]:
+            target = target_of(principal_id)
+            try:
+                core.identities.set_sort(target.id, body.sort)
+            except IdentityError as exc:
+                raise bad_request(exc) from None
+            return one(who, target)
+
+        return perform(core, who, MANAGE, run, scope=scope, detail=f"sort={body.sort.value}")
 
     @api.put("/principals/{principal_id}/connection-of")
     def connection_of(

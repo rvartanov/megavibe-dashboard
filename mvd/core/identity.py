@@ -257,6 +257,15 @@ SCHEMA = Schema(
                     BEGIN SELECT RAISE(ABORT, 'a removed agent joins no group'); END""",
             ),
         ),
+        Migration(
+            11,
+            "AI or program",
+            (
+                # What an agent is (ADR 0028 decision 1): where it stands on the page. It gives no
+                # right. NULL: nobody said it yet.
+                "ALTER TABLE principal ADD COLUMN sort TEXT CHECK (sort IN ('ai', 'program'))",
+            ),
+        ),
     ),
 )
 
@@ -269,6 +278,13 @@ MACHINE = "machine."
 class Kind(StrEnum):
     PERSON = "person"
     AGENT = "agent"
+
+
+class Sort(StrEnum):
+    """What a :attr:`Kind.AGENT` is. A machine is told by its name."""
+
+    AI = "ai"
+    PROGRAM = "program"
 
 
 @dataclass(frozen=True)
@@ -492,7 +508,14 @@ class Identities:
             raise ValueError("the store was opened without the identity schema")
         self._store = store
 
-    def add(self, name: str, kind: Kind, *, created_by: str | None = None) -> Principal:
+    def add(
+        self,
+        name: str,
+        kind: Kind,
+        *,
+        created_by: str | None = None,
+        sort: Sort | None = None,
+    ) -> Principal:
         """A new principal. ``created_by`` is the id of the principal who made it."""
         if not NAME.fullmatch(name):
             raise IdentityError(f"invalid name: {name!r}")
@@ -506,9 +529,9 @@ class Identities:
                 if any(same_name(name, other) for other in shown):
                     raise NameTakenError(name)
                 conn.execute(
-                    "INSERT INTO principal (id, name, kind, created_at, created_by)"
-                    " VALUES (?, ?, ?, ?, ?)",
-                    (principal.id, name, kind.value, utc_now(), created_by),
+                    "INSERT INTO principal (id, name, kind, created_at, created_by, sort)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (principal.id, name, kind.value, utc_now(), created_by, sort),
                 )
         except sqlite3.IntegrityError:
             raise NameTakenError(name) from None
@@ -597,6 +620,23 @@ class Identities:
                 "UPDATE principal SET display_name = ? WHERE id = ?", (shown, principal_id)
             )
         return shown
+
+    # -- AI or program (ADR 0028 decision 1) --------------------------------
+
+    def sorts(self) -> dict[str, Sort]:
+        """``{principal id: AI or program}`` of the agents of whom somebody said it."""
+        with self._store.reading() as conn:
+            rows = conn.execute("SELECT id, sort FROM principal WHERE sort IS NOT NULL").fetchall()
+        return {str(r[0]): Sort(str(r[1])) for r in rows}
+
+    def set_sort(self, principal_id: str, sort: Sort) -> None:
+        """Say that an agent is an AI or a program. No right changes; a person and a machine
+        never change sort."""
+        with self._store.unit() as conn:
+            one = self.present(principal_id)
+            if one is None or one.kind is not Kind.AGENT or one.name.startswith(MACHINE):
+                raise IdentityError("only an AI or a program changes sort")
+            conn.execute("UPDATE principal SET sort = ? WHERE id = ?", (sort.value, principal_id))
 
     # -- connections of an agent (ADR 0003 decision 19) --------------------
 

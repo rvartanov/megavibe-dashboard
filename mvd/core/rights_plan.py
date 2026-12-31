@@ -16,7 +16,7 @@ from typing import Any
 
 from mvd.core import rights_list
 from mvd.core.actions import ActionRegistry, Risk
-from mvd.core.identity import MACHINE, Identities, Kind, Principal, same_name
+from mvd.core.identity import MACHINE, Identities, Kind, Principal, Sort, same_name
 from mvd.core.oauth import OAuth
 from mvd.core.permissions import Answer, Grant, Holder, HolderGrant, Mode, Permissions
 from mvd.core.proposals import CONCIERGE
@@ -54,6 +54,7 @@ class _All:
     rights: dict[str, dict[str, rights_list.Places]]
     names: dict[str, str]  # of everybody, also who is off or removed
     ends: dict[str, str]  # way in -> when its key ends
+    sorts: dict[str, Sort]  # of who was said to be an AI or a program
 
 
 def everything(
@@ -88,6 +89,7 @@ def everything(
         rights,
         {p.id: p.name for p in identities.all(removed=True)},
         {str(k): str(v or "") for k, v in ends.items()},
+        identities.sorts(),
     )
     found = [
         *_sorts(all_),
@@ -151,6 +153,8 @@ def _sorts(all_: _All) -> Iterator[Item]:
         kinds = {way[1] for way in _keys(all_, who)}
         if who.name.startswith(MACHINE):
             yield Item(3, "sort_machine", who.name)
+        elif who.id in all_.sorts:
+            continue  # done
         elif "app" in kinds:
             yield Item(3, "sort_ai", who.name)
         elif kinds:
@@ -244,26 +248,14 @@ def _double(all_: _All) -> Iterator[Item]:
 
 
 def _decides(all_: _All) -> Iterator[Item]:
-    """Decision 10: an AI approves no risky action any more. Only in the Concierge's role can one
-    approve at all; the right to decide does nothing for another AI."""
+    """Decision 10: the right to decide on what another one asked does nothing today for who is
+    not a person or the Concierge. It would count once it is a right by itself."""
     for who in all_.everyone:
-        if who.kind is Kind.PERSON:
-            continue
         ways = all_.ways.get(who.id, [])
-        # It decides by that role alone, whatever other roles it has.
-        concierge = [way for way in ways if way[1] == "role" and way[3].role == CONCIERGE]
-        free = {
-            action.name
-            for way in concierge
-            for action in all_.actions
-            if action.risk is Risk.RISKY and action.proposable
-            if set(all_.rights[way[0]].get(action.name, {}).values())
-            & {Mode.FREE.value, Mode.REPORT.value}
-        }
-        if free:
-            lines = tuple({"action": name} for name in sorted(free))
-            yield Item(3, "decides", who.name, {"count": len(lines)}, lines)
-        elif not concierge and any(a in all_.rights[way[0]] for way in ways for a in DECIDES):
+        concierge = any(way[1] == "role" and way[3].role == CONCIERGE for way in ways)
+        if who.kind is Kind.PERSON or concierge:
+            continue
+        if any(a in all_.rights[way[0]] for way in ways for a in DECIDES):
             yield Item(3, "decides_nothing", who.name)
 
 

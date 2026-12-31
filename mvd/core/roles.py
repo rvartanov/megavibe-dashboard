@@ -36,6 +36,7 @@ from mvd.core.identity import (
     Kind,
     NameTakenError,
     Principal,
+    Sort,
     clean_display_name,
     direct_roles,
     live_assignment,
@@ -548,6 +549,7 @@ class Roles:
         days: int,
         via: str | None = "bearer",
         agent: str | None = None,
+        sort: Sort | None = None,
     ) -> tuple[Principal, Assignment, str | None]:
         """Connect an AI service as a role (ADR 0003 decision 9): a new agent entity, its
         assignment of the role and one credential for it, in one step.
@@ -560,6 +562,7 @@ class Roles:
         ``via=None`` no token is made: an OAuth grant is the credential (:mod:`mvd.core.oauth`).
         ``agent`` is the id of the agent this is one more connection of (decision 19): tasks
         for that agent then reach this one too, so the person must be able to manage it.
+        ``sort``: whether it is an AI or a program; an app that signs in is an AI.
         """
         role = self.role(role_id)
         if role is None:
@@ -581,7 +584,12 @@ class Roles:
             raise RoleError("you cannot add a connection to that agent")
         with self._store.unit() as conn:
             try:
-                entity = self._identities.add(name, Kind.AGENT, created_by=by.id)
+                entity = self._identities.add(
+                    name,
+                    Kind.AGENT,
+                    created_by=by.id,
+                    sort=Sort.AI if via is None else sort,
+                )
                 if agent is not None:
                     self._identities.set_connection_of(entity.id, agent)
             except NameTakenError as exc:

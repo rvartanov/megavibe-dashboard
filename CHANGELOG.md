@@ -5,6 +5,8 @@
 - Een voorstel dat op een mens wacht, wordt gemeld aan wie het kan goedkeuren, per mail en push zoals gekozen voor goedkeuringen: een riskant voorstel meteen, een ander als de Concierge het doorgeeft of als geen AI in die rol binnen kan. Tot nu toe stond het alleen op de pagina.
 - MVD keeps answering everybody while Caddy or Tailscale is slow with the preview of a route. When a start of MVD fails late, no Caddy stays behind with the routes open.
 - MVD blijft iedereen antwoorden terwijl Caddy of Tailscale traag is met het voorbeeld van een route. Mislukt het starten van MVD op het laatst, dan blijft er geen Caddy achter met de routes open.
+- Who shows AIs and programs apart. Connecting with a key asks which of the two it is, and its page can change it; no right changes (ADR 0028 decision 1).
+- Wie toont AI's en programma's apart. Bij koppelen met een sleutel kies je welke van de twee het is, en op de pagina kan dat later anders; er verandert geen recht (ADR 0028 besluit 1).
 - An AI, also as the Concierge, no longer approves a risky action that somebody proposed: that goes to a person (ADR 0028). It can still pass it on, reject it or answer with another way.
 - Een AI, ook als Concierge, keurt een voorgestelde riskante handeling niet meer goed: die gaat naar een mens (ADR 0028). Doorgeven, afwijzen of een andere weg noemen kan nog wel.
 - Cases put themselves right when MVD missed that something began or ended: a check that failed or recovered, a machine whose changes are paused, new services and errors, and orders that differ from the machine's journal. A certificate for a name in other letters (such as ü) gets a case too.

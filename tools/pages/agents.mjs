@@ -17,7 +17,7 @@ try {
   await page.goto(`${base}/#/agents`);
   await page.getByRole("heading", { name: "Who", exact: true, level: 1 }).waitFor();
   assert.equal(new URL(page.url()).hash, "#/who");
-  for (const heading of ["People", "AIs and programs", "Machines"]) await page.getByRole("heading", { name: heading, exact: true }).waitFor();
+  for (const heading of ["People", "AIs", "Machines"]) await page.getByRole("heading", { name: heading, exact: true }).waitFor();
   await page.goto(`${base}/#/people`);
   await page.waitForURL(/#\/who$/);
   // One fresh drawing: the one of the old address may still be on its way.

@@ -35,6 +35,7 @@ import errno
 import os
 import sys
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -103,6 +104,24 @@ def add_parsers(commands: Any, t: Callable[[str], str]) -> None:
     connection.add_argument("--agent", required=True, help=t("cli.help.operator_connection_agent"))
     connection.add_argument("--of", required=True, help=t("cli.help.operator_connection_of"))
     connection.set_defaults(func=_connection)
+
+    sort = sub.add_parser("sort", help=t("cli.help.operator_sort"))
+    common(sort)
+    sort.add_argument(
+        "--agent",
+        action="append",
+        required=True,
+        metavar="NAME",
+        help=t("cli.help.operator_sort_agent"),
+    )
+    sort.add_argument(
+        "--as",
+        dest="sort",
+        required=True,
+        choices=("ai", "program"),
+        help=t("cli.help.operator_sort_as"),
+    )
+    sort.set_defaults(func=_sort)
 
     remove = sub.add_parser("remove", help=t("cli.help.operator_remove"))
     common(remove)
@@ -411,22 +430,49 @@ def _role(args: argparse.Namespace, lang: str) -> int:
     return _run(args, lang, step)
 
 
+def _agent(core: Any, name: str, lang: str) -> Any:
+    """An agent that is there, by name."""
+    from mvd.core.identity import Kind
+
+    found = core.identities.by_name(name)
+    if found is None or found.kind is not Kind.AGENT or not core.identities.present(found.id):
+        raise Refused(i18n.translate("cli.operator.no_agent", lang, name=name))
+    return found
+
+
+def _sort(args: argparse.Namespace, lang: str) -> int:
+    def step(core: Any, admin: Any) -> str:
+        from mvd.core.identity import MACHINE, IdentityError, Sort
+
+        # All of them are looked at first: one that is not there or is a machine stops the others.
+        agents = [_agent(core, name, lang) for name in dict.fromkeys(args.agent)]
+        for one in agents:
+            if one.name.startswith(MACHINE):
+                raise Refused(i18n.translate("cli.operator.sort_agent_only", lang, name=one.name))
+        for one in agents:
+            try:
+                _perform(
+                    core,
+                    admin,
+                    lang,
+                    "core.principal.manage",
+                    partial(core.identities.set_sort, one.id, Sort(args.sort)),
+                    scope=f"principal:{one.id}",
+                    detail=f"sort={args.sort} {VIA}",
+                )
+            except IdentityError as exc:
+                raise Refused(str(exc)) from None
+        return "\n".join(
+            i18n.translate("cli.operator.linked", lang, name=one.name) for one in agents
+        )
+
+    return _run(args, lang, step)
+
+
 def _connection(args: argparse.Namespace, lang: str) -> int:
     def step(core: Any, admin: Any) -> str:
-        from mvd.core.identity import Kind
-
-        def agent(name: str) -> Any:
-            found = core.identities.by_name(name)
-            if (
-                found is None
-                or found.kind is not Kind.AGENT
-                or not core.identities.present(found.id)
-            ):
-                raise Refused(i18n.translate("cli.operator.no_agent", lang, name=name))
-            return found
-
-        one = agent(args.agent)
-        head = agent(args.of).id if args.of else None
+        one = _agent(core, args.agent, lang)
+        head = _agent(core, args.of, lang).id if args.of else None
         _perform(
             core,
             admin,

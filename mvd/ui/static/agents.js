@@ -57,6 +57,8 @@ export async function showConnect(ctx) {
       <label class="ds-field"><span class="ds-label">${esc(t("agents.key.role"))}</span>
       <select class="ds-select" name="role">${roles.map((r) => `<option value="${esc(r.id)}"${r.id === wanted ? " selected" : ""}>${esc(roleShown(r.name))}</option>`).join("")}</select>
       <span class="ds-hint">${esc(t("agents.key.role_hint"))}</span></label>
+      <fieldset class="ds-field mvd-choice"><legend class="ds-label">${esc(t("who.sort"))}</legend>
+      ${["ai", "program"].map((s) => `<label class="ds-check"><input type="radio" name="sort" value="${s}" required> ${esc(t(`who.sort.${s}`))}</label>`).join("")}</fieldset>
       ${agentChoice(ctx, people)}
       <fieldset class="ds-field mvd-choice"><legend class="ds-label">${esc(t("agents.key.via"))}</legend>
       <label class="ds-check"><input type="radio" name="via" value="bearer" checked> ${esc(t("agents.key.via_bearer"))}</label>
@@ -75,7 +77,7 @@ export async function showConnect(ctx) {
     const name = data.get("name").trim();
     button.disabled = true;
     try {
-      const answer = await send(ctx, `${API}/estate/roles/${encodeURIComponent(data.get("role"))}/connections`, "POST", { name, via: data.get("via"), days: Number(data.get("days")), ...(data.get("agent") ? { agent: data.get("agent") } : {}) });
+      const answer = await send(ctx, `${API}/estate/roles/${encodeURIComponent(data.get("role"))}/connections`, "POST", { name, sort: data.get("sort"), via: data.get("via"), days: Number(data.get("days")), ...(data.get("agent") ? { agent: data.get("agent") } : {}) });
       const role = roles.find((r) => r.id === data.get("role"))?.name || "";
       keepOnce(answer.assignment, credentialEntry(ctx, answer, name, role, me));
       // Without the right to see agents there is no page to go to: show the key here.
@@ -244,6 +246,13 @@ function belongsPart(ctx, agent, people, may) {
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("access.save"))}</button></div></form></details>` : ""}</section>`;
 }
 
+// AI or program: where it stands on the page Who. It gives no right.
+const sortPart = (ctx, agent) => `<details class="mvd-mon-more"><summary>${esc(ctx.t("who.sort.change"))}</summary><form class="mvd-route-form" data-sort>
+    <fieldset class="ds-field mvd-choice"><legend class="ds-label">${esc(ctx.t("who.sort"))}</legend>
+    ${["ai", "program"].map((s) => `<label class="ds-check"><input type="radio" name="sort" value="${s}" required${agent.sort === s ? " checked" : ""}> ${esc(ctx.t(`who.sort.${s}`))}</label>`).join("")}
+    <span class="ds-hint">${esc(ctx.t("who.sort.hint"))}</span></fieldset>
+    <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("access.save"))}</button></div></form></details>`;
+
 // How an agent is woken (ADR 0009 decision 5): a quiet line, and for whoever may set it a
 // small form. A webhook's secret is shown once, after saving; the key of a Claude task goes
 // the other way: into the vault, and never back to this page.
@@ -318,8 +327,9 @@ export async function showAgent(ctx, id) {
   main.innerHTML = `${back}<h1>${esc(agentShown(agent.name))}</h1>${agent.display_name ? `<p>${technicalName(ctx, agent)}</p>` : ""}<p id="agents-status" role="status"></p>${onceBoxes(ctx, me)}
     <p class="mvd-mon-head">${quietIcon(ctx, agent.active ? "circle-check" : "clock", t(agent.active ? "agents.state.active" : "agents.state.paused"), agent.active ? "healthy" : "unknown")} ${esc(t(agent.active ? "agents.state.active" : "agents.state.paused"))}</p>
     <p>${esc(seenText(ctx, agent))}<br><span class="ds-muted">${esc(made)}</span></p>
+    ${agent.sort === "machine" ? "" : `<p>${esc(t(agent.sort ? `who.sort.${agent.sort}` : "who.sort.ask"))}</p>`}
     ${allowed}${vault}${rolesPart(ctx, agent, roles, may)}${connectionsPart(ctx, agent, clients, tokens, may, me)}${belongsPart(ctx, agent, people, may)}
-    ${may("core.principal.manage") && !agent.name.startsWith("machine.") ? displayNamePart(ctx, agent) : ""}
+    ${may("core.principal.manage") && !agent.name.startsWith("machine.") ? displayNamePart(ctx, agent) + sortPart(ctx, agent) : ""}
     ${wakes ? wakePart(ctx, wakes.get(id), may) : ""}${recent}
     ${pause ? `<section class="mvd-mon-section">${pause}</section>` : ""}`;
   bindOnce(ctx, main);
@@ -329,6 +339,8 @@ export async function showAgent(ctx, id) {
   bindDisplayName(ctx, change, `${API}/principals/${at}`);
   on("[data-end-role]", "click", (el) =>
     change(() => send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.endRole)}`, "DELETE"), "agents.role.ended"));
+  on("form[data-sort]", "submit", (el, data) =>
+    change(() => send(ctx, `${API}/principals/${at}/sort`, "PUT", { sort: data.get("sort") }), "access.saved"));
   on("form[data-belongs]", "submit", (el, data) =>
     change(() => send(ctx, `${API}/principals/${at}/connection-of`, "PUT", { agent: data.get("agent") || null }), "access.saved"));
   on("form[data-add-role]", "submit", (el, data) =>

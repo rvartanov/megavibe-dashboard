@@ -180,6 +180,17 @@ def test_the_command_line_renames_and_links(
     assert main(["operator", "role", *base, "--name", "nobody", "--rename", "role-z"]) == 1
     assert [(r.name, r.alias) for r in core.roles.roles()] == [("devops", None)]
     assert main([*call, "--alias", "agent-x"]) == 0
+    say = ["operator", "sort", *base, "--agent", "agent-x-one", "--as", "program"]
+    assert main(say) == 0
+    assert list(core.identities.sorts().values()) == ["program"]
+    assert main([*say, "--agent", "nobody"]) == 1
+    core.identities.add("machine.server-a", Kind.AGENT)
+    say[-1] = "ai"
+    capsys.readouterr()
+    for lang, said in (("en", "is no AI or program"), ("nl", "is geen AI of programma")):
+        assert main([*say, "--agent", "machine.server-a"], {"MVD_LANG": lang}) == 1
+        assert f"machine.server-a {said}" in capsys.readouterr().err
+    assert list(core.identities.sorts().values()) == ["program"]
     link = ["operator", "connection", *base, "--agent", "agent-x-one"]
     assert main([*link, "--of", "agent-x"]) == 0
     assert len(core.identities.connected()) == 1
