@@ -405,7 +405,8 @@ def test_a_stop_on_the_machine_ends_the_commands_itself(
     monkeypatch.setattr(work, "SYSTEMCTL", place.stop)
     stop = ["--state", str(place.state), "stop"]
     assert service.main(stop) == 0
-    assert (place.tools / "stopped-units").read_text() == "mvd-orders.slice\n"
+    # Twice: once more when nothing can start any more.
+    assert (place.tools / "stopped-units").read_text() == "mvd-orders.slice\n" * 2
     tool(place.tools / "systemctl", "#!/bin/sh\nexit 1\n")
     capsys.readouterr()
     assert service.main(stop) == 1
@@ -465,6 +466,15 @@ def test_a_stop_that_cannot_be_written_still_ends_the_commands(
     # As it says: new ones are still taken.
     clean.work.start(command(16, "/bin/true"))
     assert result(clean.work)["status"] == "done"
+
+
+def test_a_stop_of_a_stopped_machine_on_a_read_only_disk_says_that_it_is_stopped(
+    clean: Place, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert service.main(["--state", str(clean.state), "stop"]) == 0
+    monkeypatch.setattr(Path, "touch", lambda *_, **__: full_disk(None))
+    assert service.main(["--state", str(clean.state), "stop"]) == 0
+    assert capsys.readouterr().out.splitlines() == [service.text("runner.stop.done")] * 2
 
 
 def test_a_stop_waits_for_a_command_that_is_being_started(clean: Place) -> None:

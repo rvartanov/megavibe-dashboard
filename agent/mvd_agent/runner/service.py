@@ -314,7 +314,8 @@ def _stop(args: argparse.Namespace) -> int:
     try:
         (args.state / STOPPED).touch(mode=0o600)
     except OSError as exc:  # a full disk: what runs has to end all the same
-        failed = type(exc).__name__
+        if not os.path.lexists(args.state / STOPPED):  # it can be stopped already
+            failed = type(exc).__name__
     ended = stop_here(args.state)
     if failed is None and ended:
         print(text("runner.stop.done"))

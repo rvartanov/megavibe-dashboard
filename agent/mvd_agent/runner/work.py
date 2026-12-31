@@ -112,9 +112,11 @@ def stop_here(state: Path) -> bool:
                     return False
                 time.sleep(0.01)
             while True:
-                gone = stop_every()
+                stop_every()
                 if _locks(orders, fcntl.LOCK_EX):
-                    return gone
+                    # Nothing can start now. Once more, for a runner that ended just after it
+                    # handed a command to systemd.
+                    return stop_every()
                 if time.monotonic() >= ends:
                     return False
                 time.sleep(LOOK_EVERY)  # one is being started: again, once systemd has it
