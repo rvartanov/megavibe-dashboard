@@ -565,6 +565,7 @@ def test_a_disk_that_became_read_only_holds_up_no_later_result(
 def test_a_command_that_systemd_stopped_is_not_told_as_done(place: Place) -> None:
     """systemd calls the end of a unit that was asked to stop a success."""
     place.work.start(command(15, "/bin/sleep", "1"))
+    until((place.state / "output" / "15").exists)  # it is past its look at the stop
     (place.state / service.STOPPED).touch()
     found = result(place.work)
     assert (found["status"], found["exit_code"]) == ("stopped", None)
