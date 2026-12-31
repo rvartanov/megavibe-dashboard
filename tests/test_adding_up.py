@@ -14,7 +14,7 @@ from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal, Restriction
 from mvd.core.permissions import Mode
 from mvd.core.proposals import as_concierge
-from mvd.core.roles import Role
+from mvd.core.roles import Role, RoleError
 
 READ, WRITE, WIKI = "tasks.task.read", "tasks.task.create", "docs.page.write"
 RISKY = "core.role.manage"
@@ -137,3 +137,18 @@ def test_the_change_over_gives_nobody_anything(core: Core, admin: Principal) -> 
     # What is given from now on counts, and only that.
     core.permissions.grant(agent, by=admin, pattern=READ)
     assert (may.mode(who, READ), may.mode(who, WRITE)) == (Mode.FREE, None)
+
+
+def test_a_new_key_needs_the_single_rights_as_well(core: Core, admin: Principal) -> None:
+    """Whoever renews a key sees it, and can use everything it acts with."""
+    maker = core.identities.add("person-b", Kind.PERSON)
+    core.permissions.grant(maker, by=admin, pattern=WIKI)
+    role = _role(core, admin, "keeps-the-wiki", WIKI)
+    agent, given, _ = core.roles.connect(role.id, "agent-a", by=maker, days=1)
+    core.permissions.grant(agent, by=admin, pattern=WRITE)
+    as_before(core.store)  # one that sleeps gives nothing
+    core.roles.check_credential(role.id, by=maker, assignment_id=given.id)
+    core.permissions.grant(agent, by=admin, pattern=READ)
+    with pytest.raises(RoleError) as refused:
+        core.roles.check_credential(role.id, by=maker, assignment_id=given.id)
+    assert refused.value.about == {"kind": "agent", "name": "agent-a", "rights": [READ]}

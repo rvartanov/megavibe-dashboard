@@ -713,6 +713,8 @@ class Roles:
             if self._permissions.touches_stand_in(by, holder):
                 raise RoleError("a standing order never hands out a role its agent fills")
             self._check_holder(by, holder)
+        if assignment_id is not None:
+            self._check_singles(by, assignment_id)
 
     # -- checks -----------------------------------------------------------
 
@@ -780,6 +782,24 @@ class Roles:
         maker = self._identities.created_by(str(row[0])) if row and row[0] else None
         if maker is not None and maker != by.id:
             raise RoleError("only the person who connected this agent renews its key")
+
+    def _check_singles(self, by: Principal, assignment_id: str) -> None:
+        """The single rights that this key acts with (ADR 0028 decision 3): whoever sees it can
+        use them, so they hold those as well."""
+        given = self.assignment(assignment_id)
+        agent = self._identities.get(given.principal) if given and given.principal else None
+        if agent is not None:
+            self._check_rights(by, agent)
+
+    def _check_rights(self, by: Principal, agent: Principal) -> None:
+        lacking = self._permissions.lacking(by, self._permissions.grants_of(agent.id, adding=True))
+        if lacking:
+            raise RoleError(
+                f"you cannot hand out what you do not hold (agent {agent.name}:"
+                f" {', '.join(lacking)})",
+                "not_held",
+                {"kind": "agent", "name": agent.name, "rights": lacking},
+            )
 
     def _sibling_roles(self, assignment_id: str) -> list[Holder]:
         """Every role given directly to the principal of this assignment. A paused role
