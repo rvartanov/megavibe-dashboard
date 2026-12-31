@@ -95,7 +95,7 @@ What somebody may do = all their roles together + their single rights. There is 
 
     MVD then does not know that two belong to one AI, so one could approve what the other asked. Two rules prevent that:
     - deciding on what another one asked is a single right, given by name, and never in a package. Only the Concierge's role has it too, as now;
-    - **an AI, also as the Concierge, never approves a risky action: that goes to a person.** This is new; today the Concierge can when its role holds the right without "ask first".
+    - **an AI, also as the Concierge, never approves a risky action: that goes to a person.** Before this rule the Concierge could when its role held the right without "ask first".
 11. **A conversation stays with whoever is in it.** A new token does not take over the conversations of another; replacing (decision 8) does keep them.
 
 ### C. Readable rights

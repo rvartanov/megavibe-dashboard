@@ -95,7 +95,7 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
 
     MVD weet dan niet dat twee bij één AI horen, dus de een zou kunnen goedkeuren wat de ander vroeg. Twee regels voorkomen dat:
     - beslissen over wat een ander vroeg is een los recht, bij naam gegeven, en zit nooit in een pakket. Alleen de rol van de Concierge heeft het ook, zoals nu;
-    - **een AI, ook als Concierge, keurt nooit een riskante actie goed: dat gaat naar een mens.** Dit is nieuw; nu kan de Concierge het als zijn rol het recht heeft zonder "eerst vragen".
+    - **een AI, ook als Concierge, keurt nooit een riskante actie goed: dat gaat naar een mens.** Vóór deze regel kon de Concierge het als zijn rol het recht had zonder "eerst vragen".
 11. **Een gesprek blijft bij wie erin zit.** Een nieuw token neemt de gesprekken van een ander niet over; vervangen (besluit 8) houdt ze wel.
 
 ### C. Leesbare rechten

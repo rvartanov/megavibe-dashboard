@@ -261,14 +261,15 @@ class Proposals:
     def authority(self, decider: Principal, proposal: Proposal) -> Mode | None:
         """The mode the proposal runs in under ``decider``'s authority, or None when the
         decider cannot approve it (not allowed, only in mode ``approve``, or a risky action
-        while the decider is no person: ADR 0028 decision 10)."""
+        while the decider is no person as themselves: ADR 0028 decision 10)."""
         if not self._may_see(decider, proposal):
             return None
         mode = self._permissions.mode(decider, proposal.action, proposal.scope)
         if mode is None or mode is Mode.APPROVE:
             return None
+        themselves = decider.kind is Kind.PERSON and decider.assignment is None
         risky = self._actions.get(proposal.action).risk is Risk.RISKY
-        return None if risky and decider.kind is not Kind.PERSON else mode
+        return None if risky and not themselves else mode
 
     def _may_see(self, decider: Principal, proposal: Proposal) -> bool:
         # The concierge role, or a person acting as themselves; never the proposer, never

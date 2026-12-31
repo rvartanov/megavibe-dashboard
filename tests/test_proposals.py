@@ -187,9 +187,7 @@ def test_only_a_person_approves_a_risky_action(core: Core, kind: Kind) -> None:
     filed = core.proposals.file(agent, risky, place, context)
     assert filed is not None
     assert core.permissions.mode(decider, risky, place) is Mode.FREE
-    if kind is Kind.PERSON:
-        assert core.proposals.decide(filed, decider, "approve").status == "approved"
-        return
+    # A person with a key for that role is not there themselves either.
     with pytest.raises(ProposalError, match="escalate"):
         core.proposals.decide(filed, decider, "approve")
     assert core.proposals.decide(filed, decider, "escalate").status == "escalated"
