@@ -282,6 +282,13 @@ class Proposals:
             ).rowcount
             if changed != 1:
                 raise ProposalError("no open proposal with this id")
+            if decision == "escalate":
+                # It waits for a person from now on, whatever was told before; who already heard
+                # of it (``notified_to``) does not hear of it again.
+                conn.execute(
+                    "UPDATE proposal SET notified_at = NULL, notice_claimed_at = NULL WHERE id = ?",
+                    (proposal_id,),
+                )
         decided = self.get(proposal_id)
         if decided is None:
             raise ProposalError("no proposal with this id")

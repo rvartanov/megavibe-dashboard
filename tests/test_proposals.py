@@ -385,6 +385,9 @@ def test_people_hear_of_a_proposal_that_waits_for_them(
     proposal = _propose(client, token).json()["detail"]["proposal"]
     # The Concierge looks at it first; only what it passes on goes to a person.
     assert _told(core, admin, viewer) == {"admin": 0, "person-c": 0}
+    # As one from before people were told of proposals: the migration marks it.
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE proposal SET notified_at = created_at")
     assert _decide(client, concierge, proposal, "escalate").status_code == 200
     assert _told(core, admin, viewer) == {"admin": 1, "person-c": 0}
 
