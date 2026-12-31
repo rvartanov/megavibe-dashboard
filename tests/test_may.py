@@ -118,8 +118,10 @@ def test_a_single_right_that_does_not_count_is_told(core: Core) -> None:
     assert found["asleep"] == [single.id]
     # With a key without a role it counts there, and the two ways are told apart.
     core.identities.issue_token(agent.id, "plain")
+    # Each sleeps for the other one, so both can be told to count.
     found = may.overview(core, agent)
-    assert found["asleep"] == []
+    assert found["asleep"] == [single.id]
+    assert [r["name"] for r in found["roles_asleep"]] == ["reads-tasks"]
     assert [[w["way"] for w in one["ways"]] for one in found["may"]] == [["key"], ["key"]]
     throughs = [one["lines"][0]["through"][0]["kind"] for one in found["may"]]
     assert sorted(throughs) == ["role", "single"]

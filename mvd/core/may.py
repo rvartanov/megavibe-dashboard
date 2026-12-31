@@ -83,8 +83,8 @@ def _really(
 def overview(core: Core, target: Principal) -> dict[str, Any]:
     """``may``: per set of ways in that can do the same, the lines of
     :func:`mvd.core.packages.lines`, and in ``refused`` the rights that do nothing because the
-    action asks for more than a right. ``asleep``: the single rights that count for no way in;
-    ``roles_asleep``: the roles, each with the assignment to switch it on by (none through a
+    action asks for more than a right. ``asleep``: the single rights that do not count for every
+    way in; ``roles_asleep``: the roles, each with the assignment to switch it on by (none through a
     group)."""
     parts = packages.Packages.collect(core.domains)
     through = _through(core)
@@ -114,21 +114,24 @@ def overview(core: Core, target: Principal) -> dict[str, Any]:
             }
         )
     # From before rights added up, and nobody said yes since (ADR 0028 decision 22).
-    count = {g.id for *_, who in ways for g in core.permissions.effective_grants(who)}
+    # Per way in: a right can count for one key and not for another.
+    acting = [{g.id for g in core.permissions.effective_grants(who)} for *_, who in ways]
     with core.store.reading() as conn:
         adding = {role for _, role, _ in direct_roles(conn, target.id, adding=True)}
-    in_a_role = any(who.assignment is not None for *_, who in ways)
+    only_in_a_role = all(who.assignment is not None for *_, who in ways)
     return {
         "may": list(told.values()),
-        "asleep": [g.id for g in core.permissions.grants(target) if g.id not in count]
-        if ways
-        else [],
+        "asleep": [
+            g.id
+            for g in core.permissions.grants(target)
+            if any(g.id not in counting for counting in acting)
+        ],
         "roles_asleep": [
             {"assignment": given.id if given.principal else None, "name": role.name}
             for given, role in core.roles.live_roles(target)
             if role.id not in adding
         ]
-        if ways and not in_a_role
+        if not only_in_a_role
         else [],
     }
 
