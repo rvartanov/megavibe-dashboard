@@ -208,6 +208,9 @@ def test_wake_options_are_checked(core: Core) -> None:
         "https://agent.example.test/#x",
         "https://" + "a" * 500,
         "https://[",
+        "https://agent.example.test:abc/wake",
+        "https://agent.example.test:99999/wake",
+        "https://agent.example.test/\x7fwake",
         "https://[agent.example.test]/wake",
     ):
         with pytest.raises(WakeError):

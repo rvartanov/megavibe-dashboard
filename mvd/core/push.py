@@ -217,7 +217,11 @@ def _bundle_texts(bundle: Mapping[str, Any]) -> tuple[str, str]:
 
 def check_endpoint(endpoint: str) -> str:
     """The device address, when it is an https address of a known push service."""
-    parts = urlsplit(endpoint)
+    try:
+        parts = urlsplit(endpoint)
+        _ = parts.port
+    except ValueError:  # such as a bracket that is never closed, or a port that is no number
+        parts = urlsplit("")
     host = (parts.hostname or "").lower()
     if (
         len(endpoint) > 1000

@@ -47,7 +47,7 @@ sign-in, and a redirect is not followed.
 - A failed delivery (anything but 2xx, or no status within 5 seconds in all) is tried again,
   as the same wake or reminder, after a growing pause, at most an hour; the option shows the
   failures and the last error.
-- A paused agent is not called. What waits for it goes as one wake when it is on again, if any of
+- A paused agent is not called, except by "Send a test". What waits for it goes as one wake when it is on again, if any of
   it still waits then; a retry or reminder that was due goes then too.
 - MVD reads only the status of the answer, not its text.
 - A delivery is claimed before it is sent. If the process stops in between, the claim lapses

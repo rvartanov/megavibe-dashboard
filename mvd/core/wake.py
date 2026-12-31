@@ -269,13 +269,14 @@ def check_url(url: object) -> str:
         raise WakeError(f"a webhook address is 1 to {MAX_URL} characters")
     try:
         parts = urlsplit(url)
-    except ValueError:  # such as a bracket that is never closed
+        _ = parts.port
+    except ValueError:  # such as a bracket that is never closed, or a port that is no number
         parts = urlsplit("")
     if parts.scheme != "https" or not parts.hostname:
         raise WakeError("a webhook address starts with https:// and names a host")
     if parts.username is not None or parts.password is not None or parts.fragment:
         raise WakeError("a webhook address carries no user, password or fragment")
-    if any(c.isspace() or ord(c) < 0x21 for c in url):
+    if any(c.isspace() or ord(c) < 0x21 or c == "\x7f" for c in url):
         raise WakeError("a webhook address has no spaces or control characters")
     if is_claude(url):
         raise WakeError("this is a scheduled task at Claude: choose that option and give its key")
