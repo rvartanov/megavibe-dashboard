@@ -8,6 +8,7 @@ sender starts no conversation, writes nothing in one and adds nobody, and still 
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import dataclass
 from typing import Final
 
 from mvd.core.storage import Store, utc_now
@@ -29,10 +30,28 @@ TABLES: Final = (
 )
 
 
-def muted_by(conn: sqlite3.Connection, who: str) -> frozenset[str]:
-    """The senders ``who`` muted."""
+@dataclass(frozen=True)
+class Muted:
+    """The senders somebody muted, and the messages of theirs that come through all the same:
+    each carries a request this person answers, or work a standing permission gave them."""
+
+    senders: frozenset[str] = frozenset()
+    requests: frozenset[str] = frozenset()
+
+    def quiets(self, sender: str, message: str) -> bool:
+        return sender in self.senders and message not in self.requests
+
+
+def muted_by(conn: sqlite3.Connection, who: str) -> Muted:
     rows = conn.execute("SELECT sender FROM comm_mute WHERE who = ?", (who,)).fetchall()
-    return frozenset(str(r[0]) for r in rows)
+    if not rows:
+        return Muted()
+    asked = conn.execute(
+        "SELECT r.message FROM comm_request r JOIN comm_mute m ON m.sender = r.asker"
+        " WHERE m.who = ?1 AND (r.person = ?1 OR (r.worker = ?1 AND r.rule IS NOT NULL))",
+        (who,),
+    ).fetchall()
+    return Muted(frozenset(str(r[0]) for r in rows), frozenset(str(r[0]) for r in asked))
 
 
 def who_muted(conn: sqlite3.Connection, sender: str) -> set[str]:

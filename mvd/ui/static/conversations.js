@@ -43,6 +43,7 @@ function errorText(ctx, error) {
   if (error?.status === 429) return ctx.t("communication.error.too_many");
   if (error?.status === 404) return ctx.t("communication.error.not_found");
   if (error?.detail?.code === "stopped") return ctx.t("communication.error.stopped");
+  if (error?.detail?.code === "strong_sign_in") return ctx.t("error.strong_sign_in");
   if (error?.status === 403) return ctx.t("communication.error.forbidden");
   if (error?.status === 202) return ctx.t("communication.error.waits");
   if (error?.status === 400 || error?.status === 409) return ctx.t("communication.error.refused");

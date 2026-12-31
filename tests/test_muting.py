@@ -19,10 +19,13 @@ from test_communication import (  # noqa: F401 (fixtures)
     client,
     core,
 )
+from test_request_rules import TEXT, approved, give
+from test_requests import ORIGIN, Estate, _browser, estate  # noqa: F401 (fixture)
 
-from mvd.communication.conversations import MANAGE, TASK_ASSIGN
+from mvd.communication import muting
+from mvd.communication.conversations import MANAGE, READ, TASK_ASSIGN
 from mvd.core.context import Core
-from mvd.core.identity import Kind, Principal
+from mvd.core.identity import Kind, Principal, Restriction
 from mvd.core.permissions import Mode
 
 
@@ -137,7 +140,11 @@ def test_stopping_a_sender_is_for_who_may_pause_an_account(
     assert seen == {"muted": [], "stopped": [], "may_stop": False}
     lines = [e.target for e in core.audit.entries() if e.action == "core.principal.manage"]
     assert f"principal:{a.id} conversations=stopped" in lines
-    assert _put(client, keeper, "stopped", a.id, False).json()["stopped"] == []
+    # Giving it back asks a person for a strong sign-in, as for a paused account.
+    assert _put(client, keeper, "stopped", a.id, False).status_code == 403
+    page = _browser(core, admin.id)
+    open_again = page.put(f"{API}/stopped/{a.id}", json={"on": False}, headers=ORIGIN)
+    assert open_again.json()["stopped"] == []
     _post(client, a_token, talk["id"], "back again")
     assert b.active
 
@@ -167,3 +174,56 @@ def test_who_is_wrong_and_who_is_removed(
     none, none_token = _someone(core, admin, "agent-none", ())
     assert _put(client, none_token, "muted", a.id, True).status_code == 403
     assert none.active
+
+
+def test_a_muted_sender_still_brings_work_a_standing_permission_gave(
+    core: Core,  # noqa: F811
+    estate: Estate,  # noqa: F811
+) -> None:
+    give(estate)
+    core.wakes.set_webhook(estate.worker.id, HOOK, estate.person)
+    before = estate.call(estate.worker, "hub_inbox")["up_to"]
+    estate.call(estate.worker, "hub_mute", participant=estate.asker.name)
+    assert approved(estate)
+    assert _wakes(core, estate.worker)
+    waited = estate.call(estate.worker, "hub_wait", after=before, timeout_seconds=1)
+    assert [TEXT in m["text"] for m in waited["messages"]] == [True]
+    # Its other messages stay quiet.
+    after = estate.call(estate.worker, "hub_inbox")["up_to"]
+    words = f"@{estate.worker.name} look"
+    estate.call(estate.asker, "hub_post", conversation=estate.cid, text=words)
+    waited = estate.call(estate.worker, "hub_wait", after=after, timeout_seconds=1)
+    assert waited["messages"] == []
+
+
+def test_a_stopped_sender_asks_nothing_under_a_standing_permission(
+    core: Core,  # noqa: F811
+    estate: Estate,  # noqa: F811
+) -> None:
+    give(estate)
+    muting.stop(core.store, estate.asker.id, True, "test")
+    said = estate.refused(
+        estate.asker,
+        "request_create",
+        conversation=estate.cid,
+        person="person-a",
+        worker="agent-b",
+        kind="publish",
+        summary="Put the new homepage live",
+        action=TEXT,
+    )
+    assert "stopped" in said
+
+
+def test_muting_is_in_the_log_and_not_for_a_key_that_only_reads(
+    core: Core,  # noqa: F811
+    admin: Principal,  # noqa: F811
+    client: TestClient,  # noqa: F811
+) -> None:
+    a, a_token = _someone(core, admin, "agent-a")
+    _, reads = core.identities.issue_token(a.id, "reads", restriction=Restriction((READ,), None))
+    assert _put(client, reads, "muted", "admin", True).status_code == 403
+    for on in (True, False):
+        assert _put(client, a_token, "muted", "admin", on).status_code == 200
+    told = [e.target for e in core.audit.entries() if e.target.startswith(f"principal:{admin.id} ")]
+    assert sorted(told) == [f"principal:{admin.id} heard again", f"principal:{admin.id} muted"]

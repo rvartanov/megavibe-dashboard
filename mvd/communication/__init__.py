@@ -114,7 +114,7 @@ from mvd.core.search import Source
 from mvd.core.sessions import COOKIE
 from mvd.core.taskport import MESSAGE
 from mvd.core.tools import Tool, ToolError
-from mvd.core.web import CallerDep
+from mvd.core.web import CallerDep, person_strong
 from mvd.core.web import perform as web_perform
 from mvd.core.web_files import attaching, files_schema, tool_errors
 
@@ -439,12 +439,16 @@ class Service:
         return {"muted": muted, "stopped": stopped if may_stop else [], "may_stop": may_stop}
 
     def mute(self, who: Principal, ref: object, on: bool) -> None:
-        """The caller's own choice, so it needs no more than reading."""
-        self._require_some(who, READ)
+        """The caller's own choice, so it needs no more than writing: a key that only reads
+        changes nothing. It is in the audit log, as an AI can so go deaf to who directs it."""
+        self._require_some(who, WRITE)
         sender = self.store.sender(ref)
         if sender == who.id:
             raise ConversationError("nobody mutes themselves")
-        muting.mute(self._core.store, who.id, sender, on)
+        with self._core.store.unit():
+            muting.mute(self._core.store, who.id, sender, on)
+            change = "muted" if on else "heard again"
+            self._core.audit.append(who.actor, WRITE, f"principal:{sender} {change}", "ok")
 
     def stop(self, who: Principal, ref: object, on: bool) -> None:
         """Nobody hears a sender any more, or everybody again."""
@@ -1127,7 +1131,9 @@ def router(core: Core) -> APIRouter:
         return service.muted(who)
 
     @api.put("/stopped/{sender}")
-    def stop(sender: str, body: Switch, who: CallerDep) -> dict[str, Any]:
+    def stop(sender: str, body: Switch, who: CallerDep, http: HttpRequest) -> dict[str, Any]:
+        if not body.on:  # as for an account: stopping stays quick, giving it back does not
+            person_strong(http, who, STOP, f"principal:{sender} conversations=open"[:200])
         with _errors():
             service.stop(who, sender, body.on)
         return service.muted(who)
@@ -1436,7 +1442,7 @@ def tools(core: Core) -> list[Tool]:
             "Stop hearing from a participant: its messages stay readable but no longer wake you"
             " or wait for you; tasks and requests still do. on=false undoes it.",
             mute,
-            action=READ,
+            action=WRITE,
             read_only=False,
             schema=schema({"participant": text, "on": {"type": "boolean"}}, ["participant"]),
         ),

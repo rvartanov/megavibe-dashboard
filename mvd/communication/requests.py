@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from mvd.communication import muting
 from mvd.communication.conversations import (
     Conflict,
     Conversation,
@@ -40,6 +41,7 @@ from mvd.communication.conversations import (
     Message,
     NotFound,
     OldPage,
+    Stopped,
     TooMany,
     clean_text,
 )
@@ -473,6 +475,9 @@ class Requests:
         now = datetime.now(UTC)
         request_id = "rq_" + secrets.token_hex(8)
         with self._store.unit() as conn:
+            # Also where a standing permission says yes: nobody hears from a stopped sender.
+            if muting.is_stopped(conn, who.id):
+                raise Stopped
             (count,) = conn.execute(
                 "SELECT COUNT(*) FROM comm_request WHERE asker = ? AND status = 'pending'"
                 " AND closed_at IS NULL AND expires_at > ?"
@@ -545,6 +550,7 @@ class Requests:
                 generated=rule is not None,
                 repeats=again,
                 told_elsewhere=[decider.id],  # the request has its own push
+                request_for=[decider.id if rule is None else does.id],
             )
             conn.execute(
                 "INSERT INTO comm_request (id, message, conversation, asker, asker_role, worker,"

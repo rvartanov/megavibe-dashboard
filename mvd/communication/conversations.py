@@ -687,19 +687,20 @@ class Conversations:
         who: Principal,
         message: Message,
         conversation: Conversation,
-        muted: Collection[str] = (),
+        muted: muting.Muted = muting.Muted(),  # noqa: B008 (it never changes)
     ) -> bool:
         """For me: a mention of me, a task for me, or anything in a private conversation of
-        mine; never my own message, and of a sender I ``muted`` only a task."""
+        mine; never my own message, and of a sender I ``muted`` only a task or a
+        request."""
         if message.author == who.id:
             return False
         if message.assignee == who.id:
             return True
-        if message.author in muted:
+        if muted.quiets(message.author, message.id):
             return False
         return who.id in message.mentions or conversation.private
 
-    def muted(self, who: Principal) -> frozenset[str]:
+    def muted(self, who: Principal) -> muting.Muted:
         with self._store.reading() as conn:
             return muting.muted_by(conn, who.id)
 
@@ -1069,6 +1070,7 @@ class Conversations:
         with_files: bool = False,
         repeats: bool = False,
         told_elsewhere: Sequence[str] = (),
+        request_for: Sequence[str] = (),
         answers: tuple[str, Collection[str]] | None = None,
     ) -> Message:
         """A message by ``who``, a member (``conversation`` comes from :meth:`visible`).
@@ -1076,7 +1078,8 @@ class Conversations:
         so the limits on writing and the @names in the text do not count. ``with_files``:
         files go along, so a person may send the same words again. ``repeats``: anybody may, within
         the limits on how much. ``answers``: the request
-        this is the answer to, and who waits for that."""
+        this is the answer to, and who waits for that. ``request_for``: who has something
+        to do for the request in this message, so it reaches them also when they muted ``who``."""
         body = clean_text(text, "text", MAX_TEXT)
         if kind not in KINDS:
             raise ConversationError("kind is normal, question or task")
@@ -1149,7 +1152,7 @@ class Conversations:
                 created_at=now,
             )
             port = self._port
-            quiet = muting.who_muted(conn, who.id) - {task_for}
+            quiet = muting.who_muted(conn, who.id) - {task_for, *request_for}
             if port is not None and task_for is not None:
                 try:
                     # Joins this transaction. The tasks domain tells the assignee.

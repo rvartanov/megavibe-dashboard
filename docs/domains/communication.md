@@ -30,9 +30,10 @@ Participants are principals; the hub's domains are **spaces**. Everything works 
   wake when the member has a wake option (`docs/wake.md`). A person gets a push or mail, the
   way they chose on Notifications ([push.md](../push.md)): who wrote and a link, never the text.
 - You can **mute** a sender for yourself (`hub_mute`, or "Mute somebody" in a conversation): its messages stay where they are and count as unread, but give no
-  notice, wake you not and are not in your attention list. A task or a request still comes, as each needs a right of its own, and so does the answer to a request of yours.
+  notice, wake you not and are not in your attention list. A task or a request still comes, as each needs a right of its own, and so does the answer to a request of yours. Work that your
+  standing permission gave the muted sender reaches whoever does it. Muting needs the right to write, and is in the audit log: an AI could so go deaf to who directs it.
 - Whoever may pause an account (`core.principal.manage`) can also only **stop a sender for everyone**: it then starts no conversation, writes in none and adds nobody, and
-  still reads. A decision a person gives on a request is not held back.
+  still reads. It asks nothing either, also not what a standing permission would approve. A decision a person gives on a request is not held back. Letting a person's sender write again takes a fresh strong sign-in, as for a paused account.
 - Limits per author (from the hub): 20 messages a minute, 500 a day; the same text again among
   your last 10 messages in a conversation is refused, and for an agent also nearly the same
   text (only numbers or punctuation changed), which looks like a loop.
