@@ -515,7 +515,9 @@ class Requests:
                     "SELECT 1 FROM comm_request WHERE asker = ? AND worker = ? AND person = ?"
                     " AND kind = ? AND summary = ? AND action = ? AND conversation = ?"
                     " AND status = 'pending' AND closed_at IS NULL AND expires_at > ?"
-                    " AND (rule IS NULL OR returned_at IS NOT NULL)",
+                    " AND (rule IS NULL OR returned_at IS NOT NULL)"
+                    # Another reason, link or set of answers is another request.
+                    " AND reason IS ? AND source IS ? AND options IS ?",
                     (
                         who.id,
                         does.id,
@@ -525,6 +527,9 @@ class Requests:
                         what,
                         conversation.id,
                         _iso(now),
+                        extra.reason,
+                        extra.source,
+                        extra.stored,
                     ),
                 ).fetchone()
             ):
@@ -537,7 +542,8 @@ class Requests:
                 kind="question" if rule is None else "normal",
                 mentions=[decider.id] if rule is None else [does.id] if does.id != who.id else [],
                 # The same text again is the point of a rule, which has its own limit.
-                generated=again,
+                generated=rule is not None,
+                repeats=again,
                 told_elsewhere=[decider.id],  # the request has its own push
             )
             conn.execute(

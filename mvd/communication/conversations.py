@@ -1027,13 +1027,15 @@ class Conversations:
         mentions: Sequence[object] = (),
         generated: bool = False,
         with_files: bool = False,
+        repeats: bool = False,
         told_elsewhere: Sequence[str] = (),
         answers: tuple[str, Collection[str]] | None = None,
     ) -> Message:
         """A message by ``who``, a member (``conversation`` comes from :meth:`visible`).
         ``generated``: MVD writes it for what ``who`` just did (a decision on a request),
         so the limits on writing and the @names in the text do not count. ``with_files``:
-        files go along, so a person may send the same words again. ``answers``: the request
+        files go along, so a person may send the same words again. ``repeats``: anybody may, within
+        the limits on how much. ``answers``: the request
         this is the answer to, and who waits for that."""
         body = clean_text(text, "text", MAX_TEXT)
         if kind not in KINDS:
@@ -1062,7 +1064,7 @@ class Conversations:
                 if row is None or str(row[0]) != conversation.id:
                     raise ConversationError("reply_to is not a message in this conversation")
             if not generated:
-                again = with_files and who.kind is Kind.PERSON
+                again = repeats or (with_files and who.kind is Kind.PERSON)
                 self._rate(conn, who, conversation.id, None if again else body)
             now = utc_now()
             cursor = conn.execute(

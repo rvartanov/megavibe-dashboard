@@ -548,7 +548,32 @@ def test_a_reason_or_a_source_always_asks(estate: Estate, extra: dict[str, str])
     assert (asked["status"], asked["rule"]) == ("pending", None)
     # Once more would only put the same question on the list twice.
     assert not approved(estate, **extra)
+    # Another reason or link is another question.
+    [(kind, words)] = extra.items()
+    assert ask(estate, **{kind: f"{words}2"})["status"] == "pending"
     # The plain request goes on as before.
+    assert approved(estate)
+
+
+def test_a_rule_does_not_lift_the_limits_for_what_still_asks(core: Core, estate: Estate) -> None:
+    """Filing and closing in turn stays within what anybody may write in a minute."""
+    give(estate)
+    args = {
+        "conversation": estate.cid,
+        "person": "person-a",
+        "worker": "agent-b",
+        "kind": "publish",
+        "summary": "Put the new homepage live",
+        "action": TEXT,
+    }
+    for n in range(conversations.PER_MINUTE):
+        made = estate.raw(estate.asker, "request_create", **args, reason=f"Build {n} is ready.")
+        if made.is_error:
+            break
+        rid = made.structured_content["request"]["id"]
+        estate.call(estate.asker, "request_close", request=rid, outcome="withdrawn", note="Later.")
+    assert "messages this minute" in str(made.content)
+    # What the rule approves has the limit of the rule itself.
     assert approved(estate)
 
 

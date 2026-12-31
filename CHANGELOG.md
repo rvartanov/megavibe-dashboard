@@ -9,6 +9,8 @@
 - Een nieuwe naam komt één keer voor bij alle rollen, mensen, AI's en programma's samen (ADR 0028 besluit 2), zodat niemand een rol voor een agent aanziet. Een naam die nu dubbel is, blijft werken.
 - "Do not ask again" holds for a request without a reason or a link only. With one of those you are always asked, and the choice is not on the card. Permissions you gave keep working.
 - "Voortaan niet meer vragen" geldt alleen voor een verzoek zonder reden of link. Staat er een bij, dan krijg je altijd de vraag, en staat de keuze niet op de kaart. Toestemmingen die je gaf blijven werken.
+- "Do not ask again" holds for a request without a reason or a link only. With one of those you are always asked, and the choice is not on the card. Permissions you gave stay, and no longer answer a request that carries a reason or a link.
+- "Voortaan niet meer vragen" geldt alleen voor een verzoek zonder reden of link. Staat er een bij, dan krijg je altijd de vraag, en staat de keuze niet op de kaart. Toestemmingen die je gaf blijven, en geven geen antwoord meer op een verzoek met een reden of een link.
 - Comparing two very different long wiki texts takes seconds at most. When there is too much to compare line by line, the change is shown as one block, and it says so.
 - Twee heel verschillende lange wikiteksten vergelijken duurt hooguit seconden. Is er te veel om regel voor regel te vergelijken, dan staat de wijziging er als één blok, en dat staat erbij.
 - A request on the old address of the hub, or a moment for "Seen", that MVD cannot use gets a clear refusal instead of a server error.

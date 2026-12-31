@@ -349,8 +349,9 @@ def _query(q: Mapping[str, str], key: str, *, required: bool = True) -> str:
 
 
 def _usable(parsed: object) -> None:
-    """Refuses what no part of MVD can work with: half a character, and values too deep inside
-    each other. Level by level, so the depth cannot stop this check itself."""
+    """Refuses what no part of MVD can work with: half a character, a number of more than 64 bits,
+    and values too deep inside each other. Level by level, so the depth cannot stop this check
+    itself."""
     level = [parsed]
     for _ in range(MAX_DEPTH):
         inside: list[object] = []
@@ -362,6 +363,8 @@ def _usable(parsed: object) -> None:
                 inside += value
             elif isinstance(value, str) and any("\ud800" <= c <= "\udfff" for c in value):
                 raise Failure(400, "invalid", "the text holds half a character")
+            elif isinstance(value, int) and not -(2**63) <= value < 2**63:
+                raise Failure(400, "invalid", "a number is too large")
         if not inside:
             return
         level = inside

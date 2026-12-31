@@ -927,13 +927,26 @@ def test_a_task_for_me_is_not_counted_as_unread_too(
         '{"text": ' + "[" * 30_000 + "]" * 30_000 + "}",
         '{"text": ' + "[" * 900 + "]" * 900 + "}",
         '{"text": ' + '{"a": ' * 900 + "1" + "}" * 900 + "}",
+        '{"text": "hello", "extra": ' + "[" * 900 + "]" * 900 + "}",
+        '{"text": "hello", "extra": ' + "9" * 1_000 + "}",
         '{"text": "half \\ud800"}',
         '{"text": "hello", "\\udfff": 1}',
         '{"text": "hello", "mentions": ["\\ud800"]}',
         "{" * 2,
         "[]",
     ],
-    ids=["deep", "less-deep", "objects", "half", "half-key", "half-in-list", "broken", "list"],
+    ids=[
+        "deep",
+        "less-deep",
+        "objects",
+        "deep-beside",
+        "number-beside",
+        "half",
+        "half-key",
+        "half-in-list",
+        "broken",
+        "list",
+    ],
 )
 def test_a_body_that_cannot_be_used_is_refused(
     core: Core, client: TestClient, admin: Principal, body: str
