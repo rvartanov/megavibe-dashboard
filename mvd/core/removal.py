@@ -183,6 +183,9 @@ def _clear(conn: sqlite3.Connection, agent: str, by: Principal) -> None:
         f"DELETE FROM oauth_access WHERE grant_id IN {grants}",  # noqa: S608 (constant)
         f"DELETE FROM oauth_old_refresh WHERE grant_id IN {grants}",  # noqa: S608 (constant)
         f"DELETE FROM oauth_code WHERE grant_id IN {grants}",  # noqa: S608 (constant)
+        "DELETE FROM connection_choice WHERE connection IN"
+        " (SELECT id FROM token WHERE principal = :id"
+        " UNION SELECT id FROM oauth_grant WHERE principal = :id)",
         # Roles end instead of going: the record of who filled a role stays.
         "UPDATE standing_order SET ended_at = :now, ended_by = :actor WHERE ended_at IS NULL"
         " AND assignment IN (SELECT id FROM assignment WHERE principal = :id)",

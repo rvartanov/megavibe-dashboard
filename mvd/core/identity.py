@@ -26,7 +26,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
-from mvd.core import idle
+from mvd.core import choices, idle
 from mvd.core.ends import End, stored
 from mvd.core.i18n import LANGUAGES, catalogue
 from mvd.core.storage import Migration, Schema, Store, utc_now
@@ -338,6 +338,7 @@ SCHEMA = Schema(
             ),
             way_out=GROUPS_LEFT,
         ),
+        Migration(16, "what each connection was given to see", choices.TABLES),
     ),
 )
 
@@ -1014,6 +1015,7 @@ class Identities:
                 ),
             )
             idle.hand_on(conn, token_id, new_id if days is None else None)
+            choices.hand_on(conn, token_id, new_id)
             if isinstance(days, End) and days.unused_days is not None:
                 owner = Principal(str(row[0]), str(row[1]), Kind(str(row[2])), bool(row[3]))
                 until = self._stops_unused(conn, owner, new_id, expires, days.unused_days)
