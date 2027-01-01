@@ -386,12 +386,14 @@ def test_the_worker_hands_a_request_back(core: Core, estate: Estate) -> None:
     estate.refused(estate.worker, "request_return", request=plain, reason="no")
 
 
-def test_handing_back_works_when_the_person_left(estate: Estate) -> None:
+def test_handing_back_works_when_the_person_left(core: Core, estate: Estate) -> None:
     """The work stops and the permission waits, though nobody there can decide on it now."""
     give(estate)
     rid = ask(estate)["id"]
     estate.call(estate.person, "hub_leave", conversation=estate.cid)
+    before = _pings(core)
     back = estate.call(estate.worker, "request_return", request=rid, reason="This is about money.")
+    assert _pings(core) == before
     assert back["request"]["status"] == "pending"
     assert rules(estate)[0]["paused_at"]
 
