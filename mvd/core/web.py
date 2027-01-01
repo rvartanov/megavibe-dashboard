@@ -65,6 +65,7 @@ from mvd.core.identity import (
 from mvd.core.idle import shown
 from mvd.core.language import language_of
 from mvd.core.letter import Mail, render_html
+from mvd.core.mcp import FIELDS
 from mvd.core.notices import Notices
 from mvd.core.outbox import MAX_LINK, MAX_SUBJECT, MAX_TEXT
 from mvd.core.outbox import SEND as MAIL_SEND
@@ -2465,7 +2466,7 @@ def tools(core: Core) -> list[Tool]:
             ],
             "actions": core.permissions.allowed_actions(who),
             **own_rights.rights(core.permissions, who),
-            "guide": WHOAMI_GUIDE,
+            "guide": f"{WHOAMI_GUIDE} {FIELDS}",
         }
 
     def my_requests(who: Principal, _: Mapping[str, Any]) -> dict[str, Any]:

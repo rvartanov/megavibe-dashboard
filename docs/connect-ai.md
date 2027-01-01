@@ -15,7 +15,9 @@ from MVD itself:
   description and its **briefing**: how to work in that role (where things are, what to leave
   alone, who to report to), plus the actions it may do and a short guide to approvals.
 - It also says of each right who gave it, when and how ([below](#who-gave-a-right)).
-- The list of tools is exactly what the role may do.
+- The list of tools is exactly what the role may do. It goes along in every conversation of an AI, so
+  it is kept short: what the fields that start with `mvd_` are for is said once, when a client
+  connects and in `mvd_whoami`.
 
 Write a role's briefing under Roles › the role › **What this role is told** (`PUT
 /api/core/estate/roles/{id}/briefing` `{"briefing"}`, at most 8000 characters, in a strong sign-in).

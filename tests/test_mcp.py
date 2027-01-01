@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,8 @@ from older import as_before
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal, Restriction
-from mvd.core.mcp import run_tool, tools_of
+from mvd.core.mcp import FIELDS, RESERVED, run_tool, tools_of
+from mvd.core.mcp import _schema as shown_schema
 from mvd.core.permissions import Mode
 from mvd.core.tools import Tool
 
@@ -310,6 +312,57 @@ def test_tool_names_are_unique_and_name_known_actions(core: Core) -> None:
     assert {"mvd_whoami", "monitoring_status", "monitoring_incident_close"} <= set(tools)
     write = tools["monitoring_incident_close"]
     assert not write.read_only
+
+
+def test_the_list_of_tools_stays_small(core: Core) -> None:
+    """Every tool goes along in every conversation of an AI (ADR 0027 decision 39): about four
+    characters are one token. A tool too many is a reason to shorten, not to raise the number."""
+    listed = [
+        {"name": t.name, "description": t.description, "inputSchema": shown_schema(t)}
+        for t in tools_of(core).values()
+    ]
+    assert len(json.dumps(listed, separators=(",", ":"), ensure_ascii=False)) <= 90_000
+
+
+def test_the_shared_fields_are_explained_once(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _, token = _agent(core, admin, "monitoring.incident.close")
+    tools = _rpc(client, token, "tools/list").json()["result"]["tools"]
+    [close] = [t for t in tools if t["name"] == "monitoring_incident_close"]
+    for field in RESERVED:
+        assert set(close["inputSchema"]["properties"][field]) == {"type"}
+        assert field in FIELDS
+    me = _rpc(client, token, "tools/call", {"name": "mvd_whoami", "arguments": {}}).json()
+    assert FIELDS in me["result"]["structuredContent"]["guide"]
+    hello = {
+        "protocolVersion": "2025-11-25",
+        "capabilities": {},
+        "clientInfo": {"name": "t", "version": "1"},
+    }
+    said = _rpc(client, token, "initialize", hello).json()["result"]["instructions"]
+    assert FIELDS in said
+
+
+def test_a_schema_loses_only_what_says_nothing() -> None:
+    given = {
+        "type": "object",
+        "title": "Model",
+        "properties": {
+            "title": {"type": "string", "title": "Title"},
+            "days": {"anyOf": [{"type": "integer"}, {"type": "null"}], "default": None},
+            "loud": {"type": "boolean", "default": False},
+        },
+        "required": ["title"],
+    }
+    assert shown_schema(Tool("x", "x", lambda *_: None, schema=given)) == {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string"},
+            "days": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+            "loud": {"type": "boolean", "default": False},
+        },
+        "required": ["title"],
+    }
 
 
 # -- modes over MCP: the reserved arguments ------------------------------------
