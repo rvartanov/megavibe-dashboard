@@ -8,6 +8,8 @@ een taak. In een gesprek kun je een schermafbeelding ook in de tekst plakken.
 - **Wie het ziet.** Wie het bericht of de taak mag lezen, bij elke download opnieuw gecontroleerd.
   Wie het gesprek of het bord kwijtraakt, raakt ook de bestanden kwijt. Tot je het verstuurt, kan
   alleen jij een bestand lezen; wat je nooit verstuurt, is na een dag weg.
+- **Wie er een toevoegt.** Wie het recht heeft om te schrijven in gesprekken of op een bord. MVD
+  biedt toevoegen alleen aan hen aan.
 - **Verwijderen.** Je verwijdert je eigen bestanden; wie het gesprek of het bord beheert, kan ze
   allemaal verwijderen. Er blijft een regel staan met wie het deed en wanneer. Dit is niet terug
   te draaien.

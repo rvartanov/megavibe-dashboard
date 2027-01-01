@@ -8,6 +8,8 @@ conversation you can also paste a screenshot into the text.
 - **Who sees it.** Whoever may read the message or the task, checked again on every download.
   Losing the conversation or the board is losing its files. Until you send it, only you can
   read a file; what you never send is gone after a day.
+- **Who adds one.** Whoever has a right to write in conversations or on a board. MVD offers
+  attaching only to them.
 - **Removing.** You remove your own files; who manages the conversation or the board removes
   any. A line stays that says who removed it and when. This cannot be undone.
 - **Opening.** A file is always a download, never a page inside MVD. A PNG, JPEG, GIF or WebP
