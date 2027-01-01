@@ -30,6 +30,7 @@ from typing import Any, NamedTuple
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from mvd.core import choices
 from mvd.core.approvals import MASK, SECRET_KEY
 from mvd.core.context import Core
 from mvd.core.identity import Principal, Restriction, acting_roles, live_assignment
@@ -811,6 +812,9 @@ class Orders:
             if for_whom is None:
                 return "right_ended"
             who = replace(who, within=for_whom)
+        # What a person chose for the connection it came in with, as it is now.
+        if order["token"] is not None:
+            who = replace(who, chosen=choices.narrowed(conn, order["token"]))
         right, machine = order["right"], order["machine"]
         mode = self._core.permissions.mode(who, right, scope(machine))
         # The role the machine's policy will be asked about still gives this right itself.

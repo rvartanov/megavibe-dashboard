@@ -412,6 +412,9 @@ class Principal:
     # that work that waits can end when that is taken back (``Core.way_in_revoked``). None for
     # another sign-in.
     token: str | None = field(default=None, compare=False)
+    # What the connection it came in with was given to see, when a person chose that (ADR 0027
+    # decision 33, :mod:`mvd.core.choices`): every check of a right asks it. None: no choice.
+    chosen: frozenset[str] | None = None
     # On a remembered device whose sign-in no longer counts as strong (see ``sessions``): the
     # person is signed in, but a risky action asks for the passkey first (``Core.perform``).
     lapsed: bool = field(default=False, compare=False)
@@ -1141,6 +1144,18 @@ class Identities:
             row = conn.execute("SELECT principal FROM token WHERE id = ?", (token_id,)).fetchone()
         return str(row[0]) if row else None
 
+    def replaced_by(self, token_id: str) -> list[str]:
+        """The keys that this one took the place of, directly or through another; they can work
+        for a while longer."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "WITH RECURSIVE line(id) AS (SELECT id FROM token WHERE replaced_by = ?"
+                " UNION SELECT t.id FROM token t JOIN line ON t.replaced_by = line.id)"
+                " SELECT id FROM line",
+                (token_id,),
+            ).fetchall()
+        return [str(r[0]) for r in rows]
+
     def revoke_with_successors(self, token_id: str) -> None:
         """Revoke a token and every one that took its place. For who knows a key by the id it
         first had, such as a service that brought it in."""
@@ -1226,7 +1241,7 @@ def _live(
         return None
     if expires is not None and not _not_past(expires):
         return None
-    principal = replace(_row(row), token=token_id)
+    principal = replace(_row(row), token=token_id, chosen=choices.narrowed(conn, token_id))
     if not principal.active:
         return None
     if row[8] is not None:

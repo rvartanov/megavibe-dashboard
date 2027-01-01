@@ -4,16 +4,20 @@ and a secret address (:mod:`mvd.core.web_roles`)."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import HTTPException, status
-from pydantic import BaseModel, BeforeValidator
+from pydantic import BaseModel, BeforeValidator, Field, StringConstraints
 
+from mvd.core import choices
+from mvd.core.agent_tokens import role_scope
 from mvd.core.context import Core
 from mvd.core.ends import End
 from mvd.core.identity import Principal, Sort
+from mvd.core.mcp import tools_of
+from mvd.core.oidc import service_scope
 from mvd.core.permissions import Grant, GrantError, Mode, strictest
 from mvd.core.roles import RoleError
 from mvd.core.web import bad_request, perform
@@ -43,6 +47,38 @@ class SingleRight(BaseModel):
 Singles = Annotated[list[SingleRight], BeforeValidator(lambda v: v or [])]
 
 
+Place = Annotated[str, StringConstraints(min_length=1, max_length=200)]
+# None: everything its rights give, as for a connection nobody chose for.
+Places = Annotated[list[Place], Field(max_length=choices.MAX_OWN)] | None
+
+
+def known(core: Core) -> set[str]:
+    """Every place there is to choose in MVD itself."""
+    found = {service_scope(s.name) for s in core.oidc.services()}
+    found |= {role_scope(r.name) for r in core.roles.roles() if r.active}
+    for tool in tools_of(core).values():
+        found |= {tool.place, tool.place.partition("/")[0]}
+    return found
+
+
+def checked(
+    core: Core, places: Iterable[str] | None, before: frozenset[str] | None
+) -> frozenset[str] | None:
+    """The places as they are kept; one that is not there is refused, unless it was chosen
+    before (a service that went, say), so the rest can still be changed."""
+    if places is None:
+        return None
+    wanted = frozenset(places)
+    if not wanted - (before or frozenset()) <= known(core):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "one of these parts of MVD is unknown")
+    return wanted
+
+
+def said(places: frozenset[str] | None) -> str:
+    """For the audit log, which has room for a part of a long list."""
+    return "sees=all" if places is None else f"sees={len(places)}: {' '.join(sorted(places))}"[:400]
+
+
 @dataclass(frozen=True)
 class Made:
     principal: Principal
@@ -63,10 +99,13 @@ def connect_new(
     via: str | None,
     sort: Sort | None = None,
     finish: Callable[[Principal, str], str] | None = None,
+    places: Iterable[str] | None = None,
 ) -> Made:
     """Make the who, give it everything and make its way in; all of it or nothing. ``via=None``:
     ``finish(principal, assignment)`` makes the way in, in the same transaction. ``days`` is
-    about the way in, ``gets_end`` about everything it gets."""
+    about the way in, ``gets_end`` about everything it gets. ``places``: what that way in sees
+    of MVD itself (ADR 0027 decision 34); None: all that its rights give."""
+    sees = checked(core, places, None)
     wanted = list(dict.fromkeys(roles))
     if not wanted and not grants:
         raise HTTPException(
@@ -119,22 +158,34 @@ def connect_new(
         except (RoleError, GrantError) as exc:
             raise bad_request(exc) from None
         answer = finish(entity, assignment) if finish is not None else key
+        if sees is not None:
+            # It is new, so this is the one way in it has.
+            [way] = [str(t["id"]) for t in core.identities.tokens(entity.id)] + [
+                c.id for c in core.oauth.connections(entity.id)
+            ]
+            with core.store.unit() as conn:
+                choices.put_own(conn, way, sees)
+            core.audit.append(
+                who.actor, MANAGE, f"principal:{entity.id} connection={way} {said(sees)}", "ok"
+            )
         return Made(entity, assignment, answer, tuple(more))
 
-    said = f"connect name={name} via={via or 'oauth'} end={days} gets_end={gets_end}"
+    line = f"connect name={name} via={via or 'oauth'} end={days} gets_end={gets_end}"
+    if sees is not None:
+        line += f" sees={len(sees)}"
     if also:
-        said += f" also={' '.join(also)}"
+        line += f" also={' '.join(also)}"
     if grants:
         # Risky ones first: a long list is cut off here, and complete in the log.
-        said += f" rights={len(grants)}: "
-        said += " ".join(str(one) for one in sorted(grants, key=lambda g: not g.risky(core)))
+        line += f" rights={len(grants)}: "
+        line += " ".join(str(one) for one in sorted(grants, key=lambda g: not g.risky(core)))
     return perform(
         core,
         who,
         MANAGE,
         run,
         scope=f"role:{first}" if first else None,
-        detail=said[:600],
+        detail=line[:600],
         outcome_detail=lambda made: (
             f"principal={made.principal.id} assignment="
             + (" ".join([made.assignment, *made.more]).strip() or "none")

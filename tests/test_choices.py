@@ -24,7 +24,7 @@ def core(tmp_path: Path) -> Iterator[Core]:
 
 def _put(core: Core, connection: str, *places: str) -> None:
     with core.store.unit() as conn:
-        choices.put(conn, connection, places)
+        choices.put_modules(conn, connection, places)
 
 
 def test_nothing_is_chosen_by_itself(core: Core) -> None:

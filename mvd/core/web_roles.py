@@ -21,7 +21,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from mvd.core.connecting import MAX_SINGLE, Singles, connect_new
+from mvd.core.connecting import MAX_SINGLE, Places, Singles, connect_new
 from mvd.core.context import Core
 from mvd.core.ends import End, KeyEnd
 from mvd.core.identity import (
@@ -122,6 +122,8 @@ class NewConnection(KeyEnd):
     # The end is that of the key or address; not said: 90 days for a key, 30 for a secret
     # address (ADR 0028 decision 9). This one is of all the roles and single rights it gets.
     gets_end: End = End()
+    # What it sees of MVD itself (ADR 0027 decision 34); then it works only over MCP.
+    places: Places = None
 
 
 class NewWho(NewConnection):
@@ -570,6 +572,7 @@ def routes(api: APIRouter, core: Core) -> None:
             gets_end=body.gets_end,
             via=body.via,
             sort=body.sort,
+            places=body.places,
         )
         return {
             "principal": made.principal.id,

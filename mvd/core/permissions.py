@@ -38,12 +38,12 @@ import json
 import re
 import secrets
 import sqlite3
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 
-from mvd.core import ends, given, idle
+from mvd.core import choices, ends, given, idle
 from mvd.core.actions import (
     RETIRED,
     Action,
@@ -542,6 +542,8 @@ class Permissions:
         self._roles: dict[str, RoleTemplate] = {}
         self._scope_checks: dict[str, Callable[[str], bool]] = {}
         self._offers: dict[str, Offer] = {}
+        # The places of MVD's own tools that change something; None: not known, so any may.
+        self.changing_tools: Callable[[], Collection[str] | None] = lambda: None
         self.add_roles(CORE_ROLES)
 
     @property
@@ -1539,6 +1541,10 @@ class Permissions:
             limit = principal.restriction
             if limit is not None and not self.within_limit(limit, action, scope):
                 return NO
+            if principal.chosen is not None and not choices.admits(
+                principal.chosen, registered.name, scope, changing=self._changing(registered)
+            ):
+                return NO
             if held is None:
                 held = self.effective_grants(principal)
             because = covering(held, registered, scope)
@@ -1643,6 +1649,14 @@ class Permissions:
             return grant.scope is not None and action.name in named
         return any(_covers(p, action.name, action.risk) for p in self._patterns(grant))
 
+    def _changing(self, action: Action) -> Collection[str] | None:
+        """For :func:`mvd.core.choices.admits`."""
+        return None if action.risk is Risk.READ else self.changing_tools()
+
+    def actions_of(self, grant: Grant | HolderGrant) -> list[str]:
+        """Every registered action that this right gives, somewhere."""
+        return [a.name for a in self._actions if self.gives(grant, a)]
+
     def patterns(self, grant: Grant | HolderGrant) -> tuple[str, ...]:
         """The action patterns a grant gives, its template written out."""
         return self._patterns(grant)
@@ -1673,6 +1687,10 @@ class Permissions:
                 (not given and _for_all(principal.name, a)) or any(self.gives(g, a) for g in grants)
             )
             and (limit is None or any(_covers(p, a.name, a.risk) for p in limit.patterns))
+            and (
+                principal.chosen is None
+                or choices.names(principal.chosen, a.name, changing=self._changing(a))
+            )
         ]
 
 

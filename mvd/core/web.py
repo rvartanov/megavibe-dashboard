@@ -41,7 +41,7 @@ from fastapi import (
 )
 from pydantic import BaseModel, Field, ValidationError
 
-from mvd.core import files, given, i18n, mail, own_rights, public, search, service_tools
+from mvd.core import choices, files, given, i18n, mail, own_rights, public, search, service_tools
 from mvd.core.actions import Action, Risk
 from mvd.core.approvals import Approval, ApprovalError, ApprovalRequired, current
 from mvd.core.context import Core, Forbidden, SignInAgain
@@ -65,7 +65,7 @@ from mvd.core.identity import (
 from mvd.core.idle import shown
 from mvd.core.language import language_of
 from mvd.core.letter import Mail, render_html
-from mvd.core.mcp import FIELDS
+from mvd.core.mcp import FIELDS, chosen, chosen_actions, tools_of
 from mvd.core.notices import Notices
 from mvd.core.outbox import MAX_LINK, MAX_SUBJECT, MAX_TEXT
 from mvd.core.outbox import SEND as MAIL_SEND
@@ -284,6 +284,9 @@ def require_same_origin(request: Request) -> None:
 
 # Sent by a page of MVD with the reads it does by itself, without the person.
 BACKGROUND_HEADER = "mvd-background"
+# What a key that works only over MCP may fetch, and the tool that takes.
+FILE_AT = re.compile(r"/api/core/files/f_[0-9a-f]{24}")
+FILE_READ = "part:core/file_read"
 # Whom the page that sends a request was loaded for (a principal id).
 PERSON_HEADER = "mvd-person"
 
@@ -347,6 +350,24 @@ def caller(request: Request) -> Principal:
             core.identities.used(live.token_id)
     if principal is not None and not quiet:
         core.identities.seen(principal.id)
+    if principal is not None and principal.chosen is not None:
+        # The API would be a way around what was chosen for it (ADR 0027 decision 34). It may
+        # switch itself off; its end and its renewal are read from the key itself. A file that is
+        # too large for an answer of ``file_read`` it fetches at the address in that answer.
+        # Never for somebody else: a standing order would leave the choice behind.
+        asked = (request.method, request.url.path)
+        file = asked[0] == "GET" and FILE_AT.fullmatch(asked[1]) is not None
+        if STANDING_HEADER in request.headers or not (
+            asked == ("DELETE", f"/api/core/tokens/{principal.token}")
+            or (file and choices.chosen(principal.chosen, FILE_READ))
+        ):
+            core.audit.append(
+                principal.actor, "core.token.use", f"path={request.url.path[:200]}", "denied"
+            )
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                {"code": "only_over_mcp", "message": "this key works only over MCP"},
+            )
     stand_for = request.headers.get(STANDING_HEADER)
     if stand_for is not None and principal is not None:
         # An agent acting for a person under that person's standing order (plan step 0b).
@@ -2243,6 +2264,10 @@ def router(core: Core) -> APIRouter:
 
     web_oidc.api_routes(api, core)
 
+    from mvd.core import web_choices  # imports this module; only at router time
+
+    web_choices.routes(api, core)
+
     def naming() -> Callable[[str], dict[str, str]]:
         """For one answer: gives the names of the people, agents and roles whose ids are
         in a target, for a page to say it in words. For who may read the whole log; the record
@@ -2443,6 +2468,13 @@ WHOAMI_GUIDE = (
 )
 
 
+CHOSEN_GUIDE = (
+    " A person chose what this connection sees: `chosen` names the parts. Your role may give more"
+    " elsewhere; what is not chosen does not exist here, and only that person changes it."
+    " Its key works only over MCP, apart from fetching a file at the address file_read gives."
+)
+
+
 def tools(core: Core) -> list[Tool]:
     """The core's MCP tools: who the caller is and the state of its own requests."""
 
@@ -2451,6 +2483,8 @@ def tools(core: Core) -> list[Tool]:
         names = dict.fromkeys(filter(None, (who.role, *who.roles)))
         found = [core.roles.role_by_name(name) for name in names]
         filled = own_rights.filled(core.permissions, who)
+        only = chosen_actions(core, who)
+        actions = core.permissions.allowed_actions(who)
         return {
             **_principal_json(who),
             "role": who.role,
@@ -2464,16 +2498,25 @@ def tools(core: Core) -> list[Tool]:
                 for r in found
                 if r is not None and r.active
             ],
-            "actions": core.permissions.allowed_actions(who),
-            **own_rights.rights(core.permissions, who),
-            "guide": f"{WHOAMI_GUIDE} {FIELDS}",
+            "actions": actions if only is None else [a for a in actions if a in only],
+            **own_rights.rights(core.permissions, who, only),
+            # Said, so it does not look for what was left out.
+            **({} if who.chosen is None else {"chosen": sorted(who.chosen - {choices.OWN})}),
+            "guide": f"{WHOAMI_GUIDE} {FIELDS}" + ("" if who.chosen is None else CHOSEN_GUIDE),
         }
 
     def my_requests(who: Principal, _: Mapping[str, Any]) -> dict[str, Any]:
         # Its own approval requests and proposals only; it can never decide on them.
+        offered = tools_of(core)
+
+        def about(summary: str) -> bool:
+            """Whether a tool of this connection asked it, when somebody chose its tools."""
+            tool = offered.get(summary.partition("\n")[0].removeprefix("MCP "))
+            return who.chosen is None or (tool is not None and chosen(who, tool))
+
         return {
-            "approvals": [a.__dict__ for a in core.approvals.requested_by(who)],
-            "proposals": [p.__dict__ for p in core.proposals.filed_by(who)],
+            "approvals": [a.__dict__ for a in core.approvals.requested_by(who) if about(a.summary)],
+            "proposals": [p.__dict__ for p in core.proposals.filed_by(who) if about(p.summary)],
         }
 
     def audit_read(who: Principal, args: Mapping[str, Any]) -> list[dict[str, Any]]:

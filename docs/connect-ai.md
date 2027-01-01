@@ -141,6 +141,45 @@ made it, everybody who may hand all of that out does it. A key without a role is
 `POST /api/core/tokens/{id}/replace`, by who may issue keys and has every right of that agent.
 A key that was replaced cannot be renewed again. Anyone else revokes the key and connects the service again.
 
+## What a connection sees
+
+A role says what an AI may do; a connection (a key, a secret address, the sign-in of an app) can be
+given less than that. A person chooses the parts of MVD, or single tools of a part. The choice never
+gives a right, and it holds at every call: a tool that was not chosen does not exist for that
+connection, and a chosen tool does not reach into another part. So `file_read` opens the files of a
+chosen part only, a tool that only reads does not let another tool change that part, and
+`mvd_search` searches the parts that were chosen as a whole. `mvd_whoami` and
+`mvd_my_requests` are always there; the first names only what was chosen, the second only requests
+that a chosen tool made.
+
+- Without a choice a connection has all that its rights give, as before.
+- **A key with a choice works only over MCP.** The API would be a way around it. Outside MCP such a
+  key can read its own end (`GET /api/core/token`), renew itself and revoke itself, and with
+  `file_read` fetch a file at the address that tool gives.
+- It gets no token for a service or a role at the [token exchange](agent-identity.md), unless that
+  one is chosen too. Tools of a service that MVD passes on follow the same choice. A token it
+  already has stops when the service asks MVD about it.
+- A change works at the next call. An app can show its old list of tools for up to five minutes, or
+  until you connect again there.
+- A renewed key sees the same, and so does a sign-in that takes the place of an older one. The key it
+  replaces can work for another day, and loses what you take from the new one.
+- Work that waits (an order for a machine, a mail) stops when its part is taken away.
+- It is about this connection. What an AI asks the Concierge or another agent in a conversation is
+  answered by the rights of who answers and who asks, not by this choice.
+
+It takes a person with a strong sign-in and the right to give that way in. Making it smaller takes no
+more; making it wider, or taking the choice away, is checked as giving the key itself. The API:
+
+| | |
+| --- | --- |
+| `GET /api/core/choices` | what there is to choose |
+| `GET /api/core/principals/<id>/choices` | what the connections of an agent were given |
+| `PUT /api/core/tokens/<id>/choice` | for a key or a secret address: `{"places": ["part:tasks", "part:docs/hb_read"]}`, or `null` for everything |
+| `PUT /api/core/oauth/connections/<id>/choice` | the same for the sign-in of an app |
+
+Connecting takes the same `places`. [Modules](modules.md) are chosen apart from this; choosing only
+modules does not limit the rest.
+
 ## Two connections are two
 
 A token on two devices is one who; two tokens are two, also when the same AI is behind them. Each has its

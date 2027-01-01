@@ -37,7 +37,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode, urlsplit
 
-from mvd.core import idle
+from mvd.core import choices, idle
 from mvd.core.ends import End
 from mvd.core.identity import (
     Identities,
@@ -693,12 +693,23 @@ class OAuth:
         grant_id = GRANT_PREFIX + secrets.token_hex(12)
         with self._store.unit() as conn:
             found = self._take(conn, request_id)
+            before = None
             if replace:
                 for (old,) in conn.execute(
-                    "SELECT id FROM oauth_grant WHERE principal = ? AND revoked_at IS NULL",
+                    "SELECT id FROM oauth_grant WHERE principal = ? AND revoked_at IS NULL"
+                    " ORDER BY created_at DESC, id",
                     (entity.id,),
                 ).fetchall():
+                    before = before or str(old)
                     self._revoke_grant(conn, str(old))
+                if before is None:
+                    # The last one ended already: what it saw still holds for the next.
+                    last = conn.execute(
+                        "SELECT id FROM oauth_grant WHERE principal = ?"
+                        " ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                        (entity.id,),
+                    ).fetchone()
+                    before = str(last[0]) if last is not None else None
             conn.execute(
                 "INSERT INTO oauth_grant (id, client, principal, assignment, resource,"
                 " expires_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -713,6 +724,9 @@ class OAuth:
                     utc_now(),
                 ),
             )
+            if before is not None:
+                # It takes the place of that one, so it sees what that one saw.
+                choices.hand_on(conn, before, grant_id)
             if isinstance(days, End) and days.unused_days is not None:
                 self._stops_unused(conn, grant_id, entity.id, _grant_end(days), days.unused_days)
             conn.execute(
@@ -975,9 +989,16 @@ class OAuth:
         ).fetchone()
         if found is None or not found[3]:
             return None
-        principal = Principal(str(found[0]), str(found[1]), Kind(str(found[2])), True)
+        principal = Principal(
+            str(found[0]),
+            str(found[1]),
+            Kind(str(found[2])),
+            True,
+            token=grant_id,
+            chosen=choices.narrowed(conn, grant_id),
+        )
         if not row[1]:  # connected without a role: it acts as itself
-            return replace(principal, token=grant_id)
+            return principal
         role = live_assignment(conn, str(row[1]), principal.id)
         if role is None:
             return None
@@ -987,7 +1008,6 @@ class OAuth:
             role=role[1],
             roles=acting_roles(conn, principal, role[1]),
             adds=True,
-            token=grant_id,
         )
 
     def grant_revoked(self, grant_id: str) -> bool:

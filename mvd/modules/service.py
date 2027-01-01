@@ -167,7 +167,7 @@ class Service:
         core = self._core
         if who.kind is not Kind.AGENT or not on_private():
             return []
-        places = choices.of(core.store, who.token)
+        places = choices.modules_of(core.store, who.token)
         if not places:
             return []
         found = []
@@ -184,6 +184,7 @@ class Service:
                             self._handler(module, action, scope),
                             action=READ,
                             schema=action.input,
+                            place=scope,
                         )
                     )
         return found[:MAX_TOOLS]

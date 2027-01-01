@@ -28,7 +28,7 @@ from datetime import UTC, datetime, timedelta
 from time import monotonic
 from urllib.parse import urlsplit
 
-from mvd.core import i18n
+from mvd.core import choices, i18n
 from mvd.core.audit import AuditChain
 from mvd.core.credentials import Credentials
 from mvd.core.identity import Identities, Kind, Principal, Restriction
@@ -145,6 +145,7 @@ def _authority(sender: Principal, held: list[str]) -> str:
             # Who acts for the sender: on an instruction, or under a standing order.
             "agent": standing.agent if standing else acting[1] if acting else None,
             "held": held,
+            "token": sender.token,
             "acts_for": standing is not None or sender.via is not None,
         }
     )
@@ -348,6 +349,9 @@ class Outbox:
             roles=tuple(had["roles"]),
             adds=bool(had.get("adds")),  # not there in a mail from before rights added up
         )
+        if (came_in := had.get("token")) is not None:
+            with self._store.reading() as conn:
+                sender = replace(sender, chosen=choices.narrowed(conn, came_in))
         scope = f"principal:{claim.principal}"
         return all(self._permissions.allowed(sender, action, scope) for action in had["held"])
 

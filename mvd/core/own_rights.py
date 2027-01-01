@@ -69,10 +69,13 @@ def _roles(conn: sqlite3.Connection, who: Principal) -> dict[str, tuple[str, lis
     return found
 
 
-def rights(permissions: Permissions, who: Principal) -> dict[str, Any]:
+def rights(
+    permissions: Permissions, who: Principal, only: frozenset[str] | None = None
+) -> dict[str, Any]:
     """``rights``: every grant the caller acts with, as far as its key reaches them. ``limit``:
-    what that key allows, or None. Nothing for who acts for somebody else: those are that
-    person's rights."""
+    what that key allows, or None. ``only``: the actions its connection was given to see, when
+    somebody chose (ADR 0027 decision 33); a right that gives none of them is left out. Nothing
+    for who acts for somebody else: those are that person's rights."""
     if who.standing is not None or who.via is not None or who.within is not None:
         return {"rights": [], "limit": None}
     held: list[tuple[Grant | HolderGrant, dict[str, str], list[str] | None]] = []
@@ -87,6 +90,8 @@ def rights(permissions: Permissions, who: Principal) -> dict[str, Any]:
     limit = who.restriction
     if limit is not None:
         held = [h for h in held if permissions.reaches_limit(h[0], limit)]
+    if only is not None:
+        held = [h for h in held if only & set(permissions.actions_of(h[0]))]
     with permissions.store.reading() as conn:
         found = [one for h in held if (one := _one(conn, permissions, *h)) is not None]
     return {
