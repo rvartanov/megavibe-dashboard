@@ -90,7 +90,9 @@ def test_the_api_description_names_every_api_route(core: Core) -> None:
 
 def test_the_menu_shows_only_what_the_caller_may_see(core: Core, client: TestClient) -> None:
     nobody = _token(core, "nobody")
-    assert client.get("/api/core/nav", headers=_auth(nobody)).json() == []
+    # Talking is for everybody; nothing else shows without a right.
+    seen = client.get("/api/core/nav", headers=_auth(nobody)).json()
+    assert [d["domain"] for d in seen] == ["ui", "communication"]
     viewer = _token(core, "viewer", {"role": "viewer"})
     names = [d["domain"] for d in client.get("/api/core/nav", headers=_auth(viewer)).json()]
     assert names[0] == "ui"

@@ -12,7 +12,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mvd.app import build_core, create_app
-from mvd.communication.conversations import READ, WRITE
+from mvd.communication.conversations import (
+    READ,
+    WRITE,
+    ConversationError,
+    Conversations,
+    NotFound,
+)
 from mvd.communication.requests import ASK, DECIDE, PENDING_LIMIT
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
@@ -150,6 +156,43 @@ def test_ask_approve_with_a_note_and_the_worker_sees_it(estate: Estate) -> None:
     assert read["messages"][-1]["text"] == (
         f"Toegestaan / Approved ({asked['id']})\n\nOnly the homepage"
     )
+
+
+def test_leaving_takes_back_what_one_asked_and_holds_who_decides(estate: Estate) -> None:
+    rid = estate.ask()["id"]
+    assert "waits for you" in estate.refused(estate.person, "hub_leave", conversation=estate.cid)
+    # Whoever asks keeps nobody in by naming them for the work.
+    estate.call(estate.worker, "hub_leave", conversation=estate.cid)
+    estate.call(estate.asker, "hub_leave", conversation=estate.cid)
+    seen = estate.call(estate.person, "request_get", request=rid)["request"]
+    assert (seen["status"], "left the conversation" in seen["closed_note"]) == ("withdrawn", True)
+    assert estate.decide(rid).status_code == 409
+    page = _browser(estate.core, estate.person.id)
+    back = page.post(f"{API}/requests/{rid}/reopen", headers=ORIGIN)
+    assert (back.status_code, "who asked this" in back.text) == (409, True), back.text
+    estate.call(estate.person, "hub_leave", conversation=estate.cid)
+
+
+def test_nothing_waits_for_who_left_just_now(core: Core, estate: Estate) -> None:
+    """The conversation was read before they left, the message is written after it."""
+    talks = Conversations(core.store, core.wakes)
+    read = talks.visible(estate.asker, estate.cid)
+    talks.leave(estate.worker, estate.cid)
+    for more in ({"kind": "task", "assignee": "agent-b"}, {"mentions": ["agent-b"]}):
+        with pytest.raises(ConversationError, match="left this conversation"):
+            talks.post(estate.asker, read, "x", **more)
+    talks.leave(estate.asker, estate.cid)
+    with pytest.raises(NotFound):
+        talks.post(estate.asker, read, "x")
+
+
+def test_a_person_decides_also_when_who_asked_is_gone(core: Core, estate: Estate) -> None:
+    """A request that was handed back can outlive the membership of the one who asked."""
+    rid = estate.ask()["id"]
+    Conversations(core.store, core.wakes).leave(estate.asker, estate.cid)
+    answer = estate.decide(rid)
+    assert answer.status_code == 200, answer.text
+    assert estate.call(estate.worker, "hub_attention")["counts"]["mention"] == 1
 
 
 def test_refuse_and_decide_once(estate: Estate) -> None:

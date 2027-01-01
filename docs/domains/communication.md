@@ -6,6 +6,17 @@ Participants are principals; the hub's domains are **spaces**. Everything works 
 
 ## What there is
 
+- **Everybody can always talk with everybody** (ADR 0028 decision 14). A person, an AI and a program
+  need no right to start a conversation, invite somebody into one they are in, read and write there,
+  move a task given to them, and leave. Who is not in it sees nothing. The account of a machine does
+  not get this and cannot be invited, a key limited to other actions stays limited, and a right that asks first still
+  asks first: ending a role with such a right takes somebody who has it as Free themselves, and it cannot
+  be given until a date, because talking would be free after it. A message never gives a right and is never a yes. **Sending files** still
+  takes a right: only a right to write (not merely being in the conversation) lets somebody store files here.
+- Whoever is in a conversation can **leave** it (`hub_leave`, or the button under it), after answering
+  the task or request that waits for them there. What they asked there and is still open is taken back;
+  a request they were to do keeps nobody in. Only a right on talking that asks first makes leaving
+  ask first too. Coming back takes an invitation.
 - A **conversation** lives in a space (`general` by default; 1 to 40 lower-case letters,
   digits, `-` or `_`) and has **members** (people and agents, at most 50). `private` is a
   conversation of exactly two members that never gets a third; everything in it is for the
@@ -34,7 +45,8 @@ Participants are principals; the hub's domains are **spaces**. Everything works 
   standing permission gave the muted sender reaches whoever does it. Muting needs the right to write, and is in the audit log: an AI could so go deaf to who directs it.
 - Whoever may pause an account (`core.principal.manage`) can also only **stop a sender for everyone**: it then starts no conversation, writes in none and adds nobody, and
   still reads. It asks nothing either, also not what a standing permission would approve. A decision a person gives on a request is not held back. Letting a person's sender write again takes a fresh strong sign-in, as for a paused account.
-- Limits per author (from the hub): 20 messages a minute, 500 a day; the same text again among
+- Limits per author (from the hub): 20 messages a minute, 500 a day, and as many times starting a
+  conversation or inviting; the same text again among
   your last 10 messages in a conversation is refused, and for an agent also nearly the same
   text (only numbers or punctuation changed), which looks like a loop.
 
@@ -85,19 +97,22 @@ message that waits on you.
 
 ## Rights
 
-Reading or writing needs a grant **and** being a member. A non-member gets "not found", the
-same answer as for a conversation that does not exist. Every grant may be limited to a scope:
+Reading or writing needs being a member. A non-member gets "not found", the same answer as for a
+conversation that does not exist. What is marked "everybody" needs no grant. A grant may be limited to
+a scope, and then its mode (asks first, reports) counts there:
 `conversation:<space>` covers a whole space, `conversation:<space>/<id>` one conversation.
 
 | Action | Risk | What |
 |---|---|---|
-| `communication.conversation.read` | read | List, read, inbox, attention, read markers, waiting for new messages, the participants of your conversations |
-| `communication.conversation.create` | write | Start a conversation in a space, with its first members |
-| `communication.message.write` | write | Write in a conversation |
+| `communication.conversation.read` | read (everybody) | List, read, inbox, attention, read markers, waiting for new messages, the participants of your conversations |
+| `communication.conversation.create` | write (everybody) | Start a conversation in a space, with its first members |
+| `communication.message.write` | write (everybody) | Write in a conversation |
 | `communication.conversation.oversee` | **risky** | Be a member of every conversation in the scope that is not private (agents only) |
-| `communication.member.manage` | write | Add a member to a circle (they then read its whole history) |
+| `communication.member.invite` | write (everybody) | Add a member to a circle you are in (they then read its whole history) |
+| `communication.member.leave` | write (everybody) | Leave a conversation you are in |
+| `communication.member.manage` | write | The same, and remove a file that somebody else sent there |
 | `communication.task.assign` | write | Give a task (also needs `message.write`; recorded once, with the stricter mode) |
-| `communication.task.status` | write | Move a task given to you |
+| `communication.task.status` | write (everybody) | Move a task given to you |
 | `communication.request.create` | write | Ask a person's yes (also needs `message.write`) |
 | `communication.request.decide` | write | Decide on a request made for you, in your own browser |
 
@@ -108,7 +123,8 @@ is audited, only a member may do it, and a member could pass the history on anyw
 conversation in the scope of the grant that is not private: from the start, or at its next look
 when the conversation is older. Everyone sees it among the members with "(reads along)"
 (`"oversees": true` in the API and tools), and each one it joins later is in the audit log. It
-still needs `communication.conversation.read` to read, and the right to write to answer. The
+can read there without another right; writing, asking for a yes, moving a task or
+handing a request back takes the right for it, because nobody invited it. The
 membership stops counting when the right ends: the agent then reads nothing, and a mention or task
 for it is refused. The overview of conversations can still name it. An agent that only oversees
 adds no members; a member who adds that agent by hand makes it an ordinary member. A token with a
@@ -128,6 +144,7 @@ Under `/api/communication`:
 
 - `GET /conversations` (with `unread` and `direct` counts), `POST /conversations`
   `{"title", "space"?, "members"?: [id or name], "private"?}`
+- `DELETE /conversations/{id}/members/me`: leave
 - `GET /conversations/{id}?after=&limit=`, `POST /conversations/{id}/messages`
   `{"text", "kind"?, "reply_to"?, "assignee"?, "mentions"?}`
 - `POST /conversations/{id}/members` `{"member"}`, `POST /conversations/{id}/read`
@@ -152,7 +169,7 @@ itself: a hub token does not act as a role. They are read-only there.
 
 The hub's names and arguments, so agents keep their prompts: `hub_conversations`, `hub_read`
 (`conversation`, `after`, `limit`, and new `mark_read`), `hub_post`, `hub_start` (`domain` is
-the space; `visibility` `circle` or `private`), `hub_invite`, `hub_task_status`, `hub_inbox`,
+the space; `visibility` `circle` or `private`), `hub_invite`, `hub_leave`, `hub_task_status`, `hub_inbox`,
 `hub_mark_seen`, `hub_attention`, `hub_attention_act` (`read` on `conv:<id>`; `accept`,
 `done` or `refuse` on `task:<id>`; no "later"), `hub_me` (id,
 name, kind and per space `view`, `advise` or `manage` from the grants), `hub_participants`

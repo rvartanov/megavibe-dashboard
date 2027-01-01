@@ -5,6 +5,7 @@ Synthetic principals and texts only."""
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,7 @@ from mvd.app import build_core, create_app
 from mvd.communication import conversations as conv
 from mvd.core import search
 from mvd.core.context import Core
-from mvd.core.identity import Kind, Principal
+from mvd.core.identity import Kind, Principal, Restriction
 from mvd.core.mcp import run_tool, tools_of
 from mvd.docs.log import LOG_READ, Log
 from mvd.docs.pages import PAGE_READ, Pages
@@ -146,9 +147,12 @@ def test_a_conversation_is_only_for_its_members(core: Core, filled: dict[str, Pr
         {"kind": "conversation", "label": "search.kind.conversation", "hits": [], "more": False}
     ]
     assert _found(core, c, "Garden", kind="conversation") == {}
-    # A member whose grant is for another space finds nothing either.
+    # A member whose key is for another space finds nothing either.
     talks = conv.Conversations(core.store)
-    d = _someone(core, filled["admin"], "agent-d", (conv.READ,), scope="conversation:other")
+    d = replace(
+        _someone(core, filled["admin"], "agent-d", ()),
+        restriction=Restriction((conv.READ,), "conversation:other"),
+    )
     talk = talks.start(filled["a"], "Shed", members=[d.id])
     talks.post(filled["a"], talk, "walnut planks")
     assert _found(core, d, "walnut") == {}
@@ -160,12 +164,17 @@ def test_tasks_only_from_boards_the_caller_reads(core: Core, filled: dict[str, P
     service.create(filled["a"], "Sell the walnut", board="private")
     only = _someone(core, filled["admin"], "agent-e", (tasks.READ,), scope="board:estate")
     answer = search.ask(core, only, "walnut")
-    assert [k["kind"] for k in answer["kinds"]] == ["task"]
-    assert [h["ref"] for h in answer["results"][0]["hits"]] == ["T-1"]
+    assert [k["kind"] for k in answer["kinds"]] == ["conversation", "task"]
+    hits = {r["kind"]: [h["ref"] for h in r["hits"]] for r in answer["results"]}
+    assert hits["task"] == ["T-1"]
+    assert hits["conversation"] == []
 
 
 def test_without_a_right_a_kind_is_not_named(core: Core, filled: dict[str, Principal]) -> None:
-    nobody = _someone(core, filled["admin"], "agent-f", ())
+    nobody = replace(
+        _someone(core, filled["admin"], "agent-f", ()),
+        restriction=Restriction(("monitoring.status.read",)),
+    )
     assert search.ask(core, nobody, "walnut") == {
         "kinds": [],
         "results": [],
@@ -178,7 +187,7 @@ def test_without_a_right_a_kind_is_not_named(core: Core, filled: dict[str, Princ
     assert str(unknown.value) == str(missing.value)
     # Reading one page is not reading the wiki, as on the wiki's own search.
     one = _someone(core, filled["admin"], "agent-g", (PAGE_READ,), scope="page:garden/trees")
-    assert search.ask(core, one, "walnut")["results"] == []
+    assert [r["kind"] for r in search.ask(core, one, "walnut")["results"]] == ["conversation"]
 
 
 def test_filter_on_person(core: Core, filled: dict[str, Principal]) -> None:

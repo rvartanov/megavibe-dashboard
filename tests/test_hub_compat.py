@@ -355,22 +355,15 @@ def test_failed_attempts_are_limited_per_address(client: TestClient) -> None:
 
 def test_without_a_grant_the_token_is_refused_and_audited(core: Core, client: TestClient) -> None:
     # The hub called this participant "trusted": in MVD it has no grant yet.
-    answer = call(client, "GET", "/conversations", BOT_TOKEN)
-    assert (answer.status_code, answer.json()["error"]) == (403, "forbidden")
-    assert "agent:ops-bot" in denied(core, READ)
     page = call(client, "GET", "/handbook/page", BOT_TOKEN, params={"path": "rules"})
-    assert page.status_code == 403
+    assert (page.status_code, page.json()["error"]) == (403, "forbidden")
     assert "agent:ops-bot" in denied(core, PAGE_READ)
 
 
 def test_a_read_grant_does_not_let_it_write(
     core: Core, client: TestClient, admin: Principal
 ) -> None:
-    grant(core, admin, "ops-bot", (READ, PAGE_READ))
-    assert call(client, "GET", "/conversations", BOT_TOKEN).status_code == 200
-    post = call(client, "POST", f"/conversations/{CIRCLE}/messages", BOT_TOKEN, json={"text": "x"})
-    assert post.status_code == 403
-    assert "agent:ops-bot" in denied(core, WRITE)
+    grant(core, admin, "ops-bot", (PAGE_READ,))
     page = call(
         client, "PUT", "/handbook/page", BOT_TOKEN, json={"path": "a", "body": "# A", "reason": "r"}
     )
@@ -723,10 +716,12 @@ def test_wait_never_shows_a_conversation_the_caller_cannot_read(
     assert eve["messages"][0]["conversation"] == PRIVATE
 
 
-def test_wait_without_a_read_grant_is_refused(core: Core, client: TestClient) -> None:
+def test_talking_needs_no_grant(core: Core, client: TestClient) -> None:
     answer = call(client, "GET", "/wait?timeout=1", BOT_TOKEN)
-    assert answer.status_code == 403
-    assert "ops-bot" in " ".join(denied(core, READ))
+    assert answer.status_code == 200, answer.text
+    post = call(client, "POST", f"/conversations/{CIRCLE}/messages", BOT_TOKEN, json={"text": "x"})
+    assert post.status_code == 200, post.text
+    assert denied(core, WRITE) == []
 
 
 @pytest.mark.parametrize(

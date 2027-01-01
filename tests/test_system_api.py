@@ -265,7 +265,8 @@ def test_nobody_without_a_grant_sees_anything(world: World) -> None:
     nobody = person(w.core, "nobody")
     assert w.client.get("/api/system/routes", headers=nobody).status_code == 403
     assert w.client.get("/api/system/routes").status_code == 401
-    assert w.client.get("/api/core/nav", headers=nobody).json() == []
+    seen = w.client.get("/api/core/nav", headers=nobody).json()
+    assert [d["domain"] for d in seen] == ["ui", "communication"]  # talking is for everybody
 
 
 def test_a_viewer_sees_system_in_the_menu_and_the_operator_can_do_more(world: World) -> None:

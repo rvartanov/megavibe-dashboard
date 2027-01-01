@@ -162,6 +162,16 @@ try {
   await question.locator("[data-stay]").click();
   assert.equal(await reply.inputValue(), "Half an answer");
 
+  // Nor can it be sent after leaving the conversation: that asks before anything happens.
+  let left = 0;
+  await page.route("**/api/communication/conversations/*/members/me", (route) => { left += 1; return route.fulfill({ status: 204 }); });
+  const out = page.locator("main .mvd-form-actions [data-leave]");
+  await out.click();
+  await out.click();
+  await question.locator("[data-stay]").click();
+  assert.equal(left, 0);
+  assert.equal(await reply.inputValue(), "Half an answer");
+
   // Sent: a page that goes on by itself, or a link after it, asks nothing.
   await page.locator(".mvd-conv-reply button[type=submit]").click();
   await page.locator("main li").filter({ hasText: "Half an answer" }).first().waitFor();

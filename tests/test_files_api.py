@@ -17,7 +17,7 @@ from mvd.app import build_core, create_app
 from mvd.communication.conversations import CREATE, MANAGE, READ, WRITE
 from mvd.core import public, web_files
 from mvd.core.context import Core
-from mvd.core.identity import Kind
+from mvd.core.identity import Kind, Restriction
 from mvd.core.mcp import BODY_LIMIT
 
 API = "/api/communication"
@@ -136,6 +136,7 @@ def test_the_size_limit_counts_what_arrives(client: TestClient, core: Core, anna
 def test_who_may_not_write_anywhere_uploads_nothing(client: TestClient, core: Core) -> None:
     reader = someone(core, "reader", READ)
     assert client.post(FILES, content=b"x", headers=reader[1]).status_code == 403
+    assert client.get(f"{FILES}/limits", headers=reader[1]).json()["enabled"] is False
     assert client.post(FILES, content=b"x").status_code == 401
 
 
@@ -228,15 +229,17 @@ def test_removing_a_file_of_a_message(
 
 
 def test_the_right_on_the_space_counts_too(client: TestClient, core: Core, anna: Person) -> None:
-    """A member without the right to read conversations of this space reads no files of it."""
-    visitor = someone(core, "visitor")
-    core.permissions.grant(
-        visitor[0], by=visitor[0], bootstrap=True, pattern=READ, scope="space:elsewhere"
-    )
+    """A member whose key is not for conversations of this space reads no files of it."""
+    who = someone(core, "visitor")[0]
+    only = Restriction((READ,), "conversation:elsewhere")
+    key = core.identities.issue_token(who.id, "elsewhere", 1, only)[1]
     cid = _start(client, anna, "visitor")
     made = upload(client, anna)
     _post(client, anna, cid, files=[made["id"]])
-    assert client.get(f"{FILES}/{made['id']}", headers=visitor[1]).status_code == 404
+    assert (
+        client.get(f"{FILES}/{made['id']}", headers={"Authorization": f"Bearer {key}"}).status_code
+        == 404
+    )
 
 
 # -- MCP ---------------------------------------------------------------------------------

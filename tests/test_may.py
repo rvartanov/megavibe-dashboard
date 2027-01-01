@@ -41,9 +41,14 @@ def _admin(core: Core) -> Principal:
     return who
 
 
+def _own(one: dict[str, Any]) -> list[dict[str, Any]]:
+    """Without what everybody may do: talking, which is no right."""
+    return [line for line in one["lines"] if line["through"] or not line["everyone"]]
+
+
 def _lines(core: Core, who: Principal) -> dict[tuple[str, str | None], dict[str, Any]]:
     [one] = may.overview(core, who)["may"]
-    return {(line["part"], line["place"]): line for line in one["lines"]}
+    return {(line["part"], line["place"]): line for line in _own(one)}
 
 
 def test_every_action_is_in_exactly_one_place(core: Core) -> None:
@@ -123,7 +128,7 @@ def test_a_single_right_that_does_not_count_is_told(core: Core) -> None:
     assert found["asleep"] == [single.id]
     assert [r["name"] for r in found["roles_asleep"]] == ["reads-tasks"]
     assert [[w["way"] for w in one["ways"]] for one in found["may"]] == [["key"], ["key"]]
-    throughs = [one["lines"][0]["through"][0]["kind"] for one in found["may"]]
+    throughs = [_own(one)[0]["through"][0]["kind"] for one in found["may"]]
     assert sorted(throughs) == ["role", "single"]
 
 
@@ -136,9 +141,9 @@ def test_ways_that_do_the_same_are_told_once(core: Core) -> None:
     core.identities.issue_token(agent.id, "less", restriction=Restriction((READ,), None))
     both, less = may.overview(core, agent)["may"]
     assert {w["way"] for w in both["ways"]} == {"key", "address"}
-    assert both["lines"][0]["level"] == "manage"
+    assert _own(both)[0]["level"] == "manage"
     assert less["ways"][0]["limited"]
-    assert less["lines"][0]["level"] == "look"
+    assert [line["level"] for line in less["lines"]] == ["look"]
 
 
 def test_a_place_inside_another_only_when_it_differs(core: Core) -> None:
@@ -185,7 +190,7 @@ def test_a_role_without_a_key_does_nothing(core: Core) -> None:
     found = may.overview(core, agent)
     assert found["roles_asleep"]
     assert found["asleep"] == []
-    assert found["may"][0]["lines"][0]["through"][0]["kind"] == "single"
+    assert _own(found["may"][0])[0]["through"][0]["kind"] == "single"
 
 
 def test_the_agent_of_mvd_itself_needs_no_key(core: Core) -> None:
@@ -256,7 +261,7 @@ def test_a_role_says_what_it_gives(core: Core) -> None:
     # The page of whoever has the role says the same.
     agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
     [one] = may.overview(core, agent)["may"]
-    without = [{k: v for k, v in line.items() if k != "through"} for line in one["lines"]]
+    without = [{k: v for k, v in line.items() if k != "through"} for line in _own(one)]
     assert without == [{k: v for k, v in line.items() if k != "through"} for line in (wide, home)]
 
 
@@ -268,7 +273,7 @@ def test_a_level_needs_everything_before_it(core: Core) -> None:
     assert line["level"] is None
     agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
     [one] = may.overview(core, agent)["may"]
-    assert [x["level"] for x in one["lines"]] == [None]
+    assert [x["level"] for x in _own(one)] == [None]
 
 
 def test_an_agent_stops_all_machines_only_with_that_right_by_name(core: Core) -> None:

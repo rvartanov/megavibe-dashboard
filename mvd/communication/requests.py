@@ -310,6 +310,7 @@ class Requests:
         state: str | None = None,
         *,
         for_me: bool = False,
+        most: int = LIST_LIMIT,
     ) -> list[Request]:
         """Requests that ``who`` asked, does or decides, in these conversations, newest
         first; with ``state`` only those in that state, with ``for_me`` only those that
@@ -327,7 +328,7 @@ class Requests:
                 request = _request(row, now)
                 if request.conversation in conversations and state in (None, request.status):
                     found.append(request)
-                    if len(found) >= LIST_LIMIT:
+                    if len(found) >= most:
                         break
         return found
 
@@ -647,6 +648,7 @@ class Requests:
                     days=standing.days,
                     per_day=standing.per_day,
                 )
+            there = {m.principal for m in conversation.members}
             # Under the person's name stand only fixed words and their own note, never what
             # the asker wrote; ``reply_to`` points at the request.
             number = "" if choice is None else f" {choice + 1}"
@@ -656,7 +658,8 @@ class Requests:
                 conversation,
                 f"{text}\n\n{extra}" if extra else text,
                 reply_to=found.message,
-                mentions=list(dict.fromkeys((found.asker, found.worker))),
+                # One of them can have left: a request that was handed back comes here again.
+                mentions=[p for p in dict.fromkeys((found.asker, found.worker)) if p in there],
                 generated=True,
                 answers=(found.id, (found.asker, found.worker)),
             )
@@ -701,6 +704,9 @@ class Requests:
                 raise Conflict(f"this request is {found.status}")
             if found.expires_at <= _iso(datetime.now(UTC)):
                 raise Conflict("this request has ended")
+            there = {m.principal for m in conversation.members}
+            if found.asker not in there:
+                raise Conflict("who asked this is not in the conversation any more")
             _both_active(found, principal)
             conn.execute(
                 "UPDATE comm_request SET closed_at = NULL, closed_how = NULL, closed_note = NULL"
@@ -712,7 +718,7 @@ class Requests:
                 conversation,
                 f"{both('communication.request.said.reopened')} ({found.id})",
                 reply_to=found.message,
-                mentions=list(dict.fromkeys((found.asker, found.worker))),
+                mentions=[p for p in dict.fromkeys((found.asker, found.worker)) if p in there],
                 generated=True,
             )
         return self.get(request_id)
@@ -762,7 +768,8 @@ class Requests:
                 f"{both('communication.request.returned')} ({found.id})\n\n{why}",
                 kind="question",
                 reply_to=found.message,
-                mentions=[found.person],
+                # Who decides can have left: the work and the permission stop all the same.
+                mentions=[m.principal for m in conversation.members if m.principal == found.person],
                 told_elsewhere=[found.person],  # the request has its own push
             )
         return self.get(request_id)

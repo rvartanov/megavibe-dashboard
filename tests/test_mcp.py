@@ -86,7 +86,11 @@ def test_the_tool_list_follows_the_grants(core: Core, client: TestClient) -> Non
     admin = _admin(core)
     _, token = _agent(core, admin)
     names = _names(_rpc(client, token, "tools/list"))
-    assert names == {"mvd_whoami", "mvd_my_requests", "mvd_search"}
+    # And with everybody: talking, with the files that go with a message.
+    talking = {n for n in names if n.startswith(("hub_", "file_", "request_"))}
+    assert "hub_start" in talking
+    assert "request_create" not in talking
+    assert names - talking == {"mvd_whoami", "mvd_my_requests", "mvd_search"}
     core.permissions.grant(
         core.identities.by_name("agent-a"),  # type: ignore[arg-type]
         by=admin,

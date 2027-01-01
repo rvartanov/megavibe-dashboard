@@ -121,7 +121,7 @@ def test_a_narrower_credential_does_not_see_the_persons_other_drafts(
 
 
 def test_uploading_needs_the_right_to_add_somewhere(core: Core) -> None:
-    reader = _someone(core, "reader", READ)
+    reader = _someone(core, "reader", READ)  # writes in its conversations, as everybody
     with pytest.raises(PermissionError):
         core.files.upload(reader, "x")
 
