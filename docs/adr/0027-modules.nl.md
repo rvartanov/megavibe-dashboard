@@ -264,7 +264,7 @@ leest die lijst in elk gesprek.
     daar geldig. Een vaste sleutel is niet voor één adres gemaakt; die kun je eraan vastzetten.
     - Voor het inloggen antwoordt MVD hetzelfde bij elke naam met een goede vorm, ook als die niet bestaat of dicht is: in de metadata, de weigering en het begin van
       het inloggen. Alleen het toestemmingsscherm zegt dat een naam onbekend is, zodat de adressen niet verraden welke diensten er zijn.
-    - Een client die geen adres noemt vraagt om `/mcp`, zoals nu. Het toestemmingsscherm toont daarom het hele adres. Bij het inwisselen van de code, bij elke vernieuwing en bij
+    - Een client die geen adres noemt vraagt om `/mcp`, zoals nu. Het kale adres van MVD is hetzelfde als `/mcp`, en nooit het adres van een module. Het toestemmingsscherm toont daarom het hele adres. Bij het inwisselen van de code, bij elke vernieuwing en bij
       elke aanroep moet het adres dat zijn waarvoor de koppeling gemaakt is.
 36. **Wat direct in de lijst staat, en wat je zoekt.** Elk adres kan tools in de lijst hebben en tools die je eerst zoekt. Drie tools van MVD doen dat zoeken:
 

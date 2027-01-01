@@ -1,4 +1,4 @@
-"""The MCP server at ``/mcp`` (ADR 0001 decision 6, ADR 0003 decision 9).
+"""The MCP server at ``/mcp`` and on the bare address (ADR 0001 decision 6, ADR 0003 decision 9).
 
 One server for every entity. The caller signs in with a bearer token, never a cookie, so a
 web page cannot ride on a browser's session. A token bound to an assignment acts as that
@@ -45,6 +45,7 @@ from mcp.server.streamable_http_manager import (
 from mcp.shared.exceptions import MCPError
 from starlette.requests import Request
 from starlette.responses import JSONResponse
+from starlette.routing import Match, Route
 from starlette.types import Receive, Scope, Send
 
 from mvd import __version__
@@ -58,6 +59,7 @@ if TYPE_CHECKING:
 
 PATH = "/mcp"
 URL_PATH = "/mcp/u/{secret}"
+BARE_PATH = "/"
 SECRET_IN_PATH = re.compile(r"/mcp/u/[^/?\s\"]+")
 SEARCH_QUERY = re.compile(r"(/search)\?[^\s\"]*")
 # Where a browser comes back after signing in somewhere: a code that counts once.
@@ -317,6 +319,26 @@ def run_tool(
         return _error(detail if isinstance(detail, str) else json.dumps(detail))
 
 
+class BareRoute(Route):
+    """MCP on the bare address of MVD, where people send an AI service that wants ``/mcp``. Only
+    what no page asks for: a browser that opens the address still gets the page."""
+
+    def __init__(self, server: McpServer) -> None:
+        super().__init__(BARE_PATH, server, methods=["GET", "POST", "DELETE"])
+
+    def matches(self, scope: Scope) -> tuple[Match, Scope]:
+        found, child = super().matches(scope)
+        if found is Match.FULL and scope["method"] in ("GET", "HEAD"):
+            accept = Request(scope).headers.get("accept", "").lower()
+            if (
+                scope["method"] == "HEAD"
+                or "text/event-stream" not in accept
+                or "text/html" in accept
+            ):
+                return Match.NONE, {}
+        return found, child
+
+
 class McpServer:
     """The MCP server of one app: the SDK's session manager and our own sign-in in front."""
 
@@ -431,7 +453,10 @@ class McpServer:
                 )
                 return
             how = "mcp-url" if isinstance(secret, str) else "mcp-bearer" if header else "mcp-none"
-            audit_failed_auth(request, how)
+            # Any scanner sends something to the bare address: without a key that is no sign-in,
+            # and it must not use up the room in the log for those that are.
+            if header or scope["path"] != BARE_PATH:
+                audit_failed_auth(request, how)
             if header:
                 guards_of(request).failures.add(client_key(request))
             from mvd.core.web_oauth import challenge

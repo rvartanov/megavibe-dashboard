@@ -264,7 +264,7 @@ reads that list in every conversation.
     valid there. A fixed key is not made for one address; it can be tied to one.
     - Before sign-in MVD answers the same for every well-formed name, also for one that does not exist or is closed: in the metadata, the refusal and the start of the
       sign-in. Only the consent page says that a name is unknown, so the addresses do not tell which services there are.
-    - A client that names no address asks for `/mcp`, as today. The consent page therefore shows the full address. At the exchange of the code, at each renewal and at
+    - A client that names no address asks for `/mcp`, as today. The bare address of MVD is the same as `/mcp`, and never the address of a module. The consent page therefore shows the full address. At the exchange of the code, at each renewal and at
       each call the address has to be the one the connection was made for.
 36. **What is shown directly, and what is found.** Every address can have tools in the list and tools that are found first. Three tools of MVD do the finding:
 
