@@ -367,7 +367,12 @@ class Service:
             outcome_detail=lambda c: " ".join(
                 [
                     f"conversation={c.id}",
-                    *(f"overseer={m.principal}" for m in c.members if m.oversees),
+                    *(
+                        f"{'by-group' if m.by_group else 'overseer'}={m.principal}"
+                        # As it is read: that tells who takes part from who only oversees.
+                        for m in self.store.visible(who, c.id).members
+                        if m.oversees
+                    ),
                 ]
             ),
         )
@@ -709,7 +714,9 @@ class Service:
 
         def run() -> Request:
             returned = self.requests.hand_back(who, conversation, found.id, reason)
-            self._ping(who, returned)
+            # Who left the conversation hears nothing of it any more.
+            if any(m.principal == returned.person for m in conversation.members):
+                self._ping(who, returned)
             return returned
 
         size = len(reason) if isinstance(reason, str) else 0

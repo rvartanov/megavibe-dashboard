@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Who left a conversation gets no notice any more when the work on a request there is handed back. The log says who is in a new conversation of a group by taking part, apart from who oversees it.
+- Wie een gesprek verliet, krijgt geen melding meer als het werk aan een verzoek daar wordt teruggegeven. Het logboek zegt wie in een nieuw groepsgesprek zit omdat die meedoet, apart van wie er toezicht op houdt.
 - Moving a secret or folder with "Move and keep them out" now also works for somebody whose access stops when unused here, and lasts until a later day there. MVD refused such a move.
 - Een geheim of map verplaatsen met "Verplaats en houd hen erbuiten" werkt nu ook voor iemand van wie de toegang hier stopt zonder gebruik, en daar tot een latere dag duurt. MVD weigerde zo'n verplaatsing.
 - When the name for a new connection is taken, MVD says which one is free. A removed agent keeps its name, also when it never did anything: the log and the policy of a machine can mention it (#428).

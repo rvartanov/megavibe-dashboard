@@ -21,7 +21,7 @@ from test_communication import (  # noqa: F401 (fixtures)
     core,
 )
 
-from mvd.communication.conversations import GROUP, OVERSEE, READ, WRITE
+from mvd.communication.conversations import CREATE, GROUP, OVERSEE, READ, WRITE
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal, Restriction
 from mvd.core.permissions import Grant, Mode
@@ -274,3 +274,21 @@ def test_who_would_read_it_can_be_asked_before_the_conversation_is_opened(
     _takes_part(core, admin, b)
     asked = client.get(f"{API}/conversations/{talk['id']}/group", headers=_auth(b_token))
     assert (asked.status_code, asked.json()["may_mark"]) == (200, False)
+
+
+def test_the_log_says_by_which_right_somebody_is_in_a_new_conversation(
+    core: Core,  # noqa: F811
+    admin: Principal,  # noqa: F811
+    client: TestClient,  # noqa: F811
+) -> None:
+    a, a_token = _someone(core, admin, "agent-a", ())
+    b, _ = _someone(core, admin, "person-b", (), kind=Kind.PERSON)
+    c, _ = _someone(core, admin, "agent-c", ())
+    _takes_part(core, admin, a)
+    _takes_part(core, admin, b)
+    core.permissions.grant(c, by=admin, bootstrap=True, pattern=OVERSEE, scope=OPS)
+    _start(client, a_token, space="ops", group=True)
+    target = [e.target for e in core.audit.entries() if e.action == CREATE][-1]
+    assert f"by-group={b.id}" in target
+    assert f"overseer={c.id}" in target
+    assert f"by-group={c.id}" not in target
