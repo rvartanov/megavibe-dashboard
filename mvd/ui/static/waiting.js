@@ -10,10 +10,11 @@ import { bindProposals, proposalRow } from "/static/proposals.js";
 import { REQUEST_ICONS, answering, bindRequests, loadRequest, outcomeText, requestCard, requestFromHash } from "/static/requests.js";
 import { CASE_ICONS, caseRow } from "/static/cases.js";
 import { TASK_ICONS, waitingTaskCard, waitingTasks } from "/static/tasks.js";
-import { arrange, caseWaits, changes } from "/static/waiting_model.js";
+import { arrange, caseWaits, changes, drawnFrom } from "/static/waiting_model.js";
 import { waitingWiki, waitingWikiCard } from "/static/wiki_proposals.js";
 
 const API = "/api/communication";
+const LATER = "/api/core/later";
 // How long an answer can be taken back before it goes.
 const UNDO_MS = 5000;
 
@@ -156,10 +157,21 @@ const SOURCES = [
   },
 ];
 
-// Every list this person may read: {source, items}, items null when it could not be loaded.
+async function loadLater(json) {
+  try {
+    return await json(LATER);
+  } catch (error) {
+    if (error.signin) throw error;
+    return null;
+  }
+}
+
+// Every list this person may read: {source, items, later}, items null when it could not be
+// loaded. later: what they set aside over all lists, null when that could not be read.
 export async function loadWaiting(json, me) {
   const may = SOURCES.filter((s) => !s.action || me.actions.includes(s.action));
-  return Promise.all(may.map(async (source) => {
+  const aside = loadLater(json);
+  const lists = await Promise.all(may.map(async (source) => {
     try {
       return { source, items: await source.load(json) };
     } catch (error) {
@@ -167,6 +179,8 @@ export async function loadWaiting(json, me) {
       return { source, items: null };
     }
   }));
+  const later = await aside;
+  return lists.map((list) => ({ ...list, later }));
 }
 
 export const waitingCount = (lists) => arrange(lists, Date.now()).waits.length;
@@ -174,10 +188,25 @@ export const waitingCount = (lists) => arrange(lists, Date.now()).waits.length;
 const failedLines = (ctx, lists) => lists.filter(({ items }) => items === null)
   .map(({ source }) => `<p class="ds-callout ds-callout--warning">${esc(ctx.t(`waiting.${source.id}.failed`))}</p>`).join("");
 
+// Setting one thing aside, or taking it back.
+function laterPart(ctx, { later }, what) {
+  const { t } = ctx;
+  if (!later) return "";
+  if (later.until) {
+    return `<div class="mvd-form-actions"><span class="ds-muted">${esc(t("waiting.later.until", { when: formatDateTime(later.until) }))}</span>
+      <button class="ds-btn" type="button" data-later-back>${esc(t("waiting.later.back"))}</button></div>`;
+  }
+  if (later.over) return `<p class="ds-muted">${esc(t("waiting.later.over"))}</p>`;
+  if (!later.choices.length) return "";
+  return `<details class="mvd-mon-more"><summary aria-label="${esc(t("waiting.later.named", { what }))}">${esc(t("waiting.later"))}</summary>
+    <div class="mvd-form-actions">${later.choices.map((c) => `<button class="ds-btn" type="button" data-later="${esc(c.when)}">${esc(t(`waiting.later.${c.when}`, { when: formatDateTime(c.until) }))}</button>`).join("")}</div></details>`;
+}
+
 function itemHtml(ctx, entry, me) {
   const { source, item, at } = entry;
   const when = Number.isNaN(Date.parse(at)) ? "" : ` · ${esc(ctx.t("waiting.since", { when: formatDateTime(at) }))}`;
-  return `<li class="mvd-waiting__item" data-item="${esc(entry.key)}"><p class="ds-muted mvd-waiting__what">${esc(ctx.t(`waiting.${source.id}.one`))}${when}</p>${source.card(ctx, item, me)}</li>`;
+  const what = ctx.t(`waiting.${source.id}.one`);
+  return `<li class="mvd-waiting__item" data-item="${esc(entry.key)}"><p class="ds-muted mvd-waiting__what">${esc(what)}${when}</p>${source.card(ctx, item, me)}${laterPart(ctx, entry, what)}</li>`;
 }
 
 export async function waitingSection(ctx) {
@@ -189,6 +218,7 @@ export async function waitingSection(ctx) {
     <div data-asked></div><div data-failed></div>
     <ul class="mvd-waiting__list" data-list="waits"></ul>
     <p data-waiting-none hidden>${esc(t("waiting.none"))}</p>
+    <details class="mvd-mon-more" data-block="aside" hidden><summary></summary><ul class="mvd-waiting__list" data-list="aside"></ul></details>
     <details class="mvd-mon-more" data-block="running" hidden><summary></summary><ul class="mvd-waiting__list" data-list="running"></ul></details>
     <details class="mvd-mon-more" data-block="handled" hidden><summary></summary><ul class="mvd-waiting__list" data-list="handled"></ul></details>
     <p><a href="#/approvals">${esc(t("approvals.all"))}</a></p></section>`;
@@ -216,8 +246,9 @@ export function bindWaiting(ctx, root, lists, me, changed) {
   const { t } = ctx;
   const box = root.querySelector(".mvd-waiting");
   const said = box.querySelector("#waiting-said");
-  const shown = { waits: new Map(), running: new Map(), handled: new Map() };
+  const shown = { waits: new Map(), aside: new Map(), running: new Map(), handled: new Map() };
   const last = new Map();
+  let later = null;
   const find = (key) => box.querySelector(`[data-item="${CSS.escape(key)}"]`);
   const refused = (source) => (error) => { said.textContent = t(refusal(error, source.refused)); };
   // Reads everything again after a step of the person here.
@@ -235,12 +266,34 @@ export function bindWaiting(ctx, root, lists, me, changed) {
       said.textContent = text;
       el.remove();
       shown.waits.delete(entry.key);
+      shown.aside.delete(entry.key);
       const { id, key } = entry.source;
       last.set(id, (last.get(id) || []).filter((item) => key(item) !== key(entry.item)));
       // The button that had the focus is gone: go on from the heading above what is left.
       box.querySelector("#waiting-title").focus({ preventScroll: true });
       await again().catch((error) => { if (error.signin) throw error; });
     }, refused(entry.source), () => me);
+  }
+
+  function bindLater(entry, el) {
+    for (const button of el.querySelectorAll("[data-later], [data-later-back]")) {
+      button.addEventListener("click", async () => {
+        const { later: when } = button.dataset;
+        button.disabled = true;
+        try {
+          await (when
+            ? ctx.json(LATER, { method: "POST", body: JSON.stringify({ item: entry.key, at: entry.at, when }) })
+            : ctx.json(`${LATER}/back`, { method: "POST", body: JSON.stringify({ item: entry.key }) }));
+          await again();
+          said.textContent = t(when ? "waiting.later.done" : "waiting.later.was_back");
+          box.querySelector("#waiting-title").focus({ preventScroll: true });
+        } catch (error) {
+          if (error.signin) return ctx.signin();
+          button.disabled = false;
+          said.textContent = t("waiting.later.failed");
+        }
+      });
+    }
   }
 
   function place(name, entries) {
@@ -267,7 +320,8 @@ export function bindWaiting(ctx, root, lists, me, changed) {
         else list.insertBefore(next, before ? before.nextSibling : list.firstChild);
         el = next;
         bind(entry, el);
-        shown[name].set(entry.key, JSON.stringify(entry.item));
+        bindLater(entry, el);
+        shown[name].set(entry.key, drawnFrom(entry));
       }
       before = el;
     }
@@ -278,7 +332,8 @@ export function bindWaiting(ctx, root, lists, me, changed) {
     if (!box.isConnected) return;
     // A list that cannot be read now keeps what it showed.
     for (const { source, items } of now) if (items) last.set(source.id, items);
-    const { waits, running } = arrange(now.map((l) => ({ ...l, items: l.items || last.get(l.source.id) })), Date.now());
+    later = now[0]?.later || later;
+    const { waits, running, aside } = arrange(now.map((l) => ({ ...l, later, items: l.items || last.get(l.source.id) })), Date.now());
     const known = new Set(shown.waits.keys());
     const first = box.dataset.drawn !== "1";
     box.dataset.drawn = "1";
@@ -288,6 +343,7 @@ export function bindWaiting(ctx, root, lists, me, changed) {
       block.hidden = !number;
       block.querySelector("summary").textContent = t(`waiting.${name}`, { count: number });
     };
+    fold("aside", place("aside", aside));
     fold("running", place("running", running));
     if (handled) {
       fold("handled", place("handled", handled.map((r) => ({ key: `handled:${r.id}`, source: HANDLED, item: r, at: HANDLED.at(r) }))));

@@ -914,7 +914,7 @@ class Service:
         if kind not in ("conv", "task") or not ref:
             raise ConversationError("item is like conv:<id> or task:<id>")
         if action in ("later", "back"):
-            raise ConversationError("setting an item aside for later is not in MVD yet")
+            raise ConversationError("only a person sets an item aside, on the Reception")
         if kind == "conv" and action == "read":
             return {"ok": True, "read_upto": self.mark_read(who, ref, None)}
         if kind == "task" and action in ("accept", "done", "refuse"):
@@ -1710,7 +1710,7 @@ def tools(core: Core) -> list[Tool]:
             "hub_attention_act",
             "Do one action on an item from hub_attention, with your own rights: read on"
             " conv:<id> marks it read; accept, done or refuse on task:<id> sets the task's"
-            " status. Setting an item aside for later is not in MVD.",
+            " status. Only a person sets an item aside, on the Reception.",
             attention_act,
             action=READ,
             read_only=False,

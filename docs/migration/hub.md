@@ -2,7 +2,8 @@
 
 [Nederlands](hub.nl.md)
 
-Status: proposed. This is the plan for [ADR 0013](../adr/0013-entrances-hub-and-wiki.md)
+Status: built. What is left is per installation: the cutover below, and after it the last step
+(switching the listener and the old hub off). This is the plan for [ADR 0013](../adr/0013-entrances-hub-and-wiki.md)
 section D (decisions 12 and 13): agents keep calling the hub's address with their **old hub
 tokens and paths** until each has moved to MVD; then the listener is switched off on the
 maintainer's word. It follows the [vault's compatibility listener](secrets-service.md) (gate
@@ -54,7 +55,7 @@ next section. "Service" names the call that does the work (each goes through `Co
 | `GET /v0/me` | yes | principal; `domains` from the caller's MVD grants per space |
 | `GET /v0/inbox`, `POST /v0/inbox/seen` | yes | communication `Service.inbox`, `mark_seen` |
 | `GET /v0/attention` | yes | communication `Service.attention` |
-| `POST /v0/attention/act` | yes | `Service.attention_act`: `read` on `conv:<id>`, `accept`, `done`, `refuse` on `task:<id>`; `later` and `back` give 400 (no "later" marks in MVD yet) |
+| `POST /v0/attention/act` | yes | `Service.attention_act`: `read` on `conv:<id>`, `accept`, `done`, `refuse` on `task:<id>`; `later` and `back` give 400 (a person sets things aside on the Reception, ADR 0025 decision 16) |
 | `GET /v0/conversations`, `POST /v0/conversations` | yes | `Service.conversations`, `start` |
 | `GET/POST /v0/conversations/{id}/members` | yes | `Service.read` (members), `add_member` |
 | `GET/POST /v0/conversations/{id}/messages` | yes | `Service.read`, `post` |
@@ -163,7 +164,9 @@ The old hub keeps running for these until a later step, on its own routes behind
 - **`/v0/aria/check`: critical infrastructure, must not break.** The shell tunnel's proxy asks
   it before every tunnel. It stays on the old hub, which keeps its own token table, so the
   same tokens keep passing. The proxy must keep sending this path to the old hub. A rehearsal
-  checks it before and after the switch.
+  checks it before and after the switch. Machine access through MVD
+  ([ADR 0016](../adr/0016-machine-access.md)) replaces that tunnel; once it is off, nothing asks
+  this path any more.
 - OAuth clients and the hub's `/mcp`, web sessions and passkeys, beacons and wake routes.
 - Agents that call the hub's `/v0` with an MVD proof instead of a hub token (only where the hub
   has MVD sign-in set up): the listener takes hub tokens only, so they move to MVD's `/mcp`.
@@ -343,7 +346,8 @@ old hub keeps running for `/v0/aria/check`, so on one machine one of them needs 
      kept in the old directory does not come along, so on an MVD that is already used for other
      domains a second cutover needs its own plan first.
 6. After 14 days without rollback, and once every agent has moved, the listener is switched
-   off on the maintainer's word and the hub repository is archived with a pointer.
+   off on the maintainer's word and the hub repository is archived with a pointer. The old hub
+   itself can stop when nothing asks `/v0/aria/check` and the beacon paths any more.
 
 ## Build order
 

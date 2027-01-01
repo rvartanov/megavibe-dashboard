@@ -1,6 +1,7 @@
 // What waits for you on the Reception, in two open screens of one person, on the MVD of
 // tools/pages/serve.py: an answer can be taken back, goes by itself after that, leaves the
-// other screen without a tap, and an idle screen asks for little more than the mark.
+// other screen without a tap, and an idle screen asks for little more than the mark. What is
+// set aside leaves both screens and the number, and comes back when the person says so.
 //
 //   node tools/pages/waiting.mjs https://localhost:PORT STATE.json
 import assert from "node:assert/strict";
@@ -30,6 +31,23 @@ try {
   const step = card(here, "acme/app").locator(".mvd-approval__request");
   assert.equal(await step.isVisible(), true, "the request of an approval is open");
   assert.match(await step.innerText(), /repository\.visibility[^]*"public"|"public"[^]*repository\.visibility/);
+
+  // Set aside until tomorrow: gone from the list and the number in both screens, and kept apart.
+  const waiting = async (page) => Number((await page.locator("#waiting-title").innerText()).match(/\d+/)[0]);
+  const all = await waiting(here);
+  const day = "Which day suits the restart?";
+  await card(here, day).locator("summary", { hasText: /^Later$/ }).click();
+  await card(here, day).locator("[data-later=tomorrow]").click();
+  await card(here, day).waitFor({ state: "detached", timeout: 10_000 });
+  await card(there, day).waitFor({ state: "detached", timeout: 10_000 });
+  assert.equal(await waiting(here), all - 1);
+  const aside = here.locator("[data-block=aside]");
+  await aside.locator("summary").first().click();
+  await aside.locator("[data-item]").filter({ hasText: day }).getByText(/Back on \d\d-\d\d-\d{4} \d\d:\d\d/).waitFor();
+  await aside.locator("[data-later-back]").click();
+  await card(here, day).waitFor();
+  await card(there, day).waitFor({ timeout: 10_000 });
+  assert.equal(await waiting(here), all);
 
   // Taken back: nothing went, and the card is as it was.
   const question = card(here, "When can the photos move?");

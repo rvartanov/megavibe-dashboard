@@ -4,6 +4,8 @@
 
 - MVD keeps what a person set aside for later: `GET` and `POST /api/core/later` and `POST /api/core/later/back`, only for that person in their own browser session. Adds one table (#52).
 - MVD onthoudt wat iemand opzij zette voor later: `GET` en `POST /api/core/later` en `POST /api/core/later/back`, alleen voor die persoon in de eigen browsersessie. Voegt één tabel toe (#52).
+- On the Reception you can set one thing aside, until tomorrow or for a week. It leaves the list and the number in the menu, stands under "Set aside", and comes back by itself at 08:00, or at once when something new happens to it. After a week it cannot go again. Only you see this (#52).
+- Op de Receptie kun je één ding opzij zetten, tot morgen of een week. Het gaat uit de lijst en uit het getal in het menu, staat onder "Opzij gezet" en komt vanzelf terug om 08:00, of meteen als er iets nieuws mee gebeurt. Na een week kan het niet nog eens. Alleen jij ziet dit (#52).
 - Monitoring names a service that keeps being started again. systemd does not call it failed when it waits between two tries, so the check on services showed nothing wrong. One restart gives no notice. It needs the new `mvd-agent` on the machine (#54).
 - De bewaking noemt een dienst die steeds opnieuw wordt gestart. systemd noemt die niet mislukt als hij tussen twee pogingen wacht, dus de controle op diensten zag niets. Eén herstart geeft geen melding. De nieuwe `mvd-agent` op de machine is nodig (#54).
 - An app that calls itself `degraded` in its health answer now shows as a warning; MVD could not read that word.
