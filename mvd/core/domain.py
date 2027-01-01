@@ -107,6 +107,10 @@ class Domain:
     # Tools that come and go while MVD runs (ADR 0027): asked again for every list and every
     # call, for this caller alone. One with the name of a tool above is left out.
     live_tools: Callable[[Core, Principal], Sequence[Tool]] | None = None
+    # What of this domain a new connection sees, chosen while connecting (ADR 0027 decision 34; only
+    # the modules domain gives one). It refuses what this person may not choose, before anything is
+    # made; what it gives back stores the choice for the connection, in the same transaction.
+    sees: Callable[[Core, Principal, frozenset[str]], Callable[[str], None]] | None = None
     # Subscribes this domain's event handlers on ``core.events``; called once per core, after
     # it is built (so also in a command-line process that publishes events).
     listen: Callable[[Core], None] | None = None

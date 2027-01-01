@@ -48,6 +48,7 @@ Singles = Annotated[list[SingleRight], BeforeValidator(lambda v: v or [])]
 
 
 Place = Annotated[str, StringConstraints(min_length=1, max_length=200)]
+Modules = Annotated[list[Place], Field(max_length=choices.MAX_PLACES)]
 # None: everything its rights give, as for a connection nobody chose for.
 Places = Annotated[list[Place], Field(max_length=choices.MAX_OWN)] | None
 
@@ -79,6 +80,18 @@ def said(places: frozenset[str] | None) -> str:
     return "sees=all" if places is None else f"sees={len(places)}: {' '.join(sorted(places))}"[:400]
 
 
+def _others(
+    core: Core, who: Principal, wanted: frozenset[str]
+) -> tuple[Callable[[str], None], ...]:
+    """What another domain shows a connection; nobody can choose it when no domain has it."""
+    if not wanted:
+        return ()
+    found = tuple(d.sees(core, who, wanted) for d in core.domains if d.sees is not None)
+    if not found:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "one of these parts of MVD is unknown")
+    return found
+
+
 @dataclass(frozen=True)
 class Made:
     principal: Principal
@@ -100,12 +113,15 @@ def connect_new(
     sort: Sort | None = None,
     finish: Callable[[Principal, str], str] | None = None,
     places: Iterable[str] | None = None,
+    modules: Iterable[str] = (),
 ) -> Made:
     """Make the who, give it everything and make its way in; all of it or nothing. ``via=None``:
     ``finish(principal, assignment)`` makes the way in, in the same transaction. ``days`` is
     about the way in, ``gets_end`` about everything it gets. ``places``: what that way in sees
-    of MVD itself (ADR 0027 decision 34); None: all that its rights give."""
+    of MVD itself (ADR 0027 decision 34); None: all that its rights give. ``modules``: the
+    modules it sees, by their own rule."""
     sees = checked(core, places, None)
+    others = _others(core, who, frozenset(modules))
     wanted = list(dict.fromkeys(roles))
     if not wanted and not grants:
         raise HTTPException(
@@ -158,16 +174,19 @@ def connect_new(
         except (RoleError, GrantError) as exc:
             raise bad_request(exc) from None
         answer = finish(entity, assignment) if finish is not None else key
-        if sees is not None:
+        if sees is not None or others:
             # It is new, so this is the one way in it has.
             [way] = [str(t["id"]) for t in core.identities.tokens(entity.id)] + [
                 c.id for c in core.oauth.connections(entity.id)
             ]
             with core.store.unit() as conn:
                 choices.put_own(conn, way, sees)
-            core.audit.append(
-                who.actor, MANAGE, f"principal:{entity.id} connection={way} {said(sees)}", "ok"
-            )
+            if sees is not None:
+                core.audit.append(
+                    who.actor, MANAGE, f"principal:{entity.id} connection={way} {said(sees)}", "ok"
+                )
+            for choose in others:
+                choose(way)
         return Made(entity, assignment, answer, tuple(more))
 
     line = f"connect name={name} via={via or 'oauth'} end={days} gets_end={gets_end}"

@@ -126,18 +126,26 @@ export async function loadChoices(ctx, may, principal) {
   return list.length ? { list, chosen } : null;
 }
 
+// While connecting: what the new connection sees. Empty for who does not manage modules.
+export const loadModules = async (ctx, may) => (may("modules.module.manage") && may("core.service.read") ? optional(ctx.json(API), []) : []);
+
+const placeBox = (place, text, on) => `<label class="ds-check"><input type="checkbox" name="module" value="${esc(place)}"${on ? " checked" : ""}> <span>${esc(text)}</span></label>`;
+const placeBoxes = (t, list, chosen) => list.map((m) => `<fieldset class="ds-field mvd-choice"><legend class="ds-label">${esc(m.name)}</legend>${placeBox(`module:${m.name}`, t("modules.choose_all"), chosen.has(`module:${m.name}`))}
+      ${reads(m).map((a) => placeBox(`module:${m.name}/${a.name}`, a.name, chosen.has(`module:${m.name}/${a.name}`))).join("")}</fieldset>`).join("");
+
+export const modulesField = (t, list) => (list.length ? `<details class="mvd-mon-more" data-modules-field><summary>${esc(t("modules.connect"))}</summary>
+  <p class="ds-hint">${esc(t("modules.choose_hint"))}</p>${placeBoxes(t, list, new Set())}</details>` : "");
+
 // For one connection: `id` is its key or the sign-in of an app, `name` what the page calls it.
 export function choicePart(ctx, choices, id, name) {
   if (!choices) return "";
   const { t } = ctx;
   const chosen = new Set(choices.chosen[id] || []);
-  const box = (place, text) => `<label class="ds-check"><input type="checkbox" name="place" value="${esc(place)}"${chosen.has(place) ? " checked" : ""}> <span>${esc(text)}</span></label>`;
   return `<details class="mvd-mon-more"><summary aria-label="${esc(t("modules.choose_named", { name, count: chosen.size }))}">${esc(t("modules.choose", { count: chosen.size }))}</summary><form class="mvd-route-form" data-module-choice="${esc(id)}">
     <p class="ds-hint">${esc(t("modules.choose_hint"))}</p>
-    ${choices.list.map((m) => `<fieldset class="ds-field mvd-choice"><legend class="ds-label">${esc(m.name)}</legend>${box(`module:${m.name}`, t("modules.choose_all"))}
-      ${reads(m).map((a) => box(`module:${m.name}/${a.name}`, a.name)).join("")}</fieldset>`).join("")}
+    ${placeBoxes(t, choices.list, chosen)}
     <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("modules.save"))}</button></div></form></details>`;
 }
 
 export const bindChoices = (ctx, change, principal) => onEach(ctx.main)("form[data-module-choice]", "submit", (el, data) =>
-  change(() => send(ctx, `${API}/choices/${encodeURIComponent(principal)}/${encodeURIComponent(el.dataset.moduleChoice)}`, "PUT", { places: data.getAll("place") }), "access.saved"));
+  change(() => send(ctx, `${API}/choices/${encodeURIComponent(principal)}/${encodeURIComponent(el.dataset.moduleChoice)}`, "PUT", { places: data.getAll("module") }), "access.saved"));

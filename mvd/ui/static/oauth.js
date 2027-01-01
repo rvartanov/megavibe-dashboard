@@ -6,7 +6,8 @@ import { refusalReason } from "/static/refusals.js";
 import { bindSees, loadPlaces, picked, placesOf, seesField } from "/static/sees.js";
 import { esc } from "/static/ds/js/nav.js";
 import { figurePage } from "/static/brand.js";
-import { refusalText } from "/static/access.js";
+import { refusalText, rights } from "/static/access.js";
+import { loadModules, modulesField } from "/static/modules.js";
 import { endSession } from "/static/page_person.js";
 import { chosen, nameField, rightsField, rolesField } from "/static/connect.js";
 import { bindDates, endField, endOf, wayEndOf } from "/static/ends.js";
@@ -62,10 +63,12 @@ export async function showOAuth(ctx) {
   let actions;
   let packages;
   let all;
+  let modules;
   try {
     request = await ctx.json(`${API}/oauth/requests/${id}`);
     roles = (await ctx.json(`${API}/estate/roles`)).filter((r) => r.active);
     [actions, packages, all] = await Promise.all([ctx.json(`${API}/actions`), ctx.json(`${API}/packages`), loadPlaces(ctx)]);
+    modules = await loadModules(ctx, (await rights(ctx)).may);
   } catch (error) {
     if (error.signin) throw error;
     if (needsSignIn(error)) return signInAgain(ctx);
@@ -94,7 +97,7 @@ export async function showOAuth(ctx) {
       <div data-who="new">${nameField(t, request.suggested_name)}
       ${rolesField(t, roles)}
       ${rightsField(t, actions, packages)}
-      ${all ? seesField(t, all) : ""}</div>
+      ${all ? seesField(t, all) : ""}${modulesField(t, modules)}</div>
       ${endField(ctx, { label: "ends.sign_in", start: "quarter", hint: t("oauth.days_hint", { minutes: request.access_minutes }) })}
       <div data-who="new">${endField(ctx, { label: "ends.gets", name: "gets" })}</div>
       <p id="oauth-status" role="status"></p>
@@ -139,7 +142,7 @@ export async function showOAuth(ctx) {
     if (data.get("who") === "existing") return decide({ approve: true, replaces: data.get("replaces"), ...wayEndOf(data) });
     const { gets, wrong } = chosen(t, data);
     if (wrong) return say(wrong);
-    decide({ approve: true, name: data.get("name").trim(), ...wayEndOf(data), gets_end: endOf(data, "gets"), ...gets, ...placesOf(data) });
+    decide({ approve: true, name: data.get("name").trim(), ...wayEndOf(data), gets_end: endOf(data, "gets"), ...gets, ...placesOf(data), modules: data.getAll("module") });
   });
   main.querySelector("button[data-deny]").addEventListener("click", () => decide({ approve: false }));
 }

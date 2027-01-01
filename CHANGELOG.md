@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Modules can be chosen while connecting as well, by whoever manages them. Before, that was only possible afterwards, on the page of the agent.
+- Modules kun je ook al bij het verbinden kiezen, als je ze beheert. Dat kon eerst alleen achteraf, op de pagina van de agent.
 - What a connection sees is chosen on the page too: while connecting, by sign-in or with a key, and later under the connection on the page of the agent. The page offers only what the chosen roles and rights give.
 - Wat een koppeling ziet, kies je ook op de pagina: bij het verbinden, met aanmelden of met een sleutel, en later onder de koppeling op de pagina van de agent. De pagina biedt alleen aan wat de gekozen rollen en rechten geven.
 - A connection of an AI can be given less than its role: a person chooses which parts of MVD, or which single tools, a key or the sign-in of an app sees ([how](docs/connect-ai.md#what-a-connection-sees)). It gives no right, and it holds at every call, also for search, files and tokens for a service. A key with such a choice works only over MCP. Nothing changes for a connection until somebody chooses.

@@ -10,7 +10,7 @@ import { agentShown, roleShown } from "/static/actor.js";
 import { chosen, nameField, rightsField, rolesField, withoutRisky } from "/static/connect.js";
 import { bindDates, changeEnd, endField, endOf, keyUsed, untilText, wayEndOf } from "/static/ends.js";
 import { loadMay, mayPart } from "/static/may.js";
-import { bindChoices, choicePart, loadChoices } from "/static/modules.js";
+import { bindChoices, choicePart, loadChoices, loadModules, modulesField } from "/static/modules.js";
 import { bindSees, bindSeesParts, loadPlaces, loadSees, picked, placesOf, seesField, seesPart } from "/static/sees.js";
 import { readerPart } from "/static/vault_reader.js";
 
@@ -42,7 +42,7 @@ export async function showConnect(ctx) {
     return;
   }
   const roles = (await ctx.json(`${API}/estate/roles`)).filter((r) => r.active);
-  const [actions, packages, all] = await Promise.all([ctx.json(`${API}/actions`), ctx.json(`${API}/packages`), loadPlaces(ctx)]);
+  const [actions, packages, all, modules] = await Promise.all([ctx.json(`${API}/actions`), ctx.json(`${API}/packages`), loadPlaces(ctx), loadModules(ctx, may)]);
   const wanted = new URLSearchParams(location.hash.split("?")[1] || "").get("role");
   const address = `${agentsOrigin(me)}/mcp`;
   main.innerHTML = `<p><a href="${PAGE}">${esc(t("who.back"))}</a></p><h1>${esc(t("agents.connect"))}</h1>
@@ -56,7 +56,7 @@ export async function showConnect(ctx) {
       ${nameField(t)}
       ${rolesField(t, roles, wanted)}
       ${rightsField(t, actions, packages)}
-      ${all ? `${seesField(t, all)}<p class="ds-hint">${esc(t("sees.key_hint"))}</p>` : ""}
+      ${all ? `${seesField(t, all)}<p class="ds-hint">${esc(t("sees.key_hint"))}</p>` : ""}${modulesField(t, modules)}
       <fieldset class="ds-field mvd-choice"><legend class="ds-label">${esc(t("who.sort"))}</legend>
       ${["ai", "program"].map((s) => `<label class="ds-check"><input type="radio" name="sort" value="${s}" required> ${esc(t(`who.sort.${s}`))}</label>`).join("")}</fieldset>
       <fieldset class="ds-field mvd-choice"><legend class="ds-label">${esc(t("agents.key.via"))}</legend>
@@ -95,7 +95,7 @@ export async function showConnect(ctx) {
     if (wrong) return say(wrong);
     button.disabled = true;
     try {
-      const answer = await send(ctx, `${API}/estate/connections`, "POST", { name, ...gets, sort: data.get("sort"), via: data.get("via"), ...wayEndOf(data), gets_end: endOf(data, "gets"), ...placesOf(data) });
+      const answer = await send(ctx, `${API}/estate/connections`, "POST", { name, ...gets, sort: data.get("sort"), via: data.get("via"), ...wayEndOf(data), gets_end: endOf(data, "gets"), ...placesOf(data), modules: data.getAll("module") });
       const role = roles.find((r) => r.id === gets.role)?.name || "";
       keepOnce(answer.assignment || answer.principal, credentialEntry(ctx, answer, name, role, me));
       // Without the right to see agents there is no page to go to: show the key here.

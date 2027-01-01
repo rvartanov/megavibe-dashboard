@@ -21,7 +21,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from mvd.core.connecting import MAX_SINGLE, Places, Singles, connect_new
+from mvd.core.connecting import MAX_SINGLE, Modules, Places, Singles, connect_new
 from mvd.core.context import Core
 from mvd.core.ends import End, KeyEnd
 from mvd.core.identity import (
@@ -124,6 +124,7 @@ class NewConnection(KeyEnd):
     gets_end: End = End()
     # What it sees of MVD itself (ADR 0027 decision 34); then it works only over MCP.
     places: Places = None
+    modules: Modules = Field(default_factory=list)
 
 
 class NewWho(NewConnection):
@@ -573,6 +574,7 @@ def routes(api: APIRouter, core: Core) -> None:
             via=body.via,
             sort=body.sort,
             places=body.places,
+            modules=body.modules,
         )
         return {
             "principal": made.principal.id,

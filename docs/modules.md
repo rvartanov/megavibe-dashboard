@@ -17,7 +17,7 @@ does not pass it on yet.
 4. Give an agent the right `modules.action.read` on `module:<name>`, or on
    `module:<name>/<action>` for one action. A right without a module, or a wide one such as `*`,
    does not reach a module.
-5. On the page of that agent, choose under its connection what it sees. A connection sees no module
+5. Choose what its connection sees, while connecting or later on the page of that agent. A connection sees no module
    until you do, and at most 10 tools of modules together. A renewed key keeps the choice.
 
 Steps 2, 3 and 5 take the right `modules.module.manage`, and a person with a fresh, strong
