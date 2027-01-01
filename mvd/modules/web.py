@@ -79,13 +79,18 @@ def router(core: Core) -> APIRouter:
         if strong:
             person_strong(request, who, MANAGE, target)
 
-    def some(who: Principal) -> None:
-        """Which module it is, only its text says: before that, a right on any one will do."""
-        if MANAGE not in core.permissions.allowed_actions(who):
+    def reach(who: Principal, address: str) -> None:
+        """Before anything is fetched. A new module or a new address takes the right on all of
+        them; who manages one only gets to the address that one already has."""
+        theirs = (scope_of(m.name) for m in modules.all() if m.address == address)
+        if core.permissions.allowed(who, MANAGE) or not any(
+            core.permissions.allowed(who, MANAGE, place) for place in theirs
+        ):
             require(core, who, MANAGE)
 
     def this(who: Principal, manifest: Manifest) -> None:
-        # Only the refusal: a mode that asks first is for the change itself.
+        """That address can say it is another one by now. Only the refusal: a mode that asks
+        first is for the change itself."""
         if not core.permissions.allowed(who, MANAGE, place := scope_of(manifest.name)):
             require(core, who, MANAGE, place)
 
@@ -137,8 +142,8 @@ def router(core: Core) -> APIRouter:
         """What the module at this address says now. A newer version number is taken over;
         nothing else changes before a yes."""
         person(request, who, "look")
-        some(who)
         address = _said(lambda: service.address(body.address))
+        reach(who, address)
         manifest = _said(lambda: service.fetch(address))
         this(who, manifest)
         _said(lambda: service.check_new(manifest))
@@ -175,8 +180,8 @@ def router(core: Core) -> APIRouter:
     @api.post("", status_code=201)
     def approve(body: Approve, who: CallerDep, request: Request) -> dict[str, Any]:
         person(request, who, "approve")
-        some(who)
         address = _said(lambda: service.address(body.address))
+        reach(who, address)
         manifest = _said(lambda: service.fetch(address))
         this(who, manifest)
         if manifest.digest != body.sha256:

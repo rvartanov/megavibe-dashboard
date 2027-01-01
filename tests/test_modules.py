@@ -307,8 +307,12 @@ def test_it_takes_the_right_to_manage_the_service(
     assert not service.disabled
 
 
-def test_who_manages_one_module_looks_at_it_and_says_yes(
-    core: Core, client: TestClient, module: Module, boss: dict[str, str]
+def test_who_manages_one_module_gets_to_that_one_only(
+    core: Core,
+    client: TestClient,
+    module: Module,
+    boss: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     admin = _admin(core)
     person = core.identities.add("person-b", Kind.PERSON)
@@ -319,22 +323,37 @@ def test_who_manages_one_module_looks_at_it_and_says_yes(
     ):
         core.permissions.grant(person, by=admin, bootstrap=True, pattern=pattern, scope=scope)
     theirs = strong_headers(core, core.identities.issue_token(person.id, "t")[1])
-    assert add(client, theirs).status_code == 201
-    # Another one says nothing of itself to them, and gets no yes of theirs.
+    fetched: list[str] = []
+
+    def get(url: str, *, seconds: float, limit: int) -> tuple[int, bytes]:
+        fetched.append(url)
+        return 200, module.body()
+
+    def asks(address: str) -> tuple[int, int]:
+        body = {"address": address}
+        sha = hashlib.sha256(module.body()).hexdigest()
+        look = client.post("/api/modules/look", json=body, headers=theirs)
+        yes = client.post("/api/modules", json={**body, "sha256": sha}, headers=theirs)
+        return look.status_code, yes.status_code
+
+    monkeypatch.setattr(posting, "get_read", get)
+    # A new one takes the right on all of them: nothing is fetched.
+    assert asks(AT) == (403, 403)
+    assert fetched == []
+    assert add(client, boss).status_code == 201
+    module.manifest = manifest(version="2.0", actions=manifest()["actions"][:1])
+    assert asks(AT) == (200, 201)
+    # Nor does any other address say anything.
+    fetched.clear()
+    module.manifest = b"no manifest"
+    assert asks("https://other.example.test") == (403, 403)
+    assert fetched == []
+    # The same address that says it is another one.
     _service(core, client, "other")
     module.manifest = manifest(name="other")
-    seen = client.post("/api/modules/look", json={"address": AT}, headers=theirs)
-    assert seen.status_code == 403
-    sha = hashlib.sha256(module.body()).hexdigest()
-    body = {"address": AT, "sha256": sha}
-    assert client.post("/api/modules", json=body, headers=theirs).status_code == 403
+    assert asks(AT) == (403, 403)
     assert [m["name"] for m in client.get("/api/modules", headers=boss).json()] == ["sample"]
-    # Without any such right, nothing is even fetched.
-    nobody = core.identities.add("person-c", Kind.PERSON)
-    headers = strong_headers(core, core.identities.issue_token(nobody.id, "t")[1])
-    module.manifest = b"no manifest"
-    seen = client.post("/api/modules/look", json={"address": AT}, headers=headers)
-    assert seen.status_code == 403
+    assert ("module:other authorized", "denied") in log_of(core, MANAGE)
 
 
 def test_an_action_that_comes_back_needs_a_new_choice(

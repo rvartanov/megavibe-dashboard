@@ -22,6 +22,8 @@ does not pass it on yet.
 
 Steps 2, 3 and 5 take the right `modules.module.manage`, and a person with a fresh, strong
 sign-in. An agent never does them. Whoever manages a module can give others the right to use it.
+With that right on one module only (`module:<name>`), somebody can look at and approve that module at
+the address it already has; a new module or a new address takes the right on all modules.
 
 When the module changes its manifest, the old text stays in use until somebody looks again and
 approves it. Only a new version number is taken over by looking.
