@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Muse through GatewaySynergy: without a side chat there, the Concierge says so instead of calling the key refused, and when that chat is still busy it waits a moment and asks once more.
+- Muse via GatewaySynergy: is daar geen zijchat gekozen, dan zegt de Concierge dat, in plaats van dat de sleutel is geweigerd. Is die chat nog bezig, dan wacht hij even en vraagt het nog een keer.
 - Modules can be chosen while connecting as well, by whoever manages them. Before, that was only possible afterwards, on the page of the agent.
 - Modules kun je ook al bij het verbinden kiezen, als je ze beheert. Dat kon eerst alleen achteraf, op de pagina van de agent.
 - What a connection sees is chosen on the page too: while connecting, by sign-in or with a key, and later under the connection on the page of the agent. The page offers only what the chosen roles and rights give.

@@ -86,6 +86,9 @@ dan een ander. Bij gratis modellen (`:free`) gebeurt dat het snelst.
 1. Maak in GatewaySynergy een eigen toepassing voor MVD, met alleen de modellen die het mag gebruiken en een limiet in dollars.
 2. Vul in MVD het adres en de sleutel in en druk op **Opslaan**.
 
+Muse kan een van die modellen zijn, als `sub-muse-…`. Kies dan eerst in GatewaySynergy een zijchat voor MVD. De vragen van iedereen die
+de Concierge gebruikt gaan dan naar die Muse; wil je alleen je eigen vragen, kies dan [Muse](#muse) zelf.
+
 ### Claude Code
 
 Hiermee gebruikt de Concierge een Claude-abonnement in plaats van een sleutel. **Een abonnement is alleen voor wie het heeft:** laat

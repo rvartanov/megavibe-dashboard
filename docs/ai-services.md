@@ -85,6 +85,9 @@ one then. With free models (`:free`) that happens soonest.
 1. Make an application for MVD in GatewaySynergy, with only the models it may use and a limit in dollars.
 2. Enter the address and the key in MVD and press **Save**.
 
+Muse can be one of those models, as `sub-muse-…`. Choose a side chat for MVD in GatewaySynergy first. The questions of everybody who
+uses the Concierge then go to that Muse; for only your own, choose [Muse](#muse) itself.
+
 ### Claude Code
 
 With this the Concierge uses a Claude plan instead of a key. **A plan is only for the person who has it:** do not let others use
