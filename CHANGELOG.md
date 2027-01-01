@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- What a connection sees is chosen on the page too: while connecting, by sign-in or with a key, and later under the connection on the page of the agent. The page offers only what the chosen roles and rights give.
+- Wat een koppeling ziet, kies je ook op de pagina: bij het verbinden, met aanmelden of met een sleutel, en later onder de koppeling op de pagina van de agent. De pagina biedt alleen aan wat de gekozen rollen en rechten geven.
 - A connection of an AI can be given less than its role: a person chooses which parts of MVD, or which single tools, a key or the sign-in of an app sees ([how](docs/connect-ai.md#what-a-connection-sees)). It gives no right, and it holds at every call, also for search, files and tokens for a service. A key with such a choice works only over MCP. Nothing changes for a connection until somebody chooses.
 - Een koppeling van een AI kan minder krijgen dan haar rol: een persoon kiest welke delen van MVD, of welke losse tools, een sleutel of de aanmelding van een app ziet ([uitleg](docs/connect-ai.md#what-a-connection-sees)). Het geeft geen recht en geldt bij elke aanroep, ook voor zoeken, bestanden en tokens voor een dienst. Een sleutel met zo'n keuze werkt alleen via MCP. Voor een koppeling verandert er niets tot iemand kiest.
 - The check of a repository counts a run that somebody started by hand on the main branch: a good one ends the problem of a failed build, and a failed one opens it. A workflow that only ever runs by hand still does not count.
