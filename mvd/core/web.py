@@ -284,6 +284,9 @@ def require_same_origin(request: Request) -> None:
 
 # Sent by a page of MVD with the reads it does by itself, without the person.
 BACKGROUND_HEADER = "mvd-background"
+# What a key that works only over MCP may fetch, and the tool that takes.
+FILE_AT = re.compile(r"/api/core/files/f_[0-9a-f]{24}")
+FILE_READ = "part:core/file_read"
 # Whom the page that sends a request was loaded for (a principal id).
 PERSON_HEADER = "mvd-person"
 
@@ -349,9 +352,13 @@ def caller(request: Request) -> Principal:
         core.identities.seen(principal.id)
     if principal is not None and principal.chosen is not None:
         # The API would be a way around what was chosen for it (ADR 0027 decision 34). It may
-        # switch itself off; its end and its renewal are read from the key itself.
-        own = f"/api/core/tokens/{principal.token}"
-        if (request.method, request.url.path) != ("DELETE", own):
+        # switch itself off; its end and its renewal are read from the key itself. A file that is
+        # too large for an answer of ``file_read`` it fetches at the address in that answer.
+        asked = (request.method, request.url.path)
+        file = asked[0] == "GET" and FILE_AT.fullmatch(asked[1]) is not None
+        if asked != ("DELETE", f"/api/core/tokens/{principal.token}") and not (
+            file and choices.chosen(principal.chosen, FILE_READ)
+        ):
             core.audit.append(
                 principal.actor, "core.token.use", f"path={request.url.path[:200]}", "denied"
             )
@@ -2462,7 +2469,7 @@ WHOAMI_GUIDE = (
 CHOSEN_GUIDE = (
     " A person chose what this connection sees: `chosen` names the parts. Your role may give more"
     " elsewhere; what is not chosen does not exist here, and only that person changes it."
-    " Its key works only over MCP, so it does not fetch a file at its address."
+    " Its key works only over MCP, apart from fetching a file at the address file_read gives."
 )
 
 

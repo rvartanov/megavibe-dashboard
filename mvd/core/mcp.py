@@ -363,8 +363,11 @@ def instructed(
     if acting is None:
         core.audit.append(who.actor, tool.action, f"instruction={ref[:100]!r}", "denied")
         return _error("not an instruction you may carry out")
-    # What was chosen for this connection stays the limit, with that person's rights as well.
-    return replace(acting, chosen=who.chosen)
+    if who.chosen is None:
+        return acting
+    # What was chosen for this connection stays the limit, with that person's rights as well; its
+    # id goes along, so that work that waits is checked against the choice again.
+    return replace(acting, chosen=who.chosen, token=who.token)
 
 
 def run_tool(

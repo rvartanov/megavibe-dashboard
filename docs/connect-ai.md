@@ -154,7 +154,8 @@ that a chosen tool made.
 
 - Without a choice a connection has all that its rights give, as before.
 - **A key with a choice works only over MCP.** The API would be a way around it. Outside MCP such a
-  key can read its own end (`GET /api/core/token`), renew itself and revoke itself.
+  key can read its own end (`GET /api/core/token`), renew itself and revoke itself, and with
+  `file_read` fetch a file at the address that tool gives.
 - It gets no token for a service or a role at the [token exchange](agent-identity.md), unless that
   one is chosen too. Tools of a service that MVD passes on follow the same choice. A token it
   already has stops when the service asks MVD about it.

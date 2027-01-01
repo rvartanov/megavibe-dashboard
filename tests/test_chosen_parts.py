@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import anyio
@@ -20,8 +21,10 @@ from test_agent_tokens import (
     client,
     core,
 )
+from test_files import key
 from test_mcp import _names, _rpc
 
+from mvd.app import build_core, create_app
 from mvd.core import choices
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
@@ -29,7 +32,7 @@ from mvd.core.mcp import ALWAYS, McpServer, _caller, instructed, run_tool, tools
 from mvd.core.permissions import Mode
 from mvd.core.sessions import SessionError
 
-__all__ = ["client", "core"]
+__all__ = ["client", "core", "key"]
 ALL = ("tasks.*", "docs.*", "monitoring.*", "communication.*", "core.principal.read")
 
 
@@ -231,6 +234,7 @@ def test_an_instruction_of_a_person_stays_within_it(
     acting = instructed(core, narrow, tools_of(core)["task_create"], {"mvd_instruction": "x#1"})
     assert isinstance(acting, Principal)
     assert acting.via
+    assert acting.token == key
     assert core.permissions.allowed(admin, "docs.page.read")
     assert not core.permissions.allowed(acting, "docs.page.read")
 
@@ -456,3 +460,28 @@ def test_what_two_choices_share() -> None:
         "part:a/y", "part:b/x"
     )
     assert choices.common(of("part:a"), of("part:ab")) == of()
+
+
+def test_a_large_file_is_fetched_with_file_read_only(tmp_path: Path, key: Path) -> None:
+    core = build_core(tmp_path / "data", environ={"MVD_FILES_KEY_FILE": str(key)}, origins=[MVD])
+    try:
+        with TestClient(create_app(core), base_url=MVD) as client:
+            who, mine_id, token = _agent(core)
+            with core.files.upload(who, "a.bin") as upload:
+                upload.write(b"\0made up")
+                made = str(upload.finish()["id"])
+            url, mine = f"/api/core/files/{made}", {"Authorization": f"Bearer {token}"}
+
+            def see(*places: str) -> None:
+                with core.store.unit() as conn:
+                    choices.put_own(conn, mine_id, places)
+
+            assert client.get(url, headers=mine).status_code == 200
+            see("part:tasks")
+            assert client.get(url, headers=mine).status_code == 403
+            see("part:tasks", "part:core/file_read")
+            assert client.get(url, headers=mine).content == b"\0made up"
+            assert client.delete(url, headers=mine).status_code == 403
+            assert client.get("/api/core/files/limits", headers=mine).status_code == 403
+    finally:
+        core.store.close()
