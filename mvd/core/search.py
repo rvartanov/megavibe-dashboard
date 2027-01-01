@@ -21,6 +21,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
+from mvd.core import choices
 from mvd.core.identity import Principal
 from mvd.core.settings import TIMEZONE
 
@@ -228,5 +229,8 @@ def readable(core: Core, who: Principal) -> list[Source]:
     return [
         s
         for s in sources(core)
-        if s.action in held and (s.scoped or core.permissions.allowed(who, s.action))
+        if s.action in held
+        and (s.scoped or core.permissions.allowed(who, s.action))
+        # One chosen tool of a part is not that part.
+        and (who.chosen is None or choices.whole(who.chosen, s.action))
     ]

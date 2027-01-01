@@ -281,7 +281,7 @@ def router(core: Core) -> APIRouter:
         """What each connection of this agent was given to see; only those with something."""
 
         def run() -> dict[str, list[str]]:
-            found = {c: sorted(choices.of(core.store, c)) for c in connections(principal)}
+            found = {c: sorted(choices.modules_of(core.store, c)) for c in connections(principal)}
             return {c: places for c, places in found.items() if places}
 
         return perform(core, who, AGENTS, run, scope=f"principal:{principal}")
@@ -292,7 +292,7 @@ def router(core: Core) -> APIRouter:
     ) -> dict[str, list[str]]:
         """Exactly these modules or actions from the next call on. It gives no right."""
         wanted = frozenset(body.places)
-        before = choices.of(core.store, connection)
+        before = choices.modules_of(core.store, connection)
         new = wanted - before
         person(request, who, f"choose {connection}", strong=bool(new))
         if connection not in connections(principal):
@@ -315,7 +315,7 @@ def router(core: Core) -> APIRouter:
 
         def run() -> None:
             with core.store.unit() as conn:
-                choices.put(conn, connection, wanted)
+                choices.put_modules(conn, connection, wanted)
                 for place in changed[1:]:
                     core.audit.append(who.actor, MANAGE, f"{place} {said(place)}", "ok")
 

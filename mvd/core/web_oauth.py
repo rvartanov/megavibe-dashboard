@@ -22,8 +22,16 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import Field, StringConstraints
 
+from mvd.core import choices
 from mvd.core.builtin import had_a_key
-from mvd.core.connecting import MAX_SINGLE, Singles, connect_new, way_in_mode
+from mvd.core.connecting import (
+    MAX_SINGLE,
+    Places,
+    Singles,
+    checked,
+    connect_new,
+    way_in_mode,
+)
 from mvd.core.context import Core
 from mvd.core.ends import End, KeyEnd
 from mvd.core.identity import DEFAULT_TOKEN_DAYS, MACHINE, Kind, Principal
@@ -320,6 +328,9 @@ class OAuthDecision(KeyEnd):
     replaces: str | None = Field(default=None, pattern=r"^p_[0-9a-f]{16}$")
     # Of all the roles and single rights; the other end is that of the sign-in.
     gets_end: End = End()
+    # What this sign-in sees of MVD itself (ADR 0027 decision 34). Not said: all that its rights
+    # give, and for an agent that exists what its last sign-in saw.
+    places: Places = None
 
 
 def api_routes(api: APIRouter, core: Core) -> None:
@@ -367,7 +378,7 @@ def api_routes(api: APIRouter, core: Core) -> None:
                 raise HTTPException(
                     status.HTTP_400_BAD_REQUEST, "an agent that exists keeps its name and roles"
                 )
-            return {"redirect": _reconnect(core, who, request_id, body.replaces, end)}
+            return {"redirect": _reconnect(core, who, request_id, body, end)}
         if body.name is None:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "choose a name")
 
@@ -387,6 +398,7 @@ def api_routes(api: APIRouter, core: Core) -> None:
                 gets_end=body.gets_end,
                 via=None,
                 finish=approve,
+                places=body.places,
             )
         except OAuthError as exc:
             raise HTTPException(exc.status, exc.description) from None
@@ -422,10 +434,11 @@ def _reconnectable(core: Core, who: Principal, client: str) -> list[dict[str, An
     return sorted(found, key=lambda a: (not a["same_app"], a["name"]))
 
 
-def _reconnect(core: Core, who: Principal, request_id: str, agent_id: str, days: End) -> str:
+def _reconnect(core: Core, who: Principal, request_id: str, body: OAuthDecision, days: End) -> str:
     """Approve for an agent that exists: it keeps everything, and every sign-in of an app it had
     stops. By the rule for renewing its key, because the app can then do what the agent may."""
     manage = "core.role.manage"
+    agent_id = body.replaces or ""
     agent = core.identities.present(agent_id)
     roles = core.roles.live_roles_direct(agent) if agent is not None else []
     if (
@@ -453,6 +466,10 @@ def _reconnect(core: Core, who: Principal, request_id: str, agent_id: str, days:
             request_id, entity=agent, assignment=assignment, days=days, by=who, replace=True
         )
         [made] = {c.id for c in core.oauth.connections(agent.id)} - ended
+        if "places" in body.model_fields_set:
+            sees = checked(core, body.places, choices.own_of(core.store, made))
+            with core.store.unit() as conn:
+                choices.put_own(conn, made, sees)
         return location, f"connection={made} ended={','.join(sorted(ended)) or 'none'}"
 
     try:

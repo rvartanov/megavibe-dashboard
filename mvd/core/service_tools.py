@@ -34,7 +34,7 @@ from mvd.core.agent_tokens import may_prove
 from mvd.core.context import Core
 from mvd.core.identity import Principal
 from mvd.core.mcp import can_prove, service_proof, tools_of
-from mvd.core.oidc import USE_ACTION
+from mvd.core.oidc import USE_ACTION, service_scope
 from mvd.core.tools import Tool, ToolError
 
 ENV = "MVD_SERVICE_TOOLS"
@@ -268,6 +268,7 @@ def tools(core: Core) -> list[Tool]:
                 action=USE_ACTION,
                 schema=tool.schema,
                 shown=shown,
+                place=service_scope(source.service),
             )
             for tool in source.tools
         ]

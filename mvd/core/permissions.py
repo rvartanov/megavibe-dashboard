@@ -43,7 +43,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 
-from mvd.core import ends, given, idle
+from mvd.core import choices, ends, given, idle
 from mvd.core.actions import (
     RETIRED,
     Action,
@@ -1539,6 +1539,10 @@ class Permissions:
             limit = principal.restriction
             if limit is not None and not self.within_limit(limit, action, scope):
                 return NO
+            if principal.chosen is not None and not choices.admits(
+                principal.chosen, registered.name, scope
+            ):
+                return NO
             if held is None:
                 held = self.effective_grants(principal)
             because = covering(held, registered, scope)
@@ -1643,6 +1647,10 @@ class Permissions:
             return grant.scope is not None and action.name in named
         return any(_covers(p, action.name, action.risk) for p in self._patterns(grant))
 
+    def actions_of(self, grant: Grant | HolderGrant) -> list[str]:
+        """Every registered action that this right gives, somewhere."""
+        return [a.name for a in self._actions if self.gives(grant, a)]
+
     def patterns(self, grant: Grant | HolderGrant) -> tuple[str, ...]:
         """The action patterns a grant gives, its template written out."""
         return self._patterns(grant)
@@ -1673,6 +1681,7 @@ class Permissions:
                 (not given and _for_all(principal.name, a)) or any(self.gives(g, a) for g in grants)
             )
             and (limit is None or any(_covers(p, a.name, a.risk) for p in limit.patterns))
+            and (principal.chosen is None or choices.names(principal.chosen, a.name))
         ]
 
 

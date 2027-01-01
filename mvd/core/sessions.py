@@ -217,6 +217,8 @@ class Sessions:
         person, token_expires = found
         if person.kind is not Kind.PERSON:
             raise SessionError("browser sessions are for people; agents use tokens")
+        if person.chosen is not None:
+            raise SessionError("this key works only over MCP")
         now = datetime.now(UTC)
         strong = not by_link and self._method(token_id) is not Method.SECRET
         remember = remember and strong
@@ -365,6 +367,8 @@ class Sessions:
         lapsed = remembered and (row[8] is not None or _outlived(str(row[4]), str(row[5]), now))
         found = self._identities.token_principal(str(row[1]))
         if found is None or found[0].id != str(row[0]) or found[0].kind is not Kind.PERSON:
+            return None
+        if found[0].chosen is not None:
             return None
         if touch and str(row[5]) <= iso(now - timedelta(seconds=TOUCH_SECONDS)):
             with self._store.quiet() as conn:

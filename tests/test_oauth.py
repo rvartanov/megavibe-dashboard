@@ -1333,3 +1333,52 @@ def test_an_app_never_takes_the_place_of_who_it_may_not_be(core: Core, client: T
     refused = _reconnect(client, request_id, connection.principal)
     assert refused.status_code == 403
     assert [c.id for c in core.oauth.connections()] == [connection.id]
+
+
+def test_an_app_sees_what_was_chosen_when_it_connected(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    request_id, verifier = _pending(client, admin)
+    body = {
+        "approve": True,
+        "name": "helper",
+        "days": 30,
+        "grants": [{"pattern": "tasks.*"}, {"pattern": "monitoring.*"}],
+        "places": ["part:tasks"],
+    }
+    url = f"/api/core/oauth/requests/{request_id}/decision"
+    wrong = client.post(url, json={**body, "places": ["part:nothing"]}, headers=ORIGIN)
+    assert wrong.status_code == 404
+    code = _query(client.post(url, json=body, headers=ORIGIN).json()["redirect"])["code"]
+    tokens = _exchange(client, code, verifier).json()
+
+    def names(token: str) -> set[str]:
+        return {t["name"] for t in _tools(client, token).json()["result"]["tools"]}
+
+    first = names(tokens["access_token"])
+    assert "task_list" in first
+    assert "monitoring_status" not in first
+    # A new token of the same connection sees the same.
+    again = _token(client, grant_type="refresh_token", refresh_token=tokens["refresh_token"])
+    assert names(again.json()["access_token"]) == first
+    [connection] = core.oauth.connections()
+
+    # The sign-in that takes its place as well, unless the person says something else.
+    def reconnected(**more: Any) -> set[str]:
+        client.cookies.clear()
+        request_id, verifier = _pending(client, admin)
+        done = _reconnect(client, request_id, connection.principal, **more)
+        assert done.status_code == 200, done.text
+        code = _query(done.json()["redirect"])["code"]
+        return names(_exchange(client, code, verifier).json()["access_token"])
+
+    assert reconnected() == first
+    assert "task_list" not in reconnected(places=["part:monitoring"])
+    assert {"task_list", "monitoring_status"} <= reconnected(places=None)
+    # And it is changed on the page of the agent.
+    [now] = core.oauth.connections()
+    changed = client.put(
+        f"/api/core/oauth/connections/{now.id}/choice",
+        json={"places": ["part:monitoring/monitoring_status"]},
+        headers=ORIGIN,
+    )
+    assert changed.status_code == 200, changed.text

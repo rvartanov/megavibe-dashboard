@@ -32,6 +32,7 @@ import logging
 import re
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextvars import ContextVar
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import anyio.to_thread
@@ -49,7 +50,7 @@ from starlette.routing import Match, Route
 from starlette.types import Receive, Scope, Send
 
 from mvd import __version__
-from mvd.core import public
+from mvd.core import choices, public
 from mvd.core.approvals import ApprovalRequired, RequestContext, request_digest, serving
 from mvd.core.identity import Kind, Principal
 from mvd.core.oauth import OAuthError
@@ -102,6 +103,8 @@ def log_config() -> dict[str, Any]:
 # caller is signed in before any of the body is read.
 BODY_LIMIT = 64 * 1024
 LARGE_LIMIT = 3 * 1024 * 1024 // 2
+# How long a client may keep the list of tools (ADR 0027 decision 41), for this caller alone.
+LIST_SECONDS = 5 * 60
 APPROVAL_ID = re.compile(r"ap_[0-9a-f]{24}")
 PROPOSAL_ID = re.compile(r"pr_[0-9a-f]{24}")
 INSTRUCTION_MAX = 200
@@ -184,9 +187,35 @@ def tools_of(core: Core) -> dict[str, Tool]:
                 raise ValueError(f"tool {tool.name} is offered twice")
             if tool.action is not None and tool.action not in core.actions:
                 raise ValueError(f"tool {tool.name} names an unknown action {tool.action}")
-            found[tool.name] = tool
+            found[tool.name] = _placed(tool, domain.name)
     core.tools = (core.domains, found)
     return dict(found)
+
+
+def _placed(tool: Tool, domain: str) -> Tool:
+    return tool if tool.place else replace(tool, place=f"part:{domain}/{tool.name}")
+
+
+# Who it is and where its own requests stand, every connection can ask.
+ALWAYS = frozenset({"mvd_whoami", "mvd_my_requests"})
+
+
+def chosen(who: Principal, tool: Tool) -> bool:
+    """Whether ``tool`` is there for the connection ``who`` came in with."""
+    if who.chosen is None or tool.name in ALWAYS:
+        return True
+    return choices.chosen(who.chosen, tool.place)
+
+
+def chosen_actions(core: Core, who: Principal) -> frozenset[str] | None:
+    """The actions of the tools that were chosen for this connection; None: nobody chose."""
+    if who.chosen is None:
+        return None
+    fixed = tools_of(core)
+    there = [*fixed.values(), *live_tools(core, who, fixed).values()]
+    return frozenset(
+        action for t in there if chosen(who, t) for action in (t.action, *t.also) if action
+    )
 
 
 def _slim(part: Any) -> Any:
@@ -218,7 +247,7 @@ def live_tools(core: Core, who: Principal, fixed: Mapping[str, Tool]) -> dict[st
             if tool.name in fixed or tool.name in found or tool.action not in core.actions:
                 log.warning("a tool of %s is left out: its name or action is no good", domain.name)
                 continue
-            found[tool.name] = tool
+            found[tool.name] = _placed(tool, domain.name)
     return found
 
 
@@ -236,7 +265,8 @@ def visible(core: Core, who: Principal, tools: Mapping[str, Tool]) -> list[Tool]
     return [
         t
         for t in tools.values()
-        if (t.action is None or not allowed.isdisjoint((t.action, *t.also)))
+        if chosen(who, t)
+        and (t.action is None or not allowed.isdisjoint((t.action, *t.also)))
         and (t.shown is None or t.shown(who))
     ]
 
@@ -315,7 +345,8 @@ def instructed(
     if acting is None:
         core.audit.append(who.actor, tool.action, f"instruction={ref[:100]!r}", "denied")
         return _error("not an instruction you may carry out")
-    return acting
+    # What was chosen for this connection stays the limit, with that person's rights as well.
+    return replace(acting, chosen=who.chosen)
 
 
 def run_tool(
@@ -449,6 +480,8 @@ class McpServer:
         who = self._who()
         offered = await anyio.to_thread.run_sync(self._offered, who)
         return types.ListToolsResult(
+            ttl_ms=LIST_SECONDS * 1000,
+            cache_scope="private",
             tools=[
                 types.Tool(
                     name=t.name,
@@ -457,7 +490,7 @@ class McpServer:
                     annotations=types.ToolAnnotations(read_only_hint=t.read_only),
                 )
                 for t in offered
-            ]
+            ],
         )
 
     async def _call_tool(self, ctx: Any, params: types.CallToolRequestParams) -> Any:
@@ -466,7 +499,7 @@ class McpServer:
         if tool is None:
             live = await anyio.to_thread.run_sync(live_tools, self._core, who, self._tools)
             tool = live.get(params.name)
-        if tool is None:
+        if tool is None or not chosen(who, tool):
             raise MCPError(code=-32602, message=f"unknown tool {params.name}")
         arguments = dict(params.arguments or {})
         return await anyio.to_thread.run_sync(run_tool, self._core, who, tool, arguments)

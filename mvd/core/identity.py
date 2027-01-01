@@ -412,6 +412,9 @@ class Principal:
     # that work that waits can end when that is taken back (``Core.way_in_revoked``). None for
     # another sign-in.
     token: str | None = field(default=None, compare=False)
+    # What the connection it came in with was given to see, when a person chose that (ADR 0027
+    # decision 33, :mod:`mvd.core.choices`): every check of a right asks it. None: no choice.
+    chosen: frozenset[str] | None = None
     # On a remembered device whose sign-in no longer counts as strong (see ``sessions``): the
     # person is signed in, but a risky action asks for the passkey first (``Core.perform``).
     lapsed: bool = field(default=False, compare=False)
@@ -1226,7 +1229,7 @@ def _live(
         return None
     if expires is not None and not _not_past(expires):
         return None
-    principal = replace(_row(row), token=token_id)
+    principal = replace(_row(row), token=token_id, chosen=choices.narrowed(conn, token_id))
     if not principal.active:
         return None
     if row[8] is not None:
