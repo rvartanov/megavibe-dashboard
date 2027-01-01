@@ -284,11 +284,11 @@ def test_a_service_that_keeps_restarting(monkeypatch: pytest.MonkeyPatch) -> Non
         "Failed: backup.service; keeps restarting: web.service, feed.service"
     )
 
-    # A required one is named once, as not running.
+    # A required one is named once, as not running; the other one still counts.
     monkeypatch.setattr(host, "_systemctl", systemctl(RESTARTING, "activating\n"))
     needed = host.units({"require": ["web.service"]}, NOW, None)
     assert (needed.status, needed.summary_en) == ("failed", "Not running: web.service")
-    assert needed.metrics == {"down": 1.0, "failed": 0.0, "restarting": 0.0}
+    assert needed.metrics == {"down": 1.0, "failed": 0.0, "restarting": 1.0}
 
 
 def test_reboot(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
