@@ -343,7 +343,9 @@ def test_connecting_with_a_choice(core: Core, client: TestClient, boss: dict[str
     assert "task_list" in found
     assert not {"hb_read", "mvd_search"} & found
     shown = client.get(f"/api/core/principals/{made.json()['principal']}/choices", headers=boss)
-    assert list(shown.json().values()) == [["part:tasks"]]
+    assert list(shown.json()["chosen"].values()) == [["part:tasks"]]
+    # Without the choice: what the page offers to add.
+    assert {"tasks.task.read", "docs.page.read"} <= set(shown.json()["actions"])
 
 
 def test_what_there_is_to_choose(core: Core, client: TestClient, boss: dict[str, str]) -> None:
@@ -354,6 +356,20 @@ def test_what_there_is_to_choose(core: Core, client: TestClient, boss: dict[str,
     names = {t["name"] for p in found["parts"] for t in p["tools"]}
     assert names == set(tools_of(core)) - ALWAYS
     assert found["services"] == [{"place": "service:svc", "name": "svc"}]
+    reads = next(t for t in parts["part:tasks"]["tools"] if t["name"] == "task_list")
+    assert (reads["label"], reads["everyone"]) == ("action.tasks.task.read", False)
+    _role_token(core)
+
+    def given() -> dict[str, Any]:
+        roles = client.get("/api/core/choices", headers=boss).json()["roles"]
+        return next(dict(r) for r in roles if r["name"] == "director")
+
+    role = given()
+    assert role["place"] == "role:director"
+    assert role["actions"] == []
+    _allow(core, "director", "service:svc")
+    role = given()
+    assert role["actions"] == ["core.service.use"]
 
 
 def test_every_tool_has_a_place(core: Core) -> None:

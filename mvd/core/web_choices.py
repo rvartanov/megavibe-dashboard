@@ -8,6 +8,7 @@ sign-in; an agent never does. Modules are chosen by their own rule (:mod:`mvd.mo
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, status
@@ -18,6 +19,7 @@ from mvd.core.agent_tokens import role_scope
 from mvd.core.connecting import Places, checked, said, way_in_mode
 from mvd.core.context import Core
 from mvd.core.identity import MACHINE, Kind, Principal
+from mvd.core.may import ways_of
 from mvd.core.mcp import ALWAYS, tools_of
 from mvd.core.oidc import service_scope
 from mvd.core.permissions import GrantError, Mode
@@ -44,7 +46,9 @@ def routes(api: APIRouter, core: Core) -> None:
     @api.get("/choices")
     def parts(who: CallerDep) -> dict[str, Any]:
         """What there is to choose: the parts of MVD with their tools, each with the actions that
-        show it, and the services and roles a connection can get a proof for."""
+        show it, and the services and roles a connection can get a proof for. With a role goes what
+        it gives, so that the page shows only the tools of a role somebody picks; ``everyone``:
+        a tool that takes no right."""
 
         def run() -> dict[str, Any]:
             labels = {d.name: d.label for d in core.domains}
@@ -54,12 +58,15 @@ def routes(api: APIRouter, core: Core) -> None:
                 if tool.name in ALWAYS or not part.startswith("part:"):
                     continue
                 actions = [a for a in (tool.action, *tool.also) if a is not None]
+                known = [core.actions.get(a) for a in actions]
                 found.setdefault(part, []).append(
                     {
                         "place": tool.place,
                         "name": tool.name,
                         "read_only": tool.read_only,
                         "actions": actions,
+                        "label": known[0].label if known else None,
+                        "everyone": not known or any(a.everyone for a in known),
                     }
                 )
             return {
@@ -71,7 +78,17 @@ def routes(api: APIRouter, core: Core) -> None:
                     {"place": service_scope(s.name), "name": s.name} for s in core.oidc.services()
                 ],
                 "roles": [
-                    {"place": role_scope(r.name), "name": r.name}
+                    {
+                        "place": role_scope(r.name),
+                        "name": r.name,
+                        "actions": sorted(
+                            {
+                                a
+                                for g in core.permissions.holder_grants(r.holder)
+                                for a in core.permissions.actions_of(g)
+                            }
+                        ),
+                    }
                     for r in core.roles.roles()
                     if r.active
                 ],
@@ -80,14 +97,20 @@ def routes(api: APIRouter, core: Core) -> None:
         return perform(core, who, ROLES, run)
 
     @api.get("/principals/{principal_id}/choices")
-    def chosen(principal_id: str, who: CallerDep) -> dict[str, list[str]]:
-        """What each connection of this agent sees, of those that somebody chose for."""
+    def chosen(principal_id: str, who: CallerDep) -> dict[str, Any]:
+        """``chosen``: what each connection of this agent sees, of those that somebody chose for.
+        ``actions``: what it may do through any of them, without the choice."""
 
-        def run() -> dict[str, list[str]]:
+        def run() -> dict[str, Any]:
             ids = [str(t["id"]) for t in core.identities.tokens(principal_id)]
             ids += [c.id for c in core.oauth.connections(principal_id, ended=True)]
             found = {i: choices.own_of(core.store, i) for i in ids}
-            return {i: sorted(places) for i, places in found.items() if places is not None}
+            ways = [replace(w[3], chosen=None) for w in ways_of(core).get(principal_id, [])]
+            may = {a for w in ways for a in core.permissions.allowed_actions(w)}
+            return {
+                "chosen": {i: sorted(places) for i, places in found.items() if places is not None},
+                "actions": sorted(may),
+            }
 
         return perform(core, who, READ, run, scope=f"principal:{principal_id}")
 
