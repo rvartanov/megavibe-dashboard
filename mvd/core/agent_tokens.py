@@ -95,7 +95,8 @@ def _live_credential(core: Core, credential: str, issuer: str) -> Principal | No
         live = core.identities.token_principal(ident)
         return live[0] if live is not None else None
     if kind == "access":
-        return core.oauth.access_principal(ident, issuer=issuer)
+        hashed, _, home = ident.partition("@")
+        return core.oauth.access_principal(hashed, issuer=home or issuer)
     return None
 
 
@@ -140,6 +141,63 @@ def exchange(
     kind, _, ident = credential.partition(":")
     if kind == "token":
         core.identities.used(ident)
+    token = _sign(core, credential, who, issuer=issuer, audience=audience)
+    return {
+        "access_token": token,
+        "issued_token_type": ACCESS_TOKEN_TYPE,
+        "token_type": "Bearer",
+        "expires_in": TOKEN_SECONDS,
+    }
+
+
+def prove(
+    core: Core,
+    who: Principal,
+    *,
+    token: str,
+    home: str | None,
+    issuer: str,
+    audience: str,
+    detail: str,
+) -> str:
+    """The same token for a call MVD itself makes for ``who``, who came in with ``token`` at the
+    address ``home``. ``issuer`` is the address of MVD the service knows. Raises
+    :class:`OAuthError` as an exchange does."""
+    credential, found = _principal(core, token, home or "")
+    if (found.id, found.assignment) != (who.id, who.assignment):
+        # Work for somebody else inside this call never leans on the caller's key.
+        raise OAuthError("invalid_grant", "the subject token is not valid", 400)
+    if credential.startswith("access:") and home != issuer:
+        credential += f"@{home}"  # where to check it again (see _live_credential)
+    # With what the key may do, which can be less than what ``who`` was handed on with.
+    return _sign(core, credential, found, issuer=issuer, audience=audience, detail=detail)
+
+
+def may_prove(core: Core, who: Principal, name: str) -> bool:
+    """Whether ``who`` would get a token for the service ``name`` now, without asking anybody."""
+    service = core.oidc.service(name)
+    return service is not None and not service.disabled and _stands(core, who, service_scope(name))
+
+
+def _stands(core: Core, who: Principal, scope: str) -> bool:
+    if not who.active or who.kind is not Kind.AGENT or not _by_its_own(core, who, scope):
+        return False
+    if core.permissions.mode(who, USE_ACTION, scope) is Mode.APPROVE:
+        return False  # no new token without a yes, so an earlier one stops too
+    # As at the exchange: a signed agent token speaks for its own role only.
+    who = replace(who, roles=(who.role,) if who.role else (), adds=False)
+    return core.permissions.allowed(who, USE_ACTION, scope)
+
+
+def _sign(
+    core: Core,
+    credential: str,
+    who: Principal,
+    *,
+    issuer: str,
+    audience: str,
+    detail: str = "agent-token",
+) -> str:
     scope, salt = _audience(core, audience)
     signing = core.oidc.keys.current()
 
@@ -179,7 +237,7 @@ def exchange(
         return sign_jwt(key, kid, claims, typ="at+jwt")
 
     if not _by_its_own(core, who, scope):
-        core.audit.append(who.actor, USE_ACTION, f"{scope} agent-token", "denied")
+        core.audit.append(who.actor, USE_ACTION, f"{scope} {detail}", "denied")
         raise OAuthError("invalid_target", "the audience is unknown or not allowed", 400)
     # The token names one role (``sub``, ``mvd_role``), so that role alone must allow the
     # audience: a connection's other roles (plan step 0c) do not lend it their rights here.
@@ -188,17 +246,9 @@ def exchange(
     if who.assignment is not None and who.role is not None:
         who = replace(who, roles=(who.role,), adds=False)
     try:
-        token = core.perform(
-            who, USE_ACTION, issue, scope=scope, detail="agent-token", at_least=at_least
-        )
+        return core.perform(who, USE_ACTION, issue, scope=scope, detail=detail, at_least=at_least)
     except (Forbidden, ApprovalRequired, ProposalFiled):
         raise OAuthError("invalid_target", "the audience is unknown or not allowed", 400) from None
-    return {
-        "access_token": token,
-        "issued_token_type": ACCESS_TOKEN_TYPE,
-        "token_type": "Bearer",
-        "expires_in": TOKEN_SECONDS,
-    }
 
 
 def _by_its_own(core: Core, who: Principal, scope: str) -> bool:
@@ -266,20 +316,7 @@ def introspect(core: Core, service: Service, token: str, *, issuer: str) -> dict
     if row is None or row[0] != audience or row[2] != issuer or str(row[3]) <= utc_now():
         return INACTIVE
     who = _live_credential(core, str(row[1]), issuer)
-    if who is not None:
-        scope = service_scope(service.name)
-        if not _by_its_own(core, who, scope):
-            return INACTIVE
-        if core.permissions.mode(who, USE_ACTION, scope) is Mode.APPROVE:
-            return INACTIVE  # no new token without a yes, so an earlier one stops too
-        # As at the exchange: a signed agent token speaks for its own role only.
-        who = replace(who, roles=(who.role,) if who.role else (), adds=False)
-    if (
-        who is None
-        or not who.active
-        or who.kind is not Kind.AGENT
-        or not core.permissions.allowed(who, USE_ACTION, service_scope(service.name))
-    ):
+    if who is None or not _stands(core, who, service_scope(service.name)):
         return INACTIVE
     kept = ("iss", "aud", "sub", "client_id", "iat", "exp", "jti", "name", "act", "mvd_role")
     return {"active": True, "token_type": "Bearer"} | {k: claims[k] for k in kept if k in claims}

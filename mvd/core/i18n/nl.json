@@ -902,6 +902,7 @@
   "cli.serve.bad_hub_compat": "Het compatibiliteitsadres van de hub {address} is geen HOST:POORT.",
   "cli.serve.bad_origin": "Geen openbaar https-adres: {origin}",
   "cli.serve.bad_public_listen": "Een openbare ingang heeft zowel --public-origin URL als --public-listen HOST:POORT nodig.",
+  "cli.serve.bad_service_tools": "MVD_SERVICE_TOOLS: {reason}",
   "cli.serve.bad_vault_compat": "Het compatibiliteitsadres {address} is geen 127.0.0.1:POORT.",
   "cli.serve.bad_vault_compat_gateway": "De gateway-opties zijn niet bruikbaar: {reason}.",
   "cli.serve.gateway.bad_host": "een gateway-host is een expliciete DNS-naam in kleine letters met een poort, zoals vault.example.test:8473",

@@ -1048,6 +1048,7 @@ def _serve_until_stopped(args: argparse.Namespace, lang: str) -> int:
         SYSTEM_ERRORS,
         build_core,
         check_monitoring_environment,
+        check_service_tools,
         create_app,
         security_compat_gateway,
         security_compat_listen,
@@ -1056,6 +1057,7 @@ def _serve_until_stopped(args: argparse.Namespace, lang: str) -> int:
     )
     from mvd.core.mcp import log_config as mcp_log_config
     from mvd.core.passkeys import OriginError
+    from mvd.core.service_tools import ServiceToolsError
 
     compat_port = None
     if args.vault_compat:
@@ -1122,6 +1124,12 @@ def _serve_until_stopped(args: argparse.Namespace, lang: str) -> int:
         )
     except OriginError as exc:
         print(i18n.translate("cli.serve.bad_origin", lang, origin=exc), file=sys.stderr)
+        return EXIT_UNREADABLE
+    try:
+        check_service_tools(core)
+    except ServiceToolsError as exc:
+        print(i18n.translate("cli.serve.bad_service_tools", lang, reason=exc), file=sys.stderr)
+        core.store.close()
         return EXIT_UNREADABLE
     runtime = None
     compat: Any = None

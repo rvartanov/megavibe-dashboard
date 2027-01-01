@@ -65,6 +65,7 @@ from mvd.core import (
     permissions,
     public,
     push,
+    service_tools,
     sessions,
     wake,
 )
@@ -615,6 +616,12 @@ def check_monitoring_environment() -> None:
     """Refuse a broken monitoring setting (the time zone) at start; raises
     ``monitoring.BadTimezone`` (one of ``MONITORING_ERRORS``)."""
     monitoring.check_environment(os.environ)
+
+
+def check_service_tools(core: Core) -> None:
+    """Refuse a file with tools of services that cannot be used, at start; raises
+    ``ServiceToolsError``."""
+    service_tools.check(core)
 
 
 def load_monitoring_registry(path: Path) -> monitoring.Registry:

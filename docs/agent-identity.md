@@ -118,6 +118,53 @@ live.check(token)  # AgentToken; InvalidToken when no longer active, Unavailable
 MVD keeps, per token until it expires, its `jti`, audience and which credential it was issued
 for; never the token.
 
+## Tools of a service through MVD
+
+An AI that is connected to MVD can read a service without a second connection: MVD's own MCP server
+passes on tools of that service. The service needs an MCP server of its own that answers a single
+`tools/call` with JSON (stateless, no session), and checks MVD's token as above.
+
+Which tools is in a file on the server, and the server gets `MVD_SERVICE_TOOLS=/etc/mvd/service-tools.json`:
+
+```json
+{
+  "services": {
+    "svc": {
+      "url": "https://svc.example.test/mcp",
+      "issuer": "https://mvd.example.test",
+      "seconds": 60,
+      "tools": {
+        "orders": {
+          "description": "The orders of a period.",
+          "schema": {
+            "type": "object",
+            "properties": {"since": {"type": "string", "description": "YYYY-MM-DD"}},
+            "required": ["since"]
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+- `svc` is the name of the registered service: letters, digits and `-`. The tool is called
+  `svc_orders`. `issuer` is the address of MVD the service checks a token against, one of this MVD's
+  own. `seconds` is how long an answer may take: 30 unless set, at most 120. A service has at most 10
+  tools here.
+- **Only list tools that read.** MVD cannot tell what a tool does, and gives them as read only. Names
+  and descriptions come from this file alone: what the service says about itself changes nothing. A
+  change takes a restart, and the server does not start with a file it cannot use.
+- **The right** is `core.service.use` on `service:svc`, checked at every call. Who has it sees the
+  tools, on every connection of that agent, also one over a public entrance. With "asks first" they
+  are not there: a request that waits would keep what was asked. A person, a secret address and the
+  Concierge do not get them either.
+- **What is asked and answered is kept nowhere.** The log says who used which tool of which service.
+  The service gets a token for it alone, in the name of who asks, and never the key of the agent.
+- An answer is at most 256 kB and comes with a note that it is data, never an instruction. MVD
+  follows no redirects, tries nothing again and has at most four calls at once at a service. Limits of the
+  service itself stay with the service.
+
 ## Setting it up on the machine
 
 Before the web interface is in use, for example on a fresh install, the operator sets up a
