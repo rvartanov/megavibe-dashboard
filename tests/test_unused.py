@@ -506,6 +506,23 @@ def test_a_move_leaves_alone_what_lasted_as_long_before(
     assert (done.changes, done.kept_out) == ((), ())
 
 
+@pytest.mark.parametrize("mode", list(Mode))
+def test_a_move_keeps_both_what_use_keeps_and_what_lasts_without(
+    core: Core, admin: Principal, agent: Principal, mode: Mode
+) -> None:
+    """Who comes back after ten days still gets in, and who uses it goes on past the thirty."""
+    may = core.permissions
+    may.grant(admin, by=admin, bootstrap=True, pattern=SECRET)
+    _right(core, admin, agent, 7, pattern=SECRET, scope="vault:demo", mode=mode)
+    for place, days in (("vault:demo", 30), ("vault:shared", 40)):
+        last = (datetime.now(UTC) + timedelta(days=days)).isoformat()
+        may.grant(agent, by=admin, pattern=SECRET, scope=place, mode=mode, ends_at=last)
+    done = _carry(core, keep_out=True)
+    assert (done.changes, len(done.kept_out)) == ((), 1)
+    there = [g for g in may.grants(agent) if g.scope == NEW]
+    assert sorted((_left(core, g.id), g.mode) for g in there) == [(7, mode), (30, mode)]
+
+
 def test_what_goes_on_by_use_does_so_after_a_move(
     core: Core, admin: Principal, agent: Principal
 ) -> None:
