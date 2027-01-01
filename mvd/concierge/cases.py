@@ -945,13 +945,13 @@ def listen(cases: Cases, subscribe: Any) -> None:
                     cases.clear(DROPBOX, subject, key="case.signal.dropbox_fetched")
 
     def message_missed(event: Event) -> None:
-        conversation = event.data.get("conversation")
-        if isinstance(conversation, str):
+        conversation, name = event.data.get("conversation"), event.data.get("name")
+        if isinstance(conversation, str) and isinstance(name, str):
             cases.signal(
                 MISSED,
-                f"conversation:{conversation}",
+                f"conversation:{name}@{conversation}",
                 key="case.signal.message_missed",
-                data={k: event.data.get(k) for k in ("names", "since")},
+                data={"name": name, "since": event.data.get("since")},
                 reopen=False,  # told every round, like a date
             )
 

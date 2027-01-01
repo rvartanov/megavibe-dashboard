@@ -22,8 +22,10 @@ def tasks_source(core: Core, action: str) -> Source:
             return []
         # Fixed text and placeholders only.
         query = (
-            "SELECT t.number, t.title, t.text, t.note, t.waiting_on, t.updated_at, p.name"  # noqa: S608
+            "SELECT t.number, t.title, t.text, t.note, t.waiting_on, t.updated_at,"  # noqa: S608
+            " CASE WHEN o.task IS NULL THEN p.name ELSE 'MVD' END"
             " FROM task t JOIN principal p ON p.id = t.created_by"
+            " LEFT JOIN task_missed o ON o.task = t.number"
             f" WHERE t.board IN ({','.join('?' * len(boards))}) AND {where}"
             " AND (? IS NULL OR t.created_by = ? OR (t.owner_kind = 'principal' AND t.owner = ?))"
             " AND (? IS NULL OR t.updated_at >= ?) AND (? IS NULL OR t.updated_at < ?)"

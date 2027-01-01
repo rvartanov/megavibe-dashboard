@@ -238,7 +238,7 @@ def test_who_reads_no_board_gets_a_case_instead(world: World) -> None:
     world.post(to="agent-d")
     assert world.later() == 1
     assert world.tasks() == []
-    subject = f"conversation:{world.chat}"
+    subject = f"conversation:agent-d@{world.chat}"
     assert world.cases("communication.missed") == [(subject, True)]
     world.later(60)
     assert len(world.cases("communication.missed")) == 1
@@ -264,6 +264,20 @@ def test_a_case_closed_by_hand_comes_back_for_what_is_missed_later(world: World)
     assert [is_open for _, is_open in world.cases("communication.missed")] == [False, True]
 
 
+def test_who_reads_says_nothing_about_somebody_else(world: World) -> None:
+    world.on()
+    both = [world.add(name) for name in ("agent-d", "agent-e")]
+    for one in both:
+        world.chats.add_member(world.admin, world.chat, one.name)
+        world.post(to=one.name)
+    world.later()
+    with world.core.store.unit() as conn:
+        conn.execute("UPDATE concierge_case SET closed_at = '2027-01-01', closed_by = 'person:x'")
+    world.chats.mark_read(both[0], world.chat, None)
+    world.later()
+    assert [is_open for _, is_open in world.cases("communication.missed")] == [False, False]
+
+
 def test_a_full_board_gives_way_to_the_next_and_then_to_a_case(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -282,7 +296,7 @@ def test_a_full_board_gives_way_to_the_next_and_then_to_a_case(
     world.post("And the pond")
     world.later()
     assert len(world.tasks()) == 2
-    assert world.cases("communication.missed") == [(f"conversation:{chat}", True)]
+    assert world.cases("communication.missed") == [(f"conversation:agent-b@{chat}", True)]
 
 
 def test_a_key_in_a_missed_message_is_a_case_without_the_key(world: World) -> None:

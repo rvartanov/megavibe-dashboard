@@ -9,7 +9,6 @@ message that holds a key or a token is a case of its own, as somebody has to rep
 from __future__ import annotations
 
 import functools
-import hashlib
 import logging
 from collections.abc import Callable, Collection
 from datetime import UTC, datetime, timedelta
@@ -203,18 +202,16 @@ def _tell_cases(core: Core) -> None:
     """Every round all of them, so a case that was missed still comes, and one that is over ends."""
     with core.store.reading() as conn:
         rows = conn.execute(
-            "SELECT m.conversation, p.name, p.id, MIN(m.seq) FROM comm_missed d"
+            "SELECT m.conversation, p.name, MIN(m.seq) FROM comm_missed d"
             " JOIN comm_message m ON m.id = d.message JOIN principal p ON p.id = d.principal"
             " WHERE d.ended_at IS NULL AND d.task IS NULL GROUP BY m.conversation, p.id"
             " ORDER BY m.conversation, p.name"
         ).fetchall()
-    found: dict[str, list[tuple[str, str, int]]] = {}
-    for conversation, name, pid, first in rows:
-        found.setdefault(str(conversation), []).append((str(name), str(pid), int(first)))
-    for conversation, people in found.items():
-        # Since when for each: who reads it and misses something later is news again.
-        since = hashlib.sha256(repr([p[1:] for p in people]).encode()).hexdigest()[:16]
-        names = ", ".join(p[0] for p in people)
-        data = {"conversation": conversation, "names": names, "since": since}
+    for conversation, name, first in rows:
+        # A case for each of them, so that one who reads it says nothing about another.
+        # Since when: who reads it and misses something later is news again.
+        data = {"conversation": str(conversation), "name": str(name), "since": int(first)}
         core.events.publish(ACTION, ACTOR, data)
-    core.events.publish("communication.missed.checked", ACTOR, {"open": sorted(found)})
+    core.events.publish(
+        "communication.missed.checked", ACTOR, {"open": [f"{r[1]}@{r[0]}" for r in rows]}
+    )
