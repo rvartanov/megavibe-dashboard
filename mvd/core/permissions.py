@@ -872,6 +872,18 @@ class Permissions:
             idle.forget(conn)
             return gone > 0
 
+    def drop_place(self, scope: str) -> int:
+        """End every right on a place that is gone for good, or on something in it; how many."""
+        gone = 0
+        with self._store.unit() as conn:
+            for table in ("grant_entry", "holder_grant"):
+                gone += conn.execute(
+                    f"DELETE FROM {table} WHERE scope = ? OR substr(scope, 1, ?) = ?",  # noqa: S608
+                    (scope, len(scope) + 1, scope + "/"),
+                ).rowcount
+            idle.forget(conn)
+        return gone
+
     def _changeable(self, grant_id: str, by: Principal) -> Grant | HolderGrant | None:
         """The grant, when ``by`` may change it at all; None when it does not exist."""
         if by.assignment is not None or by.restriction is not None:

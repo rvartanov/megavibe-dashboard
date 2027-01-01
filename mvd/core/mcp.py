@@ -49,6 +49,7 @@ from starlette.routing import Match, Route
 from starlette.types import Receive, Scope, Send
 
 from mvd import __version__
+from mvd.core import public
 from mvd.core.approvals import ApprovalRequired, RequestContext, request_digest, serving
 from mvd.core.identity import Kind, Principal
 from mvd.core.oauth import OAuthError
@@ -57,6 +58,8 @@ from mvd.core.tools import Picture, Tool, ToolError
 
 if TYPE_CHECKING:
     from mvd.core.context import Core
+
+log = logging.getLogger(__name__)
 
 PATH = "/mcp"
 URL_PATH = "/mcp/u/{secret}"
@@ -152,6 +155,15 @@ def service_proof(who: Principal, service: str, issuer: str, detail: str) -> str
         return None
 
 
+# Whether the running call came in through a private entrance (ADR 0027 decision 18).
+_private: ContextVar[bool] = ContextVar("mvd_mcp_private", default=False)
+
+
+def on_private() -> bool:
+    """Whether this is an MCP call through a private entrance; False outside an MCP call."""
+    return _private.get()
+
+
 def credential_still_valid() -> bool:
     """True while the credential of the running MCP call still signs in as the same
     caller; True outside an MCP call (the caller checks its own credential there)."""
@@ -188,6 +200,26 @@ def _slim(part: Any) -> Any:
             and not (key == "default" and value is None)
         }
     return [_slim(value) for value in part] if isinstance(part, list | tuple) else part
+
+
+def live_tools(core: Core, who: Principal, fixed: Mapping[str, Tool]) -> dict[str, Tool]:
+    """The tools that are there for ``who`` right now besides the ``fixed`` ones. A domain that
+    cannot say so takes no other tool down with it."""
+    found: dict[str, Tool] = {}
+    for domain in core.domains:
+        if domain.live_tools is None:
+            continue
+        try:
+            offered = domain.live_tools(core, who)
+        except Exception:
+            log.exception("the tools of %s could not be read", domain.name)
+            continue
+        for tool in offered:
+            if tool.name in fixed or tool.name in found or tool.action not in core.actions:
+                log.warning("a tool of %s is left out: its name or action is no good", domain.name)
+                continue
+            found[tool.name] = tool
+    return found
 
 
 def _schema(tool: Tool) -> dict[str, Any]:
@@ -410,8 +442,12 @@ class McpServer:
             raise MCPError(code=-32001, message="sign-in required")
         return who
 
+    def _offered(self, who: Principal) -> list[Tool]:
+        return visible(self._core, who, {**self._tools, **live_tools(self._core, who, self._tools)})
+
     async def _list_tools(self, ctx: Any, params: Any) -> types.ListToolsResult:
         who = self._who()
+        offered = await anyio.to_thread.run_sync(self._offered, who)
         return types.ListToolsResult(
             tools=[
                 types.Tool(
@@ -420,13 +456,16 @@ class McpServer:
                     input_schema=_schema(t),
                     annotations=types.ToolAnnotations(read_only_hint=t.read_only),
                 )
-                for t in visible(self._core, who, self._tools)
+                for t in offered
             ]
         )
 
     async def _call_tool(self, ctx: Any, params: types.CallToolRequestParams) -> Any:
         who = self._who()
         tool = self._tools.get(params.name)
+        if tool is None:
+            live = await anyio.to_thread.run_sync(live_tools, self._core, who, self._tools)
+            tool = live.get(params.name)
         if tool is None:
             raise MCPError(code=-32602, message=f"unknown tool {params.name}")
         arguments = dict(params.arguments or {})
@@ -527,10 +566,12 @@ class McpServer:
 
         reset = _caller.set(who)
         reset_check = _still_valid.set(still_valid)
+        reset_private = _private.set(not public.on_public(scope))
         reset_prove = _prove.set(prove)
         try:
             await self._asgi(scope, receive, send)
         finally:
             _prove.reset(reset_prove)
+            _private.reset(reset_private)
             _still_valid.reset(reset_check)
             _caller.reset(reset)

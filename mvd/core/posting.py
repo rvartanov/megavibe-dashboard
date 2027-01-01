@@ -61,23 +61,27 @@ def post_read(
 ) -> tuple[int, bytes]:
     """The HTTP status and the body, as it was sent: of a 200 only, and at most ``limit`` bytes
     (:class:`TooLarge`). A redirect is not followed and a compressed answer is not unpacked."""
+    return _in_time(_read("POST", url, limit, headers, content), seconds)
 
-    async def post() -> tuple[int, bytes]:
-        async with (
-            httpx.AsyncClient(timeout=None, follow_redirects=False) as client,  # noqa: S113 (above)
-            client.stream(
-                "POST",
-                url,
-                headers={**headers, "Accept-Encoding": "identity"},
-                content=content,
-            ) as response,
-        ):
-            body = bytearray()
-            if response.status_code == httpx.codes.OK:
-                async for part in response.aiter_raw():
-                    body += part
-                    if len(body) > limit:
-                        raise TooLarge
-            return response.status_code, bytes(body)
 
-    return _in_time(post(), seconds)
+def get_read(url: str, *, seconds: float, limit: int) -> tuple[int, bytes]:
+    """As :func:`post_read`, for something that is only fetched."""
+    return _in_time(_read("GET", url, limit, {"Accept": "application/json"}, None), seconds)
+
+
+async def _read(
+    method: str, url: str, limit: int, headers: Mapping[str, str], content: bytes | None
+) -> tuple[int, bytes]:
+    async with (
+        httpx.AsyncClient(timeout=None, follow_redirects=False) as client,  # noqa: S113 (_in_time)
+        client.stream(
+            method, url, headers={**headers, "Accept-Encoding": "identity"}, content=content
+        ) as response,
+    ):
+        body = bytearray()
+        if response.status_code == httpx.codes.OK:
+            async for part in response.aiter_raw():
+                body += part
+                if len(body) > limit:
+                    raise TooLarge
+        return response.status_code, bytes(body)
