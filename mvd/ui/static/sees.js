@@ -14,7 +14,7 @@ export function seesField(t, all, chosen = null) {
   const on = (place) => (chosen?.has(place) ? " checked" : "");
   const box = (place, text, more = "") => `<label class="ds-check"><input type="checkbox" name="place" value="${esc(place)}"${on(place)}${more}> <span>${text}</span></label>`;
   const tool = (one) => `<div data-tool data-actions="${esc(one.everyone ? "*" : one.actions.join(" "))}">${box(one.place, `${esc(one.label ? t(one.label) : one.name)} <span class="ds-muted">${esc(one.name)}</span>`)}</div>`;
-  const part = (one) => `<details class="mvd-rights" data-part><summary>${esc(t(one.label))} <span class="ds-muted" data-count></span></summary>
+  const part = (one) => `<details class="mvd-rights" data-part><summary>${esc(t(one.label))} <span class="ds-muted" data-tally></span></summary>
     ${box(one.place, esc(t("sees.whole")), " data-whole")}${one.tools.map(tool).join("")}</details>`;
   const proofs = [
     ...all.services.map((s) => box(s.place, esc(t("sees.service", { name: s.name })))),
@@ -48,7 +48,7 @@ export function bindSees(form, may) {
       part.hidden = !seen.length && !whole.checked;
       for (const one of tools) one.querySelector("input").disabled = whole.checked;
       const picked = whole.checked ? seen.length : seen.filter((one) => one.querySelector("input").checked).length;
-      part.querySelector("[data-count]").textContent = `${picked}/${seen.length}`;
+      part.querySelector("[data-tally]").textContent = `${picked}/${seen.length}`;
     }
     root.querySelector("[data-sees-none]").hidden = !given || given.size > 0;
   };
