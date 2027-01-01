@@ -230,6 +230,11 @@ through for each key, and MVD gives up after a minute of silence and counts that
 allow as many at once there as there are conversations at the same time, and let a question wait less than a
 minute.
 
+Muse can stand behind the gateway too, as `sub-muse-…`. Then you choose the side chat in the gateway, at the
+application of MVD; without one MVD sends nothing and says so. MVD does not know whose Muse that is. So the
+questions of everybody who talks with the Concierge go there, and also what it begins by itself. When only your
+own questions may go to your Muse, choose [Muse](#muse) itself.
+
 ### A fallback
 
 Under "More choices" you can choose a second provider with a model and level of its own; off until

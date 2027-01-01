@@ -37,7 +37,14 @@ NO_CREDIT = {
     "quota_exceeded",  # Google: of the day
     "payment_required",
 }
-BUSY = {"rate_limit_exceeded", "slow_down", "server_is_overloaded", "overloaded_error"}
+BUSY = {
+    "rate_limit_exceeded",
+    "slow_down",
+    "server_is_overloaded",
+    "overloaded_error",
+    "side_chat_busy",  # GatewaySynergy, with Muse behind it: one question at a time
+}
+NO_CHAT = {"side_chat_needed", "side_chat_blocked"}  # the same: a person has to choose one there
 REFUSED = {"content_policy_violation", "refusal"}  # not the key but the question
 DECLINED = ("violates usage guidelines", "safety_check_type")
 WRONG_KEY = re.compile(r"(incorrect|invalid) api key|api key (is )?(not valid|invalid|expired)")
@@ -88,6 +95,8 @@ def code_of(status: int, error: Any) -> str:
         return "too_long"
     if words & {"model_not_found", "unknown_model"} or status == 404:
         return "model_missing"
+    if words & NO_CHAT:
+        return "no_chat"
     if status in (401, 403) or words & BAD_KEY:
         return "key_refused"
     if words & BUSY or status in (429, 503, 529):
