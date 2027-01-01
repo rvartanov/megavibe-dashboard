@@ -535,6 +535,7 @@ def _remove(args: argparse.Namespace, lang: str) -> int:
 def _connect(args: argparse.Namespace, lang: str) -> int:
     def step(core: Any, admin: Any) -> str:
         from mvd.core.identity import MAX_TOKEN_DAYS
+        from mvd.core.roles import RoleError
 
         if not 1 <= args.days <= MAX_TOKEN_DAYS:
             raise Refused(i18n.translate("cli.operator.bad_days", lang, most=MAX_TOKEN_DAYS))
@@ -543,11 +544,21 @@ def _connect(args: argparse.Namespace, lang: str) -> int:
             raise Refused(i18n.translate("cli.operator.no_role", lang, name=args.role))
         if core.identities.by_name(args.agent) is not None:
             # A second token for an existing agent is a separate, deliberate step.
-            raise Refused(i18n.translate("cli.operator.agent_exists", lang, name=args.agent))
+            stopped = i18n.translate("cli.operator.agent_exists", lang, name=args.agent)
+            free = core.roles.free_name(args.agent)
+            if free != args.agent:
+                stopped += " " + i18n.translate("cli.operator.name_free", lang, free=free)
+            raise Refused(stopped)
         with new_private_file(args.token_file, lang) as write:
 
             def connect() -> Any:
-                made = core.roles.connect(role.id, args.agent, by=admin, days=args.days)
+                try:
+                    made = core.roles.connect(role.id, args.agent, by=admin, days=args.days)
+                except RoleError as exc:
+                    if "free" not in exc.about:
+                        raise
+                    taken = i18n.translate("access.error.name_taken_but", lang, **exc.about)
+                    raise Refused(taken) from None
                 # Inside the transaction: if the file cannot be written, nothing is kept.
                 write(made[2])
                 return made

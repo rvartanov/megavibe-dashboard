@@ -460,6 +460,7 @@ def test_a_taken_name_is_said_and_another_one_is_suggested(core: Core, client: T
     assert refused.status_code == 400
     assert refused.json()["detail"]["code"] == "name_taken"
     assert refused.json()["detail"]["name"] == first
+    assert refused.json()["detail"]["free"] == f"{first}-2"
     second = client.get(path).json()["suggested_name"]
     assert second == f"{first}-2"
     done = client.post(f"{path}/decision", json={**body, "name": second}, headers=ORIGIN)
