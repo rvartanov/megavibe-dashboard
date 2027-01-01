@@ -385,7 +385,7 @@ def test_the_command_reads_only_and_keeps_its_file_private(
     assert cli.main(["rights", "compare", str(first), str(first)], EN) == 0
     assert cli.main(["rights", "compare", str(second), str(first)], EN) == 0
     said = capsys.readouterr().out
-    assert "Less, or stricter: 6" in said  # with the five that everybody may do
+    assert "Less, or stricter: 7" in said  # with the six that everybody may do
     assert "by the same rules" in said
     assert cli.main(["rights", "compare", str(first), str(second)], EN) == 1
     out = capsys.readouterr().out

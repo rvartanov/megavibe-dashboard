@@ -704,10 +704,10 @@ class Requests:
                 raise Conflict(f"this request is {found.status}")
             if found.expires_at <= _iso(datetime.now(UTC)):
                 raise Conflict("this request has ended")
+            _both_active(found, principal)
             there = {m.principal for m in conversation.members}
             if found.asker not in there:
                 raise Conflict("who asked this is not in the conversation any more")
-            _both_active(found, principal)
             conn.execute(
                 "UPDATE comm_request SET closed_at = NULL, closed_how = NULL, closed_note = NULL"
                 " WHERE id = ?",
