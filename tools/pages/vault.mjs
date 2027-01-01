@@ -188,7 +188,10 @@ try {
     asked.length = 0;
     await copy("shop").locator("[data-copy-item]").click();
     await copy("shop").locator("[data-confirm]").click();
-    await page.route("**/api/core/me", (route) => route.fulfill({ status: 200, json: { id: "p_other", actions: [] } }), { times: 1 });
+    // Until it does, every question who this is gets that answer: the page also asks on its own.
+    let other = true;
+    page.on("request", (request) => { if (request.isNavigationRequest()) other = false; });
+    await page.route("**/api/core/me", (route) => (other ? route.fulfill({ status: 200, json: { id: "p_other", actions: [] } }) : route.fallback()));
     const again = page.waitForEvent("load");
     await pressed();
     await again;

@@ -146,6 +146,9 @@ class Case:
     # When someone last wrote on it what they do about it, and who.
     noted_at: str | None = None
     noted_by: str | None = None
+    # When what it is about ends or is due (a certificate, a token, a date in a register), by its
+    # newest signal: a moment or a day.
+    ends_at: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -163,6 +166,7 @@ class Case:
             "incident": self.incident,
             "noted_at": self.noted_at,
             "noted_by": self.noted_by,
+            "ends_at": self.ends_at,
         }
 
 
@@ -174,6 +178,15 @@ def _text(value: object) -> dict[str, str] | None:
     if not isinstance(en, str) or not isinstance(nl, str):
         return None
     return {"en": en[:500], "nl": nl[:500]}
+
+
+def _ends(facts: Mapping[str, Any]) -> str | None:
+    """When what a signal is about ends: a moment, or a day as year-month-day."""
+    found = facts.get("ends_at") or facts.get("not_after") or facts.get("day")
+    if not isinstance(found, str):
+        return None
+    shown = re.fullmatch(r"(\d\d)-(\d\d)-(\d{4})", found)  # as a notice says it to people
+    return f"{shown[3]}-{shown[2]}-{shown[1]}" if shown else found
 
 
 def _plain(data: Mapping[str, Any]) -> dict[str, Any]:
@@ -595,7 +608,8 @@ class Cases:
                 " AND source = 'note' ORDER BY seq DESC LIMIT 1",
                 (case_id,),
             ).fetchone()
-        incident = json.loads(signal[0]).get("data", {}).get("incident") if signal else None
+        facts = json.loads(signal[0]).get("data", {}) if signal else {}
+        incident = facts.get("incident")
         return Case(
             id=str(row[0]),
             kind=str(row[1]),
@@ -609,6 +623,7 @@ class Cases:
             incident=incident if row[1] == INCIDENT and type(incident) is int else None,
             noted_at=str(noted[0]) if noted else None,
             noted_by=str(noted[1]) if noted else None,
+            ends_at=_ends(facts),
         )
 
     def needs_somebody(self, case_id: str, now: datetime) -> bool | None:

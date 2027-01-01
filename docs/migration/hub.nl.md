@@ -59,7 +59,7 @@ via `Core.perform`).
 | `GET /v0/me` | ja | principal; `domains` uit de MVD-rechten van de beller per ruimte |
 | `GET /v0/inbox`, `POST /v0/inbox/seen` | ja | communication `Service.inbox`, `mark_seen` |
 | `GET /v0/attention` | ja | communication `Service.attention` |
-| `POST /v0/attention/act` | ja | `Service.attention_act`: `read` op `conv:<id>`, `accept`, `done`, `refuse` op `task:<id>`; `later` en `back` geven 400 (nog geen "later"-markeringen in MVD) |
+| `POST /v0/attention/act` | ja | `Service.attention_act`: `read` op `conv:<id>`, `accept`, `done`, `refuse` op `task:<id>`; `later` en `back` geven 400 (een persoon zet dingen opzij op de Receptie, ADR 0025 besluit 16) |
 | `GET /v0/conversations`, `POST /v0/conversations` | ja | `Service.conversations`, `start` |
 | `GET/POST /v0/conversations/{id}/members` | ja | `Service.read` (leden), `add_member` |
 | `GET/POST /v0/conversations/{id}/messages` | ja | `Service.read`, `post` |

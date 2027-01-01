@@ -298,7 +298,8 @@ others); each block is fetched in parallel, shown only with its read action, and
      options, approvals, proposals, wiki changes, own tasks, cases nobody picked up, unread mentions
      and answers of the Concierge. Each is decided right there.
    - "Being handled" (folded): cases somebody picked up. "Just handled" (folded): how the person's
-     requests of the last 24 hours ended.
+     requests of the last 24 hours ended. "Set aside" (folded): what the person wants to see again
+     tomorrow or in a week.
    - It brings itself up to date within a few seconds and says when it last did.
 2. **Systems** (three compact cards, each one line of state + the exceptions only)
    - Monitoring: "31 checks healthy" or the failing ones by name (`GET /monitoring/status`)

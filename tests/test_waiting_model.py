@@ -3,6 +3,7 @@ in Node."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +56,79 @@ def test_one_list_decisions_first_then_the_oldest(run: Any) -> None:
         "waits": ["asks:2", "asks:3", "cases:5", "tasks:1"],
         "running": ["cases:4"],
     }
+
+
+CHOICES = """[{when: 'tomorrow', until: '2026-01-03T07:00:00+00:00'},
+  {when: 'week', until: '2026-01-09T07:00:00+00:00'}]"""
+
+
+def test_what_was_set_aside_is_away_until_its_time(run: Any) -> None:
+    # Each item, and what is marked on it; ``of`` is the item as it was set aside.
+    cases = """[
+      {item: {id: 'away'}, mark: {away: true, until: '2026-01-03T07:00:00+00:00', choices: []}},
+      {item: {id: 'first'}, mark: {away: true, until: '2026-01-02T18:00:00+00:00', choices: []}},
+      {item: {id: 'back'}, mark: {away: false, until: '2026-01-02T07:00:00+00:00',
+        choices: CHOICES.slice(0, 1)}},
+      {item: {id: 'news', text: 'new'}, of: {id: 'news', text: 'old'},
+        mark: {away: true, until: '2026-01-09T07:00:00+00:00', choices: []}},
+      {item: {id: 'over'}, mark: {away: false, until: '2026-01-02T07:00:00+00:00', choices: []}},
+      {item: {id: 'ends', expires_at: '2026-01-04T00:00:00+00:00'}},
+      {item: {id: 'due', due: '2026-01-03'},
+        mark: {away: true, until: '2026-01-09T07:00:00+00:00', choices: []}},
+      {item: {id: 'other'}},
+    ]""".replace("CHOICES", CHOICES)
+    got = run(f"""((cases) => {{
+      const source = {{id: 'x', rank: 0, key: (i) => i.id, at: () => 'a',
+        ends: (i) => i.due || i.expires_at}};
+      const items = cases.filter((c) => c.mark).map((c) =>
+        ({{item: 'x:' + c.item.id, state: m.stateOf(c.of || c.item), ...c.mark}}));
+      const later = {{choices: {CHOICES}, items}};
+      const r = m.arrange([{{source, later, items: cases.map((c) => c.item)}}], {NOW});
+      return {{aside: r.aside.map((e) => e.item.id), waits: Object.fromEntries(r.waits.map((e) =>
+        [e.item.id, [e.later.choices.map((c) => c.when).join(), e.later.over]]))}};
+    }})({cases})""")
+    assert got == {
+        "aside": ["first", "away"],
+        "waits": {
+            "back": ["tomorrow", False],
+            "news": ["tomorrow,week", False],  # it changed since
+            "over": ["", True],
+            "ends": ["tomorrow", False],  # only what is back before it ends
+            "due": ["", True],  # never away past the day it is due
+            "other": ["tomorrow,week", False],
+        },
+    }
+
+
+def test_days_that_count_down_are_no_news_of_a_case(run: Any) -> None:
+    def news(last: str, rest: str = "") -> Any:
+        return run(f"m.stateOf(m.caseNews({{id: 'c', {rest} last: {last}}}))")
+
+    was = news("{seq: 1, at: 'a', key: 'k', data: {host: 'h', days: 12}}", "entries: 1,")
+    assert was == news("{seq: 2, at: 'b', key: 'k', data: {host: 'h', days: 11}}", "entries: 2,")
+    assert was != news("{seq: 2, at: 'b', key: 'other', data: {host: 'h', days: 11}}")
+    assert was != news("{seq: 1, at: 'a', key: 'k', data: {host: 'h'}}", "noted_at: 'b',")
+
+
+def test_a_list_that_cannot_be_read_again_hides_nothing_past_its_time(run: Any) -> None:
+    items = "['2026-01-02T11:00:00Z', '2026-01-03T07:00:00Z'].map((until) => ({until, away: true}))"
+    assert run(f"m.keptLater({{items: {items}}}, {NOW}).items.map((i) => i.away)") == [False, True]
+    assert run(f"m.keptLater(null, {NOW})") is None
+
+
+def test_the_mark_of_an_item_is_one_the_server_takes(run: Any) -> None:
+    marks = run("[{a: 1}, {a: 2}, {a: 'é😀'}, {a: 1}].map(m.stateOf)")
+    assert all(re.fullmatch(r"[0-9a-f]{16}", mark) for mark in marks)
+    assert marks[0] == marks[3]
+    assert len(set(marks)) == 3
+
+
+def test_without_the_list_of_later_everything_waits(run: Any) -> None:
+    lists = (
+        "[{source: {id: 'x', rank: 0, key: (i) => i.id, at: (i) => i.at}, later: null,"
+        " items: [{id: 1, at: 'a'}]}]"
+    )
+    assert run(f"m.arrange({lists}, 0).waits.map((e) => e.later)") == [None]
 
 
 def test_only_what_changed_is_drawn_again(run: Any) -> None:

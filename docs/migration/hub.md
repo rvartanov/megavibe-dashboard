@@ -54,7 +54,7 @@ next section. "Service" names the call that does the work (each goes through `Co
 | `GET /v0/me` | yes | principal; `domains` from the caller's MVD grants per space |
 | `GET /v0/inbox`, `POST /v0/inbox/seen` | yes | communication `Service.inbox`, `mark_seen` |
 | `GET /v0/attention` | yes | communication `Service.attention` |
-| `POST /v0/attention/act` | yes | `Service.attention_act`: `read` on `conv:<id>`, `accept`, `done`, `refuse` on `task:<id>`; `later` and `back` give 400 (no "later" marks in MVD yet) |
+| `POST /v0/attention/act` | yes | `Service.attention_act`: `read` on `conv:<id>`, `accept`, `done`, `refuse` on `task:<id>`; `later` and `back` give 400 (a person sets things aside on the Reception, ADR 0025 decision 16) |
 | `GET /v0/conversations`, `POST /v0/conversations` | yes | `Service.conversations`, `start` |
 | `GET/POST /v0/conversations/{id}/members` | yes | `Service.read` (members), `add_member` |
 | `GET/POST /v0/conversations/{id}/messages` | yes | `Service.read`, `post` |
