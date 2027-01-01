@@ -17,6 +17,14 @@ Participants are principals; the hub's domains are **spaces**. Everything works 
   the task or request that waits for them there. What they asked there and is still open is taken back;
   a request they were to do keeps nobody in. Only a right on talking that asks first makes leaving
   ask first too. Coming back takes an invitation.
+- A **conversation of a group** is one that is marked with its space as a group. Whoever has the right
+  `communication.group.take_part` on that space, in a role or by itself, is in all of them without an
+  invitation, reads everything there and writes along. When the right ends, that stops at once. Only
+  who has it starts one there; who is in it only that way invites nobody and is out with the right.
+  A private conversation is never one. What exists stays by invitation: whoever may give rights marks
+  it, in the browser, and first sees who will then read it with its whole history.
+  `mvd init --top-up` gives the first administrator every risky right, so also this one: MVD gives it
+  to nobody by itself.
 - A **conversation** lives in a space (`general` by default; 1 to 40 lower-case letters,
   digits, `-` or `_`) and has **members** (people and agents, at most 50). `private` is a
   conversation of exactly two members that never gets a third; everything in it is for the
@@ -107,6 +115,7 @@ a scope, and then its mode (asks first, reports) counts there:
 | `communication.conversation.read` | read (everybody) | List, read, inbox, attention, read markers, waiting for new messages, the participants of your conversations |
 | `communication.conversation.create` | write (everybody) | Start a conversation in a space, with its first members |
 | `communication.message.write` | write (everybody) | Write in a conversation |
+| `communication.group.take_part` | **risky** | Be in every conversation of a group (a space) in the scope, read and write there (not for machines) |
 | `communication.conversation.oversee` | **risky** | Be a member of every conversation in the scope that is not private (agents only) |
 | `communication.member.invite` | write (everybody) | Add a member to a circle you are in (they then read its whole history) |
 | `communication.member.leave` | write (everybody) | Leave a conversation you are in |
@@ -145,6 +154,11 @@ Under `/api/communication`:
 - `GET /conversations` (with `unread` and `direct` counts), `POST /conversations`
   `{"title", "space"?, "members"?: [id or name], "private"?}`
 - `DELETE /conversations/{id}/members/me`: leave
+- `GET /groups`: the groups the caller can start a conversation in
+- `GET /conversations/{id}/group`: whether the caller may mark it, and who would then read it
+- `PUT /conversations/{id}/group` (`on`, and `readers` as the previous one gave them; 409 when they
+  changed): one of its group, or by invitation again (a person who may give rights, in a fresh
+  browser session)
 - `GET /conversations/{id}?after=&limit=`, `POST /conversations/{id}/messages`
   `{"text", "kind"?, "reply_to"?, "assignee"?, "mentions"?}`
 - `POST /conversations/{id}/members` `{"member"}`, `POST /conversations/{id}/read`
