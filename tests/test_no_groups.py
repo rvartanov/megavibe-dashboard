@@ -117,7 +117,9 @@ def test_without_groups_the_tables_go_and_every_right_stays(data: Path) -> None:
     assert [_rows(data, sql) for sql in shown] == before
     assert _rows(data, "PRAGMA foreign_key_check") == []
     after = {r for r in _rows(data, listed) if "autoindex" not in r[1]}
-    assert after == {r for r in objects if "autoindex" not in r[1]}
+    assert after >= {r for r in objects if "autoindex" not in r[1]}
+    # Only what a version after that one adds, as a new database has it.
+    assert after - objects <= set(_rows(data.parent / "new", listed))
     assert not _rows(data, f"SELECT 1 FROM sqlite_master WHERE name IN {GONE}")
     for table in ("assignment", "holder_grant"):
         assert "grp" not in [r[1] for r in _rows(data, f"PRAGMA table_info({table})")]
