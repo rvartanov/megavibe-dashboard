@@ -6,6 +6,7 @@ import { groupAttr } from "/static/ds/js/sections.js";
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 import { addPanel, bindAddPanels } from "/static/add_panel.js";
+import { showModules } from "/static/modules.js";
 
 const API = "/api/core/services";
 // The same rule as mvd.core.identity.NAME, so the browser says it before the server refuses.
@@ -184,7 +185,7 @@ export async function showServices(ctx, open = "") {
   main.innerHTML = `<h1>${esc(t("services.title"))}</h1><p>${esc(t("services.intro"))}</p>
     <p id="services-status" class="mvd-settings__said" role="status"></p>
     ${[...unseen.values()].map((entry) => secretBox(ctx, entry)).join("")}${add}
-    ${shown.length ? `<ul class="mvd-routes">${shown.map((s) => serviceRow(ctx, s, canManage, s.name === open)).join("")}</ul>` : `<p>${esc(t(canManage ? "services.empty" : "services.empty_read"))}</p>`}`;
+    ${shown.length ? `<ul class="mvd-routes">${shown.map((s) => serviceRow(ctx, s, canManage, s.name === open)).join("")}</ul>` : `<p>${esc(t(canManage ? "services.empty" : "services.empty_read"))}</p>`}<section class="mvd-mon-section" data-modules></section>`;
 
   const rowOf = (name) => (name ? main.querySelector(`[data-service="${CSS.escape(name)}"]`) : null);
   // The answer shows next to the service it is about, or on top when there is none.
@@ -280,4 +281,5 @@ export async function showServices(ctx, open = "") {
       rowOf(button.dataset.copied)?.querySelector("summary")?.focus();
     });
   }
+  await showModules(ctx, main.querySelector("[data-modules]"), me);
 }

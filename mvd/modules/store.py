@@ -142,7 +142,7 @@ class Modules:
     def new_version(self, module: Module, manifest: Manifest) -> None:
         """Take over a text that differs in its version number alone."""
         if not module.manifest.same_but_version(manifest):
-            raise ModuleError("this text needs a new yes")
+            raise ValueError("this text needs a new yes")
         with self._store.unit() as conn:
             conn.execute(
                 "UPDATE module SET manifest = ?, digest = ? WHERE name = ? AND digest = ?",

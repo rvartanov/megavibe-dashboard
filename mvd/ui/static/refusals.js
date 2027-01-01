@@ -6,6 +6,18 @@
 // The sentence of the server ({name}: what differs each time) and its text: refusal.<key>.
 const SENTENCES = [
   ["unknown role template: {name}", "unknown_template"],
+  ["the manifest is not right: {name}", "manifest_wrong"],
+  ["the module has no such action", "module_actions"],
+  ["the address of a module is https:// and a name, without a path", "module_address"],
+  ["modules are for agents only, for now", "module_agents"],
+  ["a module never has the address of MVD itself", "module_mvd"],
+  ["a module with this name was removed: a name is used once", "module_name_used"],
+  ["there is no manifest at this address (status {count})", "module_no_manifest"],
+  ["tools of MVD itself start with this name", "module_prefix"],
+  ["a risk can go up, never down", "module_risk"],
+  ["register the service {name} first: a module is one of them", "module_service"],
+  ["a connection shows at most {count} tools of modules", "module_tools"],
+  ["the module could not be reached", "module_unreachable"],
   ["unknown role", "unknown_role"],
   ["unknown principal", "unknown_principal"],
   ["unknown or disabled role", "role_gone_or_off"],

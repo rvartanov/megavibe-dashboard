@@ -10,6 +10,7 @@ import { agentShown, roleShown } from "/static/actor.js";
 import { chosen, nameField, rightsField, rolesField, withoutRisky } from "/static/connect.js";
 import { bindDates, changeEnd, endField, endOf, keyUsed, untilText, wayEndOf } from "/static/ends.js";
 import { loadMay, mayPart } from "/static/may.js";
+import { bindChoices, choicePart, loadChoices } from "/static/modules.js";
 import { readerPart } from "/static/vault_reader.js";
 
 const PAGE = "#/who";
@@ -202,7 +203,7 @@ function rolesPart(ctx, agent, roles, may, asleep = []) {
     ${rows ? `<ul class="mvd-role__list">${rows}</ul>` : `<p class="ds-muted">${esc(t("access.no_role"))}</p>`}${add}</section>`;
 }
 
-function connectionsPart(ctx, agent, clients, tokens, may, me) {
+function connectionsPart(ctx, agent, clients, tokens, may, me, modules) {
   const { t } = ctx;
   const now = Date.now();
   // Only the person who connected an agent renews its key; others connect it again.
@@ -217,10 +218,11 @@ function connectionsPart(ctx, agent, clients, tokens, may, me) {
     <span class="ds-muted">${esc(facts.filter(Boolean).join(" · "))}</span></span><span class="mvd-route__actions">${buttons}</span></li>`;
   const made = (d) => t("agents.connection.made", { date: formatDay(d) });
   const until = (k) => untilText(ctx, { ...k, ends_at: k.expires_at, ended: past(k) }) || t("ends.never");
+  const see = (id, name) => (agent.sort === "machine" ? "" : choicePart(ctx, modules, id, name || t("agents.connection.unknown_client")));
   const clientRows = clients.map((c) => line(
     t("agents.connection.oauth", { client: c.client || t("agents.connection.unknown_client") }),
     [c.host, c.role ? t("agents.connection.as", { role: roleShown(c.role) }) : "", made(c.created_at), until(c), c.used ? "" : t("agents.connection.never_used"), c.live || c.ended ? "" : t("agents.connection.not_live")],
-    (agent.active && may(MANAGE) && mine ? changeEnd(ctx, `oauth/connections/${encodeURIComponent(c.id)}`, c.client || t("agents.connection.unknown_client"), c.ended, { start: "quarter", unused: c.unused_days }) : "") + (may("core.token.revoke")
+    (agent.active && may(MANAGE) && mine ? changeEnd(ctx, `oauth/connections/${encodeURIComponent(c.id)}`, c.client || t("agents.connection.unknown_client"), c.ended, { start: "quarter", unused: c.unused_days }) : "") + see(c.id, c.client) + (may("core.token.revoke")
       ? confirmPart(ctx, { label: t("agents.connection.end"), named: t("agents.connection.end_named", { name: c.client }), text: t("agents.connection.end_text"), attr: `data-end-client="${esc(c.id)}"` })
       : ""),
   ));
@@ -239,7 +241,7 @@ function connectionsPart(ctx, agent, clients, tokens, may, me) {
     const revoke = may("core.token.revoke")
       ? confirmPart(ctx, { label: t("agents.connection.revoke"), named: t("agents.connection.revoke_named", { name: k.label }), text: t("agents.connection.revoke_text"), attr: `data-revoke="${esc(k.id)}"` })
       : "";
-    return line(t(`agents.via.${k.via}`), [role ? t("agents.connection.as", { role: roleShown(role) }) : k.label, k.replaced_by ? t("agents.connection.old") : "", made(k.created_at), until(k), keyUsed(ctx, k)], renew + end + revoke);
+    return line(t(`agents.via.${k.via}`), [role ? t("agents.connection.as", { role: roleShown(role) }) : k.label, k.replaced_by ? t("agents.connection.old") : "", made(k.created_at), until(k), keyUsed(ctx, k)], renew + end + see(k.id, role ? roleShown(role) : k.label) + revoke);
   });
   const rows = [...clientRows, ...keyRows];
   return `<section class="mvd-mon-section"><h2>${esc(t("agents.connections"))}</h2>
@@ -303,7 +305,7 @@ export async function showAgent(ctx, id) {
     return;
   }
   const at = encodeURIComponent(id);
-  const [clients, tokens, grants, choice, wakes, roles, recent, allowed, vault] = await Promise.all([
+  const [clients, tokens, grants, choice, wakes, roles, recent, allowed, vault, modules] = await Promise.all([
     ctx.json(`${API}/oauth/connections?principal=${at}`),
     ctx.json(`${API}/principals/${at}/tokens`),
     ctx.json(`${API}/principals/${at}/grants`),
@@ -313,6 +315,7 @@ export async function showAgent(ctx, id) {
     may("core.audit.read") ? recentPart(ctx, "agent", agent.name) : "",
     loadMay(ctx, agent),
     may("core.role.read") ? readerPart(ctx, id) : "",
+    loadChoices(ctx, may, id),
   ]);
   const made = agent.created_by
     ? t("access.made_by", { date: formatDay(agent.created_at), name: agentShown(agent.created_by) })
@@ -328,7 +331,7 @@ export async function showAgent(ctx, id) {
     <p>${esc(seenText(ctx, agent))}<br><span class="ds-muted">${esc(made)}</span></p>
     ${agent.sort === "machine" ? "" : `<p>${esc(t(agent.sort ? `who.sort.${agent.sort}` : "who.sort.ask"))}</p>`}
     ${mayPart(ctx, agent, allowed)}${vault}${rolesPart(ctx, agent, roles, may, allowed?.roles_asleep)}
-    ${rightsPart(ctx, { title: t("people.rights"), grants, rights: choice, asleep: allowed?.asleep, ends: true, can: may("core.grant.manage") && agent.sort !== "machine", empty: t("agents.rights.empty") })}${connectionsPart(ctx, agent, clients, tokens, may, me)}
+    ${rightsPart(ctx, { title: t("people.rights"), grants, rights: choice, asleep: allowed?.asleep, ends: true, can: may("core.grant.manage") && agent.sort !== "machine", empty: t("agents.rights.empty") })}${connectionsPart(ctx, agent, clients, tokens, may, me, modules)}
     ${may("core.principal.manage") && !agent.name.startsWith("machine.") ? displayNamePart(ctx, agent) + sortPart(ctx, agent) : ""}
     ${wakes ? wakePart(ctx, wakes.get(id), may) : ""}${recent}
     ${pause ? `<section class="mvd-mon-section">${pause}</section>` : ""}`;
@@ -339,6 +342,7 @@ export async function showAgent(ctx, id) {
   bindDisplayName(ctx, change, `${API}/principals/${at}`);
   bindSleeping(ctx, change);
   bindEnds(ctx, change);
+  bindChoices(ctx, change, id);
   bindRights(ctx, change, `${API}/principals/${at}/grants`, choice);
   on("[data-end-role]", "click", (el) =>
     change(() => send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.endRole)}`, "DELETE"), "agents.role.ended"));
