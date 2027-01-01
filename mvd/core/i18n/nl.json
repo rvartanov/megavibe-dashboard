@@ -4316,6 +4316,7 @@
   "waiting.handled.was_back": "De vraag staat weer in de lijst.",
   "waiting.later": "Later",
   "waiting.later.back": "Nu terugzetten",
+  "waiting.later.changed": "Hier is intussen iets aan veranderd, dus het staat nog in de lijst.",
   "waiting.later.done": "Opzij gezet. Het komt vanzelf terug.",
   "waiting.later.failed": "Dat is niet gelukt. Het staat nog waar het stond.",
   "waiting.later.named": "Later: {what}",

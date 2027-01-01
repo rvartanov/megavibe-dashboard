@@ -72,7 +72,9 @@ Receptie liet zien wat er wachtte toen de pagina openging, en veranderde daarna 
 ### D. Iets opzij zetten
 
 16. **Een persoon kan één ding opzij zetten, tot morgen of een week.** Het komt vanzelf terug om
-    08:00 in de tijdzone van de server, of meteen als er iets aan verandert. Het gaat uit de
+    08:00 in de tijdzone van de server, of meteen als het verandert (niet
+    door een opmerking bij een taak, een dag minder tot een einddatum, of wat anderen in hetzelfde
+    gesprek tegen elkaar zeggen). Het gaat uit de
     lijst en uit het getal in het menu en staat onder "Opzij gezet", waar het af te handelen of
     terug te zetten is. Een week na de eerste keer kan het niet nog eens opzij, en bij iets dat
     eindigt of af moet zijn voordat het terug zou komen staat de keuze er niet. Het is voor

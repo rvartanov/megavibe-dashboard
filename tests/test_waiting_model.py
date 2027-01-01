@@ -100,6 +100,16 @@ def test_what_was_set_aside_is_away_until_its_time(run: Any) -> None:
     }
 
 
+def test_days_that_count_down_are_no_news_of_a_case(run: Any) -> None:
+    def news(last: str, rest: str = "") -> Any:
+        return run(f"m.stateOf(m.caseNews({{id: 'c', {rest} last: {last}}}))")
+
+    was = news("{seq: 1, at: 'a', key: 'k', data: {host: 'h', days: 12}}", "entries: 1,")
+    assert was == news("{seq: 2, at: 'b', key: 'k', data: {host: 'h', days: 11}}", "entries: 2,")
+    assert was != news("{seq: 2, at: 'b', key: 'other', data: {host: 'h', days: 11}}")
+    assert was != news("{seq: 1, at: 'a', key: 'k', data: {host: 'h'}}", "noted_at: 'b',")
+
+
 def test_the_mark_of_an_item_is_one_the_server_takes(run: Any) -> None:
     marks = run("[{a: 1}, {a: 2}, {a: 'é😀'}, {a: 1}].map(m.stateOf)")
     assert all(re.fullmatch(r"[0-9a-f]{16}", mark) for mark in marks)

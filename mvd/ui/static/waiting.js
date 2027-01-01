@@ -10,7 +10,7 @@ import { bindProposals, proposalRow } from "/static/proposals.js";
 import { REQUEST_ICONS, answering, bindRequests, loadRequest, outcomeText, requestCard, requestFromHash } from "/static/requests.js";
 import { CASE_ICONS, caseRow } from "/static/cases.js";
 import { TASK_ICONS, waitingTaskCard, waitingTasks } from "/static/tasks.js";
-import { arrange, caseWaits, changes, drawnFrom } from "/static/waiting_model.js";
+import { arrange, caseNews, caseWaits, changes, drawnFrom } from "/static/waiting_model.js";
 import { waitingWiki, waitingWikiCard } from "/static/wiki_proposals.js";
 
 const API = "/api/communication";
@@ -54,7 +54,8 @@ function bindMessages(ctx, root, after, failed) {
 // id: names the texts waiting.<id>.one (what it is) and waiting.<id>.failed. rank: who waits for
 // a decision goes first. action: the right it takes to read the list; without it the source is
 // skipped (a refused read is recorded). load: the items. key and at: of one item, its id and
-// since when it waits. ends: when it has to be done, if that is not its expires_at. waits: false when it does not need this person now. card: its HTML.
+// since when it waits. ends: when it has to be done, if that is not its expires_at. news: what brings it back when
+// it was set aside, if not all of it. waits: false when it does not need this person now. card: its HTML.
 // bind: the buttons; after(said) once one is decided. refused: what a 403 on a decision means.
 const SOURCES = [
   {
@@ -131,6 +132,7 @@ const SOURCES = [
     load: async (json) => (await json("/api/concierge/cases")).cases,
     key: (c) => c.id,
     at: (c) => c.opened_at,
+    news: caseNews,
     waits: caseWaits,
     card: (ctx, c, me) => `${caseRow(ctx, c, { closable: false, taskable: me.actions.includes("tasks.task.create"), tag: "div" })}
       <p><a href="#/concierge">${esc(ctx.t("waiting.cases.all"))}</a></p>`,
@@ -142,6 +144,8 @@ const SOURCES = [
     load: async (json) => (await json(`${API}/attention`)).items.filter((i) => i.kind === "mention"),
     key: (m) => m.id,
     at: (m) => m.at,
+    // What others say there in the meantime is no news for this person.
+    news: (m) => [m.at, m.count, m.detail],
     card: messageCard,
     bind: bindMessages,
     refused: "waiting.message.failed",
@@ -296,40 +300,36 @@ export function bindWaiting(ctx, root, lists, me, changed) {
         }
         if (!box.isConnected) return;
         box.querySelector("#waiting-title").focus({ preventScroll: true });
+        let text = when ? "waiting.later.done" : "waiting.later.was_back";
         try {
           await again();
+          // It changed since this card was drawn, so it waits after all.
+          if (when && shown.waits.has(entry.key)) text = "waiting.later.changed";
         } catch (error) {
-          if (error.signin) return ctx.signin();
-          button.disabled = false; // it is kept; the page follows when it can read again
+          if (error.signin) return ctx.signin(); // else it is kept; the page follows when it can read
         }
-        said.textContent = t(when ? "waiting.later.done" : "waiting.later.was_back");
+        button.disabled = false;
+        said.textContent = t(text);
       });
     }
   }
 
-  // A card that goes to the other list goes as it is, with what was typed on it.
-  function fetchCard(key, name, before, list) {
-    const from = { waits: "aside", aside: "waits" }[name];
-    const el = from && box.querySelector(`[data-list="${from}"] [data-item="${CSS.escape(key)}"]`);
-    if (!el) return null;
-    const active = el.contains(document.activeElement) ? document.activeElement : null;
-    list.insertBefore(el, before ? before.nextSibling : list.firstChild);
-    active?.focus({ preventScroll: true });
-    shown[from].delete(key);
-    return el;
-  }
+  const busy = (el) => answering(el) || el.contains(document.activeElement);
+  const filledIn = (field) => (field.matches("select")
+    ? field.value !== (field.querySelector("option[selected]") || field.options[0])?.value
+    : field.value !== field.defaultValue || Boolean(field.checked) !== Boolean(field.defaultChecked));
+  // Drawn again later, when the person is done with it.
+  const inUse = (el) => busy(el) || [...el.querySelectorAll("textarea, input, select")].some(filledIn);
 
   // ``stay``: the keys in the list or set aside; those are not gone but go to the other one.
   function place(name, entries, stay = new Set()) {
     const list = box.querySelector(`[data-list="${name}"]`);
     const { gone, draw: fresh } = changes(shown[name], entries);
-    // Drawn again later, when the person is done with it.
-    const inUse = (el) => answering(el) || el.contains(document.activeElement)
-      || [...el.querySelectorAll("textarea")].some((field) => field.value.trim());
+    const from = { waits: "aside", aside: "waits" }[name];
     const own = (key) => list.querySelector(`[data-item="${CSS.escape(key)}"]`);
     const kept = (key) => { const el = own(key); return el && answering(el); };
     for (const key of gone) {
-      if (stay.has(key) || kept(key)) continue; // kept: it goes when its answer is in
+      if ((from && stay.has(key)) || kept(key)) continue; // kept: it goes when its answer is in
       own(key)?.remove();
       shown[name].delete(key);
     }
@@ -337,7 +337,14 @@ export function bindWaiting(ctx, root, lists, me, changed) {
     for (const entry of entries) {
       let el = own(entry.key);
       if (!el) {
-        el = fetchCard(entry.key, name, before, list);
+        // From the other list it comes as it is, with what was filled in on it; while the person
+        // is busy on it, it stays there until the next time.
+        el = from && box.querySelector(`[data-list="${from}"] [data-item="${CSS.escape(entry.key)}"]`);
+        if (el && busy(el)) continue;
+        if (el) {
+          list.insertBefore(el, before ? before.nextSibling : list.firstChild);
+          shown[from].delete(entry.key);
+        }
         if (el && inUse(el)) {
           el.querySelector("[data-later-part]").innerHTML = laterPart(ctx, entry, t(`waiting.${entry.source.id}.one`));
           bindLater(entry, el);
@@ -357,7 +364,6 @@ export function bindWaiting(ctx, root, lists, me, changed) {
       }
       before = el;
     }
-    return entries.length;
   }
 
   function draw(now, handled) {
@@ -370,16 +376,19 @@ export function bindWaiting(ctx, root, lists, me, changed) {
     const first = box.dataset.drawn !== "1";
     box.dataset.drawn = "1";
     const stay = new Set([...waits, ...aside].map((e) => e.key));
-    const count = place("waits", waits, stay);
-    const fold = (name, number) => {
+    const count = waits.length;
+    place("waits", waits, stay);
+    const fold = (name, entries) => {
+      place(name, entries, stay);
       const block = box.querySelector(`[data-block="${name}"]`);
+      const number = block.querySelector("[data-list]").childElementCount;
       block.hidden = !number;
       block.querySelector("summary").textContent = t(`waiting.${name}`, { count: number });
     };
-    fold("aside", place("aside", aside, stay));
-    fold("running", place("running", running));
+    fold("aside", aside);
+    fold("running", running);
     if (handled) {
-      fold("handled", place("handled", handled.map((r) => ({ key: `handled:${r.id}`, source: HANDLED, item: r, at: HANDLED.at(r) }))));
+      fold("handled", handled.map((r) => ({ key: `handled:${r.id}`, source: HANDLED, item: r, at: HANDLED.at(r) })));
     }
     box.querySelector("#waiting-title").textContent = count ? t("waiting.title_count", { count }) : t("waiting.title");
     const failed = failedLines(ctx, now);

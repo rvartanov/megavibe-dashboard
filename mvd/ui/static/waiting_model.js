@@ -13,6 +13,13 @@ export function caseWaits(c, now) {
   return now - Date.parse(c.opened_at) >= PICK_UP_MS;
 }
 
+// What makes a case another one: not when it was last seen, nor the days that count down.
+export function caseNews(c) {
+  const without = (from, names) => Object.fromEntries(Object.entries(from || {}).filter(([name]) => !names.includes(name)));
+  const last = { ...without(c.last, ["seq", "at"]), data: without(c.last?.data, ["days"]) };
+  return { ...without(c, ["updated_at", "entries"]), last };
+}
+
 // A short mark that differs when anything about an item does (cyrb53; no secret is in play).
 export function stateOf(item) {
   let a = 0xdeadbeef;
@@ -50,7 +57,7 @@ export function arrange(lists, now) {
   const aside = [];
   for (const { source, items, later } of lists) {
     for (const item of items || []) {
-      const entry = { key: `${source.id}:${source.key(item)}`, source, item, at: source.at(item), state: stateOf(item) };
+      const entry = { key: `${source.id}:${source.key(item)}`, source, item, at: source.at(item), state: stateOf(source.news ? source.news(item) : item) };
       if (source.waits && !source.waits(item, now)) {
         running.push(entry);
         continue;

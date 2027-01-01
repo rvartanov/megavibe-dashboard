@@ -71,9 +71,10 @@ showed what waits when the page was opened, and did not change after that.
 ### D. Setting something aside
 
 16. **A person can set one thing aside, until tomorrow or for a week.** It comes back by itself at
-    08:00 in the server's time zone, or at once when anything about it changes. It leaves the
-    list and the number in the menu and stands under "Set aside", where it can be handled or
-    brought back. A week after the first time it can not be set aside again, and what ends or is
+    08:00 in the server's time zone, or at once when it changes (not for a
+    comment on a task, a day less to an end date, or what others say to each other in the same
+    conversation). It leaves the list and the number in the menu and stands under "Set aside",
+    where it can be handled or brought back. A week after the first time it can not be set aside again, and what ends or is
     due before it would come back has no such choice. It is for oneself: nothing changes in the
     thing itself, nobody is told and it needs no right. MVD keeps the key of the thing and a
     digest that tells whether it changed, never its text.
