@@ -54,7 +54,6 @@ try {
   await card(there, day).waitFor({ timeout: 10_000 });
   assert.equal(await waiting(here), all);
   assert.equal(await typed("waits").inputValue(), "Half a thought");
-  await typed("waits").evaluate((field) => { field.value = ""; });
 
   // Taken back: nothing went, and the card is as it was.
   const question = card(here, "When can the photos move?");
@@ -65,7 +64,7 @@ try {
 
   // A note being typed on another card stays while the list changes.
   const other = card(there, "Which day suits the restart?");
-  await other.locator("summary").click();
+  await other.locator("[data-request] summary").click();
   await other.locator("[name=note]").fill("Not on a Monday");
 
   // A list that cannot be read for a moment leaves its cards where they are.
