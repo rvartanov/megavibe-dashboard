@@ -58,6 +58,14 @@ WHOLE_LETTERS = frozenset("ßæøœłđþð")
 # Characters that look the same in many fonts count as one: I, l and 1, and O and 0.
 LOOK_ALIKE = str.maketrans("l10", "iio")
 
+# Why a database that still has a group is not migrated: a right would go unseen.
+GROUPS_LEFT = (
+    "This database still has groups that hold rights ({found}), and this version of MVD has none"
+    " any more. Nothing was changed. Go back to the version before, see with `mvd rights plan`"
+    " what each group gives and to whom, give that to the members or to a role, take the groups"
+    " out as docs/migration/groups.md says, and update again."
+)
+
 SCHEMA = Schema(
     "identity",
     (
@@ -288,6 +296,48 @@ SCHEMA = Schema(
             # NULL: no use seen since MVD keeps it, not that there was none.
             ("ALTER TABLE token ADD COLUMN last_used_at TEXT",),
         ),
+        Migration(
+            15,
+            "no groups that hold rights",
+            (
+                # A role does this (ADR 0028 decisions 6 and 20). ``assignment`` is made again,
+                # because SQLite drops no column that a CHECK names. Its rows come back under its
+                # own name, so that what refers to them is whole again at the end.
+                "PRAGMA defer_foreign_keys = ON",
+                "CREATE TABLE assignment_kept AS SELECT id, role, principal, created_by,"
+                " created_at, ends_at, ended_at, adds_up FROM assignment ORDER BY rowid",
+                "DROP TABLE assignment",
+                """CREATE TABLE assignment (
+                    id         TEXT PRIMARY KEY,
+                    role       TEXT NOT NULL REFERENCES role(id),
+                    principal  TEXT NOT NULL REFERENCES principal(id),
+                    created_by TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    ends_at    TEXT,
+                    ended_at   TEXT,
+                    adds_up    INTEGER NOT NULL DEFAULT 1 CHECK (adds_up IN (0, 1))
+                ) STRICT""",
+                "INSERT INTO assignment (id, role, principal, created_by, created_at, ends_at,"
+                " ended_at, adds_up) SELECT id, role, principal, created_by, created_at, ends_at,"
+                " ended_at, adds_up FROM assignment_kept ORDER BY rowid",
+                "DROP TABLE assignment_kept",
+                "CREATE INDEX assignment_by_role ON assignment (role)",
+                "CREATE INDEX assignment_by_principal ON assignment (principal)",
+                """CREATE TRIGGER assignment_of_removed BEFORE INSERT ON assignment
+                    WHEN (SELECT removed_at FROM principal WHERE id = NEW.principal) IS NOT NULL
+                    BEGIN SELECT RAISE(ABORT, 'a removed agent gets no role'); END""",
+                "DROP TABLE umbrella_member",
+                "DROP TABLE group_member",
+                "DROP TABLE principal_group",
+            ),
+            without=(
+                ("principal_group", "1"),
+                ("group_member", "1"),
+                ("umbrella_member", "1"),
+                ("assignment", "grp IS NOT NULL"),
+            ),
+            way_out=GROUPS_LEFT,
+        ),
     ),
 )
 
@@ -495,17 +545,6 @@ def _row(row: sqlite3.Row | tuple[object, ...]) -> Principal:
     return Principal(str(row[0]), str(row[1]), Kind(str(row[2])), bool(row[3]))
 
 
-def principal_groups(conn: sqlite3.Connection, principal_id: str) -> list[str]:
-    """The ids of the groups a principal is in, and of the umbrella groups over them."""
-    rows = conn.execute(
-        "SELECT grp FROM group_member WHERE principal = ?"
-        " UNION SELECT u.umbrella FROM umbrella_member u"
-        " JOIN group_member m ON m.grp = u.grp WHERE m.principal = ?",
-        (principal_id, principal_id),
-    ).fetchall()
-    return sorted(str(r[0]) for r in rows)
-
-
 def _not_past(value: object) -> bool:
     if value is None:
         return True
@@ -521,8 +560,8 @@ def direct_roles(
     conn: sqlite3.Connection, principal_id: str, *, adding: bool = False
 ) -> list[tuple[str, str, str]]:
     """``(assignment_id, role_id, role_name)`` of every live assignment that gives the
-    principal a role directly (not through a group), oldest first. ``adding``: only those that
-    also count without acting as a role."""
+    principal a role, oldest first. ``adding``: only those that also count without acting as
+    a role."""
     rows = conn.execute(
         "SELECT a.id, r.id, r.name, a.ends_at FROM assignment a JOIN role r ON r.id = a.role"
         " WHERE a.principal = ? AND a.ended_at IS NULL AND r.active = 1 AND a.adds_up >= ?"
@@ -545,23 +584,18 @@ def live_assignment(
     """``(role_id, role_name)`` while the assignment still gives the principal its role.
 
     It must not be ended or past its end, its role must be active, and the
-    principal must be its assignee or a member of the assigned group (directly
-    or through an umbrella group). Checked at every request, so ending any of
+    principal must be its assignee. Checked at every request, so ending any of
     these stops the role at once (ADR 0003 decision 4).
     """
     row = conn.execute(
-        "SELECT r.id, r.name, a.principal, a.grp, a.ends_at FROM assignment a"
+        "SELECT r.id, r.name, a.ends_at FROM assignment a"
         " JOIN role r ON r.id = a.role"
-        " WHERE a.id = ? AND a.ended_at IS NULL AND r.active = 1",
-        (assignment_id,),
+        " WHERE a.id = ? AND a.principal = ? AND a.ended_at IS NULL AND r.active = 1",
+        (assignment_id, principal_id),
     ).fetchone()
-    if row is None or not _not_past(row[4]):
+    if row is None or not _not_past(row[2]):
         return None
-    if row[2] is not None:
-        holder = str(row[2]) == principal_id
-    else:
-        holder = str(row[3]) in principal_groups(conn, principal_id)
-    return (str(row[0]), str(row[1])) if holder else None
+    return str(row[0]), str(row[1])
 
 
 class Identities:

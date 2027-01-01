@@ -21,7 +21,7 @@ It then acts as you, for the ordered actions only:
 
 - with your rights as they are now; if you lose one, the order stops working;
 - each change in mode `report`: it runs at once and is listed under reports;
-- never on itself: no role or grant for the acting agent, no role it fills, no group it is in, and nothing for a principal it created;
+- never on itself: no role or grant for the acting agent, no role it fills, and nothing for a principal it created;
 - never on you: your own grants stay as they are;
 - never what you may only do after an approval;
 - no new agents, tokens, proposals or decisions;
@@ -46,4 +46,4 @@ voor je doen, zonder elke keer goedkeuring; je ziet achteraf elke wijziging. Je 
 de pagina Goedkeuringen met de knop *Vaste opdracht geven*, in een verse sessie na aanmelden met passkey (of wachtwoord met tweede stap) (agent in zijn rol, wat, hoeveel dagen, hoogstens 90) en
 stopt hem wanneer je wilt. De agent stuurt `MVD-For: <jouw naam>` met het eigen roltoken. Hij
 werkt dan met jouw huidige rechten, alleen voor de opgedragen acties, elke wijziging gemeld, en
-nooit aan zichzelf, aan een rol die hij vervult, een groep waarin hij zit of iets dat hij zelf maakte, en nooit aan jouw eigen rechten. Alleen een agent die je zelf koppelde kan een opdracht krijgen, zolang die loopt vernieuw alleen jij zijn sleutel, en alleen de agent die je kiest werkt ermee, nooit een andere in dezelfde rol.
+nooit aan zichzelf, aan een rol die hij vervult of iets dat hij zelf maakte, en nooit aan jouw eigen rechten. Alleen een agent die je zelf koppelde kan een opdracht krijgen, zolang die loopt vernieuw alleen jij zijn sleutel, en alleen de agent die je kiest werkt ermee, nooit een andere in dezelfde rol.

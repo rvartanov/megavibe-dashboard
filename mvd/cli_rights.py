@@ -142,13 +142,6 @@ def _line(line: Mapping[str, Any], t: Callable[..., str]) -> str:
     if "way" in line:
         said = f"{t('cli.rights.way.' + line['way'])}: {_flat(line['label'])}"
         return said + (t("cli.plan.ends", date=line["ends"]) if line["ends"] else "")
-    if "gives" in line:
-        place = _flat(line["place"]) or t("cli.rights.everywhere")
-        return t("cli.plan.gives", right=_flat(line["gives"]), place=place)
-    if "role" in line:
-        return t("cli.plan.role", name=_flat(line["role"]))
-    if "member" in line:
-        return t("cli.plan.member", name=_flat(line["member"]))
     return _action(line["action"], t) if "action" in line else _flat(line["name"])
 
 

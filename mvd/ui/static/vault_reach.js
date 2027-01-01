@@ -12,7 +12,7 @@ const NAMES = "security.folder.read";
 const READ = "security.secret.read";
 const WRITE = "security.secret.write";
 const CREATE = "security.folder.create";
-const KIND_ICON = { role: "shield", group: "user-round", person: "user-round", agent: "bot", token: "key-round" };
+const KIND_ICON = { role: "shield", person: "user-round", agent: "bot", token: "key-round" };
 
 const option = (value, text) => `<option value="${esc(value)}">${esc(text)}</option>`;
 const callout = (tone, html) => `<div class="ds-callout ds-callout--${tone}"><div class="ds-callout__body">${html}</div></div>`;

@@ -67,8 +67,6 @@ def _busy_agent(core: Core, admin: Principal, name: str = "agent-a") -> tuple[Pr
     role = core.roles.create_role(f"role-{name}", by=admin)
     assignment = core.roles.assign(role.id, by=admin, principal=agent)
     _, key = core.identities.issue_token(agent.id, "key", assignment=assignment.id)
-    group = core.roles.create_group(f"group-{name}", by=admin)
-    core.roles.add_member(group.id, agent, by=admin)
     core.permissions.grant(agent, by=admin, pattern="communication.conversation.read")
     core.wakes.set_schedule(agent.id, 30, admin)
     now = utc_now()
@@ -129,7 +127,6 @@ def test_what_goes_goes_and_what_it_wrote_stays(core: Core, client: TestClient) 
         "oauth": 1,
         "roles": 1,
         "rights": 1,
-        "groups": 1,
         "wake": 1,
         "asked": 1,
         "conversations": 1,
@@ -321,8 +318,8 @@ def test_mvd_does_not_take_over_a_removed_agent(core: Core, filled: bool) -> Non
         assert role is not None
         with core.store.transaction() as conn:
             conn.execute(
-                "INSERT INTO assignment (id, role, principal, grp, created_by, created_at)"
-                " VALUES ('a_old', ?, ?, NULL, ?, ?)",
+                "INSERT INTO assignment (id, role, principal, created_by, created_at)"
+                " VALUES ('a_old', ?, ?, ?, ?)",
                 (role.id, old.id, admin.actor, utc_now()),
             )
     core.identities.set_active(old.id, False)

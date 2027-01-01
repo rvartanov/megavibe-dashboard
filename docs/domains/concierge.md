@@ -425,10 +425,10 @@ rights, keys, settings and other people's conversations are not in it. The list 
 `mvd/concierge/own.py`; a test holds it to what the tools of the AI ask.
 
 The agent `concierge` is made when an AI is chosen, without a key. When that name is used by
-someone else, or by an agent with a key, rights, groups or other roles, it is `concierge-ai`. Give it no
+someone else, or by an agent with a key, rights or other roles, it is `concierge-ai`. Give it no
 key: whoever holds that key has the rights of the role outside the limits of the AI. Take it out of the role at Roles and the AI no longer answers.
 
-A person, a group or an agent with a key of its own can fill the role as well, or instead of the AI. Then MVD
+A person or an agent with a key of its own can fill the role as well, or instead of the AI. Then MVD
 gives the role no rights of its own accord, so an update never widens what someone else may do: the
 AI works with the rights the role has, and gets the rest at the first start after the other left
 the role. An agent whose key ended counts as well, since a key can be renewed. With the AI on, both answer.

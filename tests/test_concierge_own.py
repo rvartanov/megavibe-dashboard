@@ -97,15 +97,12 @@ def test_an_agent_that_was_stopped_by_hand_stays_stopped(
     assert core.identities.by_name("concierge-ai") is None
 
 
-@pytest.mark.parametrize("more", ["group", "stood for others", "other role"])
+@pytest.mark.parametrize("more", ["stood for others", "other role"])
 def test_an_agent_with_more_than_its_name_is_left_alone(
     core: Core, maintainer: Principal, more: str
 ) -> None:
     other = core.identities.add("concierge", Kind.AGENT, beside_role=True)
-    if more == "group":
-        group = core.roles.create_group("team", by=maintainer)
-        core.roles.add_member(group.id, other, by=maintainer)
-    elif more == "stood for others":
+    if more == "stood for others":
         second = core.identities.add("agent-b", Kind.AGENT)
         with core.store.transaction() as conn:
             conn.execute(

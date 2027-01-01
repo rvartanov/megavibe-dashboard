@@ -274,7 +274,7 @@ def router(core: Core) -> APIRouter:
 
     @api.get("/holders")
     def holders(who: CallerDep) -> dict[str, Any]:
-        """Who fills the Concierge role now: names of principals and groups, no ids.
+        """Who fills the Concierge role now: names of principals, no ids.
         Empty means nobody: people handle cases and threads themselves."""
 
         def read() -> dict[str, Any]:
@@ -288,27 +288,14 @@ def router(core: Core) -> APIRouter:
                     continue
                 if a.ends_at is not None and datetime.fromisoformat(a.ends_at) <= now:
                     continue
-                if a.principal is not None:
-                    p = core.identities.get(a.principal)
-                    if (
-                        p is not None
-                        and p.id == agent_id(core)
-                        and not (ai.on() or had_a_key(core, p))
-                    ):
-                        continue  # MVD's own, while no AI is chosen
-                    if (
-                        p is not None
-                        and p.kind is Kind.AGENT
-                        and had_a_key(core, p)
-                        and not can_come_in(core, p)
-                    ):
-                        continue  # its key or sign-in ended: nobody is there
-                    if p is not None and p.active:
-                        found.append({"name": p.name, "kind": p.kind.value})
-                elif a.group is not None:
-                    g = core.roles.group(a.group)
-                    if g is not None:
-                        found.append({"name": g.name, "kind": "group"})
+                p = core.identities.get(a.principal)
+                if p is None or not p.active:
+                    continue
+                if p.id == agent_id(core) and not (ai.on() or had_a_key(core, p)):
+                    continue  # MVD's own, while no AI is chosen
+                if p.kind is Kind.AGENT and had_a_key(core, p) and not can_come_in(core, p):
+                    continue  # its key or sign-in ended: nobody is there
+                found.append({"name": p.name, "kind": p.kind.value})
             return {"holders": found}
 
         result: dict[str, Any] = perform(core, who, ASK, read)

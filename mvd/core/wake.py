@@ -157,22 +157,12 @@ SCHEMA = Schema(
 )
 
 
-# Who fills a role (parameters: role name and now, three times): the assignee, the members
-# of an assigned group, and the members of the groups in an assigned umbrella group.
+# Who fills a role (parameters: role name and now).
 _ROLE_HOLDERS = """
-    SELECT a.principal FROM assignment a JOIN role r ON r.id = a.role
-     WHERE r.name = ? AND r.active = 1 AND a.ended_at IS NULL
-       AND (a.ends_at IS NULL OR a.ends_at > ?) AND a.principal IS NOT NULL
-    UNION
-    SELECT m.principal FROM assignment a JOIN role r ON r.id = a.role
-      JOIN group_member m ON m.grp = a.grp
+    SELECT DISTINCT a.principal FROM assignment a JOIN role r ON r.id = a.role
      WHERE r.name = ? AND r.active = 1 AND a.ended_at IS NULL
        AND (a.ends_at IS NULL OR a.ends_at > ?)
-    UNION
-    SELECT m.principal FROM assignment a JOIN role r ON r.id = a.role
-      JOIN umbrella_member u ON u.umbrella = a.grp JOIN group_member m ON m.grp = u.grp
-     WHERE r.name = ? AND r.active = 1 AND a.ended_at IS NULL
-       AND (a.ends_at IS NULL OR a.ends_at > ?)
+     ORDER BY a.principal
 """
 
 
@@ -548,9 +538,7 @@ class Wakes:
         """Every principal that fills ``role_name`` through a live assignment."""
         now = utc_now()
         with self._store.reading() as conn:
-            # The assignee, the members of an assigned group, and the members of the groups
-            # in an assigned umbrella group (as ``identity.live_assignment`` counts them).
-            rows = conn.execute(_ROLE_HOLDERS, (role_name, now) * 3).fetchall()
+            rows = conn.execute(_ROLE_HOLDERS, (role_name, now)).fetchall()
         return [str(r[0]) for r in rows]
 
     def wake_role(self, role_name: str) -> None:

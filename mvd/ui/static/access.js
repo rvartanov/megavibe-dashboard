@@ -43,7 +43,7 @@ export function refusalText(ctx, error) {
     const text = ctx.t(`action.${right}`);
     return text === `action.${right}` ? right : text;
   };
-  const about = ["group", "agent"].includes(kind) ? kind : "role";
+  const about = kind === "agent" ? kind : "role";
   return ctx.t(`access.error.not_held_${about}`, { name, rights: rights.map(label).join("; ") });
 }
 
@@ -347,12 +347,11 @@ export function roleRows(ctx, who, { can, asleep = [], endText }) {
   const { t } = ctx;
   const row = (r) => {
     const name = roleShown(r.name);
-    const facts = [r.group ? t("access.role.through_group") : "", untilText(ctx, r)].filter(Boolean).join(" · ");
-    const mine = can && !r.group;
-    const end = mine
+    const facts = untilText(ctx, r);
+    const end = can
       ? changeEnd(ctx, `estate/assignments/${r.assignment}`, name, r.ended, { unused: r.unused_days }) + confirmPart(ctx, { label: t("agents.role.end"), named: t("agents.role.end_named", { name }), text: t(endText, { name }), attr: `data-end-role="${esc(r.assignment)}"` })
       : "";
-    return `<li class="mvd-route"><span class="mvd-route__body"><a href="#/roles/${esc(r.id)}"><strong>${esc(name)}</strong></a>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${asleep.some((a) => a.assignment === r.assignment) ? sleeping(ctx, mine ? `estate/assignments/${r.assignment}` : "", name) : ""}${end}</li>`;
+    return `<li class="mvd-route"><span class="mvd-route__body"><a href="#/roles/${esc(r.id)}"><strong>${esc(name)}</strong></a>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${asleep.some((a) => a.assignment === r.assignment) ? sleeping(ctx, can ? `estate/assignments/${r.assignment}` : "", name) : ""}${end}</li>`;
   };
   return [...who.roles, ...(who.expired_roles || []).map((r) => ({ ...r, ended: true }))].map(row).join("");
 }

@@ -4,6 +4,7 @@
 // server gives them. An unknown form stays as it is. Plain text: escape it like any other.
 // Plain ES module, no build step.
 const ID = /^[a-z]+_[0-9a-zA-Z]{6,}$/;
+// A group is only in lines of before ADR 0028 step 5.
 // The word before the colon, or before "=", and the text key of that kind of thing.
 const KIND = {
   principal: "principal", person: "principal", agent: "principal", role: "role", group: "group",

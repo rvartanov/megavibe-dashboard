@@ -1,4 +1,4 @@
-// The Tasks page (ADR 0015 section F): Mine (you, your roles and your groups), the board with
+// The Tasks page (ADR 0015 section F): Mine (you and your roles), the board with
 // its four columns, everything you may read, and one task with its links, comments and history.
 // Dragging a card works on a wide screen; the buttons on the task do the same everywhere.
 // Task text is someone else's data: every interpolation goes through esc(), every text
@@ -69,12 +69,12 @@ function dueText(ctx, task) {
   return ctx.t("tasks.due_on", { date: dayText(task.due) });
 }
 
-const shownOwner = (kind, name) => (kind === "role" ? roleShown(name) : kind === "group" ? name : agentShown(name));
+const shownOwner = (kind, name) => (kind === "role" ? roleShown(name) : agentShown(name));
 
 export function ownerText(ctx, owner) {
   if (!owner) return ctx.t("tasks.unowned");
   const shown = shownOwner(owner.kind, owner.name);
-  const name = owner.kind === "principal" ? shown : ctx.t(`tasks.owner.${owner.kind}`, { name: shown });
+  const name = owner.kind === "principal" ? shown : ctx.t("tasks.owner.role", { name: shown });
   return owner.can_read ? name : `${name} (${ctx.t("tasks.owner.cannot_read")})`;
 }
 
@@ -216,7 +216,7 @@ const field = (label, input, hint = "") =>
   `<label class="ds-field"><span class="ds-label">${esc(label)}</span>${input}${hint ? `<span class="ds-hint">${esc(hint)}</span>` : ""}</label>`;
 
 export const ownerOptions = (ctx, owners, chosen, nobody = ctx.t("tasks.unowned")) =>
-  options([["", nobody], ...owners.map((o) => [o.owner, o.kind === "role" || o.kind === "group" ? ctx.t(`tasks.owner.${o.kind}`, { name: shownOwner(o.kind, o.name) }) : shownOwner(o.kind, o.name)])], chosen);
+  options([["", nobody], ...owners.map((o) => [o.owner, o.kind === "role" ? ctx.t("tasks.owner.role", { name: shownOwner(o.kind, o.name) }) : shownOwner(o.kind, o.name)])], chosen);
 
 
 const ownerRef = (owner) => (!owner ? "" : owner.kind === "principal" ? owner.id : `${owner.kind}:${owner.name}`);
@@ -636,7 +636,7 @@ function bindTask(ctx, task) {
     try {
       const owners = await loadOwners(ctx, task.board);
       const chosen = ownerRef(task.owner);
-      // A role or a group that owns the task already stays a choice here.
+      // A role that owns the task already stays a choice here.
       if (chosen && !owners.some((o) => o.owner === chosen)) owners.unshift({ kind: task.owner.kind, name: task.owner.name, owner: chosen });
       select.innerHTML = ownerOptions(ctx, owners, chosen);
       // Only now is there a choice to save; an empty list would take the owner away.

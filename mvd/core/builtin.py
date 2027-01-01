@@ -59,8 +59,8 @@ def give(core: Core, to: Role, right: Right) -> None:
     with core.store.unit() as conn:
         grant = "hg_" + secrets.token_hex(8)
         conn.execute(
-            "INSERT INTO holder_grant (id, role, grp, template, pattern, scope, mode, granted_by,"
-            " granted_at) VALUES (?, ?, NULL, ?, ?, NULL, ?, ?, ?)",
+            "INSERT INTO holder_grant (id, role, template, pattern, scope, mode, granted_by,"
+            " granted_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)",
             (grant, to.id, template, pattern, right.mode.value, ACTOR, utc_now()),
         )
         with giving(Way.MVD):
@@ -81,13 +81,13 @@ def take_back(core: Core, of: Role, templates: Collection[str], mode: Mode) -> N
 
 
 def used_by_others(core: Core, of: Role) -> bool:
-    """Whether someone else fills the role: a person, a group, or an agent that ever had a key,
+    """Whether someone else fills the role: a person, or an agent that ever had a key,
     also while they are paused. An agent that never had one is MVD's own, or a set-up somebody
     left halfway."""
     for a in core.roles.assignments(of.id):
         if a.ended_at is not None:
             continue
-        who = core.identities.get(a.principal) if a.principal is not None else None
+        who = core.identities.get(a.principal)
         if who is None or who.kind is Kind.PERSON or _keeps_a_way_in(core, who):
             return True
     return False
@@ -138,8 +138,8 @@ def agent(core: Core, fills: Role, name: str) -> Principal:
         if not before:
             assignment = "a_" + secrets.token_hex(8)
             conn.execute(
-                "INSERT INTO assignment (id, role, principal, grp, created_by, created_at)"
-                " VALUES (?, ?, ?, NULL, ?, ?)",
+                "INSERT INTO assignment (id, role, principal, created_by, created_at)"
+                " VALUES (?, ?, ?, ?, ?)",
                 (assignment, fills.id, found.id, ACTOR, utc_now()),
             )
             with giving(Way.MVD):
@@ -150,12 +150,11 @@ def agent(core: Core, fills: Role, name: str) -> Principal:
 
 
 def _bare(core: Core, who: Principal, fills: Role) -> bool:
-    """Whether it never had a key and has no rights, groups or other roles, and never
+    """Whether it never had a key and has no rights or other roles, and never
     stood for other agents (which may have left it tasks and conversations)."""
     with core.store.reading() as conn:
         more = conn.execute(
             "SELECT 1 FROM grant_entry WHERE principal = :who"
-            " UNION ALL SELECT 1 FROM group_member WHERE principal = :who"
             " UNION ALL SELECT 1 FROM principal WHERE connection_of = :who"
             " UNION ALL SELECT 1 FROM assignment WHERE principal = :who AND role <> :role"
             " AND ended_at IS NULL LIMIT 1",

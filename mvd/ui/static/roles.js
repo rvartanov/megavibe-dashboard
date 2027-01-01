@@ -17,7 +17,7 @@ const MANAGE = "core.role.manage";
 const PRESETS = ["", "viewer"];
 
 const open = (role) => role.assignments.filter((a) => !a.ended_at && (!a.ends_at || Date.parse(a.ends_at) > Date.now()));
-const holderName = (a) => (a.principal_name && agentShown(a.principal_name)) || a.group_name || a.group || a.principal;
+const holderName = (a) => (a.principal_name && agentShown(a.principal_name)) || a.principal;
 
 function roleRow(ctx, role) {
   const { t } = ctx;
@@ -60,7 +60,7 @@ async function showList(ctx) {
 
 function filledPart(ctx, role, people, may, me) {
   const { t } = ctx;
-  const page = { agent: "#/who", person: "#/who" }; // a machine or group has no page there
+  const page = { agent: "#/who", person: "#/who" }; // a machine has no page there
   const filled = open(role);
   const rows = filled.map((a) => {
     const name = `<strong>${esc(holderName(a))}</strong>`;

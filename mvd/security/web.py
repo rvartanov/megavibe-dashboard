@@ -214,8 +214,6 @@ def _github_held(core: Core) -> list[Grant | HolderGrant]:
         held += core.permissions.grants_of(one.id)
     for role in core.roles.roles():
         held += core.permissions.holder_grants(Holder("role", role.id))
-    for group in core.roles.groups():
-        held += core.permissions.holder_grants(group.holder)
     return held
 
 

@@ -319,7 +319,7 @@ class Proposals:
             return False
         kind, _, rest = scope.partition(":")
         if (
-            kind in ("role", "group")
+            kind == "role"
             and rest
             and self._permissions.part_of(decider, Holder(kind, rest.split("/", 1)[0]))
         ):

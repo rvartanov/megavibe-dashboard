@@ -6,14 +6,14 @@ import { esc } from "/static/ds/js/nav.js";
 import { rightRows } from "/static/access.js";
 import { agentShown, roleShown } from "/static/actor.js";
 
-const PAGES = { role: "#/roles", principal: "#/who", group: "#/who" };
+const PAGES = { role: "#/roles", principal: "#/who" };
 
 export function givenCard(ctx, g) {
   const { t } = ctx;
   const name = g.kind === "role" ? roleShown(g.name) : agentShown(g.name);
   const joined = g.filled.filter((f) => f.new).map((f) => agentShown(f.name));
   const holds = g.filled.map((f) => agentShown(f.name));
-  const page = g.kind === "group" ? PAGES.group : `${PAGES[g.kind]}/${g.id}`;
+  const page = `${PAGES[g.kind]}/${g.id}`;
   return `<div class="ds-card" data-given="${esc(g.holder)}" data-state="${esc(g.state)}">
     <p><strong>${esc(t(`waiting.given.${g.kind}`, { name }))}</strong></p>
     ${g.rights.length ? `<ul class="mvd-role__list">${rightRows(ctx, g.rights)}</ul>` : ""}

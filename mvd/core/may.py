@@ -19,16 +19,16 @@ from mvd.core.roles import Role
 
 
 def _through(core: Core) -> Callable[[Grant | HolderGrant], dict[str, Any]]:
-    known: dict[tuple[str, str], str | None] = {}
+    known: dict[str, str | None] = {}
 
     def through(grant: Grant | HolderGrant) -> dict[str, Any]:
         if isinstance(grant, Grant):
             return {"kind": "single", "id": grant.id, "name": None}
         kind, holder = grant.holder.kind, grant.holder.id
-        if (kind, holder) not in known:
-            found = core.roles.role(holder) if kind == "role" else core.roles.group(holder)
-            known[kind, holder] = found.name if found else None
-        return {"kind": kind, "id": holder, "name": known[kind, holder]}
+        if holder not in known:
+            found = core.roles.role(holder)
+            known[holder] = found.name if found else None
+        return {"kind": kind, "id": holder, "name": known[holder]}
 
     return through
 
@@ -84,8 +84,7 @@ def overview(core: Core, target: Principal) -> dict[str, Any]:
     """``may``: per set of ways in that can do the same, the lines of
     :func:`mvd.core.packages.lines`, and in ``refused`` the rights that do nothing because the
     action asks for more than a right. ``asleep``: the single rights that do not count for every
-    way in; ``roles_asleep``: the roles, each with the assignment to switch it on by (none through a
-    group)."""
+    way in; ``roles_asleep``: the roles, each with the assignment to switch it on by."""
     parts = packages.Packages.collect(core.domains)
     through = _through(core)
     ways = ways_of(core).get(target.id, [])

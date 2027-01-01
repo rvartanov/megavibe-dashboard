@@ -1,6 +1,6 @@
 # ADR 0028: Who, role and right: access that a person can read
 
-- Status: accepted, 27-12-2026, with the advice of all nine choices as they stand below; built so far: steps 1 and 2, the rule of decision 10 that only a person approves a risky action, and of step 3 AI or program (decision 1), names that are used once (decision 2), replacing a way in while the who stays (decision 8), a secret address without risky rights (decision 9), the end of "connection of" (decision 10) and one form for connecting (decision 7, without the services: those come with ADR 0027), and of step 4 that rights add up (decisions 3, 5 and 22), with a button for what sleeps, and that connecting gives roles, single rights or both, and of part F that a role and a single right can end and be extended (decisions 26, 28, 29 and 32), and a way in too, that each can stop when nobody uses it (decisions 27 and 31), and the notice beforehand (decision 30), and of step 5 packages for giving (decision 12), muting, talking for everyone and the conversations of a group (decision 14). Splitting an account with several keys (decision 23) is not built yet
+- Status: accepted, 27-12-2026, with the advice of all nine choices as they stand below; built so far: steps 1 and 2, the rule of decision 10 that only a person approves a risky action, and of step 3 AI or program (decision 1), names that are used once (decision 2), replacing a way in while the who stays (decision 8), a secret address without risky rights (decision 9), the end of "connection of" (decision 10) and one form for connecting (decision 7, without the services: those come with ADR 0027), and of step 4 that rights add up (decisions 3, 5 and 22), with a button for what sleeps, and that connecting gives roles, single rights or both, and of part F that a role and a single right can end and be extended (decisions 26, 28, 29 and 32), and a way in too, that each can stop when nobody uses it (decisions 27 and 31), and the notice beforehand (decision 30), and of step 5 packages for giving (decision 12), muting, talking for everyone and the conversations of a group (decision 14), and the end of groups that hold rights (decisions 6 and 20). Splitting an account with several keys (decision 23) is not built yet
 - Changes: [ADR 0003](0003-roles-and-entities.md) decisions 1, 2, 3, 4, 9, 15 and 19 (see "What changes in ADR 0003"), and that a key renews itself
   ([ADR 0027](0027-modules.md) decision 34)
 - Belongs with: [ADR 0027](0027-modules.md) (modules, and which services one sees), [ADR 0012](0012-vault-by-role.md) (vault by role),
@@ -233,7 +233,7 @@ What somebody may do = all their roles together + their single rights. There is 
 | --- | --- | --- |
 | 1 | An AI has no rights of its own; an assignment is the only way | Roles and single rights, for everyone |
 | 2 | Acts as one role or as itself, never both | Acts as itself, with everything together |
-| 1, 3 | Groups and umbrella groups | Take no new ones, later gone |
+| 1, 3 | Groups and umbrella groups | Gone; a role does this |
 | 4 | Ending an assignment ends its approvals and orders | Stays, also when a single right ends |
 | 9 | An MCP connection is an entity, in three ways | Stays. The name is asked |
 | 15 | The Concierge decides on proposals its role covers | Not on risky actions: those go to a person |

@@ -10,8 +10,8 @@ its own token, and acts as that person for those actions only:
   while the person still holds every ordered action in mode ``free`` themselves;
 - every change in mode ``report`` (listed for the person afterwards), never ``approve``:
   the order is the person's decision;
-- never on itself: no role or grant for the acting agent, no role it fills, no group it
-  is in, and no new agents or credentials (:mod:`mvd.core.roles`, :mod:`mvd.core.permissions`).
+- never on itself: no role or grant for the acting agent, no role it fills,
+  and no new agents or credentials (:mod:`mvd.core.roles`, :mod:`mvd.core.permissions`).
 
 The person ends an order at any time; ending or disabling the person ends its use.
 """
@@ -44,7 +44,7 @@ ROUTES: tuple[tuple[frozenset[str], re.Pattern[str]], ...] = (
     (frozenset({"DELETE"}), re.compile(r"/api/core/grants/[^/]+")),
     (
         frozenset({"GET", "POST", "PUT", "DELETE"}),
-        re.compile(r"/api/core/estate/(roles|groups|assignments|umbrellas)(/[^/]+)*"),
+        re.compile(r"/api/core/estate/(roles|assignments)(/[^/]+)*"),
     ),
 )
 

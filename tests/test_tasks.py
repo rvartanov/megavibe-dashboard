@@ -296,24 +296,20 @@ def test_an_owner_must_be_able_to_read_the_board(
     a.add(want=400, owner="helper")
     core.roles.assign(role.id, by=admin, principal=helper)
     a.add(owner="helper")
+    # MVD has no groups any more, whatever an older script asks.
+    a.add(want=400, owner="group:household")
     # Moving to a board the owner cannot read is refused as well.
     a("POST", "/boards", 201, name="household", title="Household")
     a("PATCH", "/tasks/T-1", 400, version=1, board="household")
     a("PATCH", "/tasks/T-1", version=1, board="household", owner=None)
 
 
-def test_mine_covers_my_roles_and_groups(
-    core: Core, client: TestClient, admin: Principal, a: User
-) -> None:
+def test_mine_covers_my_roles(core: Core, client: TestClient, admin: Principal, a: User) -> None:
     role = core.roles.create_role("director", by=admin)
-    group = core.roles.create_group("household", by=admin)
-    for holder in (role.holder, group.holder):
-        core.permissions.grant_holder(holder, by=admin, pattern=READ)
+    core.permissions.grant_holder(role.holder, by=admin, pattern=READ)
     b = _user(core, client, admin, "agent-b")
     core.roles.assign(role.id, by=admin, principal=b.who)
-    core.roles.add_member(group.id, b.who, by=admin)
     a.add("role", owner="role:director")
-    a.add("group", owner="group:household")
     a.add("own", owner="agent-b")
     a.add("other", owner="me")
     a.add("free")
@@ -321,10 +317,10 @@ def test_mine_covers_my_roles_and_groups(
     def titles(q: str) -> set[str]:
         return {t["title"] for t in b("GET", f"/tasks?{q}")["tasks"]}
 
-    assert titles("owner=me") == {"role", "group", "own"}
+    assert titles("owner=me") == {"role", "own"}
     assert titles("owner=nobody") == {"free"}
     assert titles("owner=role:director") == {"role"}
-    assert titles("") == {"role", "group", "own", "other", "free"}
+    assert titles("") == {"role", "own", "other", "free"}
 
 
 def test_filters_and_the_order_of_a_column(a: User) -> None:
@@ -864,18 +860,12 @@ def test_a_new_owner_is_told_once_and_never_of_an_own_change(
     assert [text for _, text, _ in _pushes(core)] == ["Een taak voor jou / A task for you T-1 (2x)"]
 
 
-def test_a_role_reaches_who_fills_it_and_a_group_nobody(
-    core: Core, admin: Principal, a: User
-) -> None:
+def test_a_role_reaches_who_fills_it(core: Core, admin: Principal, a: User) -> None:
     keeper = core.roles.create_role("keeper", by=admin)
-    group = core.roles.create_group("crew", by=admin)
-    for holder in (keeper.holder, group.holder):
-        core.permissions.grant_holder(holder, by=admin, pattern=READ)
+    core.permissions.grant_holder(keeper.holder, by=admin, pattern=READ)
     filler = core.identities.add("filler", Kind.PERSON)
     core.roles.assign(keeper.id, by=admin, principal=filler)
-    core.roles.add_member(group.id, core.identities.add("member", Kind.PERSON), by=admin)
     a.add(owner="role:keeper")
-    a.add(owner="group:crew")
     assert [name for name, _, _ in _pushes(core)] == ["filler"]
 
 
@@ -909,3 +899,20 @@ def test_a_task_made_due_today_after_eight_sends_no_second_ping(
     monkeypatch.setattr(pings, "local_now", lambda _core, _now=None: now)
     a.add(owner="me", due="2031-03-04")
     assert pings.ping_due(core) == 0
+
+
+def test_a_version_of_when_a_group_owned_the_task_is_shown_and_not_put_back(
+    core: Core, a: User
+) -> None:
+    a.add(owner="me")
+    a("PATCH", "/tasks/T-1", version=1, owner=None)
+    with core.store.transaction() as conn:
+        # A version never changes: only a made-up old one, here.
+        conn.execute("DROP TRIGGER task_version_no_update")
+        done = conn.execute(
+            "UPDATE task_version SET snapshot = json_set(snapshot, '$.owner_kind', 'group',"
+            " '$.owner', 'grp_a') WHERE version = 1"
+        )
+        assert done.rowcount == 1
+    assert "grp_a" in str(a("GET", "/tasks/T-1"))
+    a("POST", "/tasks/T-1/undo", 400, to_version=1)

@@ -88,8 +88,6 @@ def _view(
                 "id": role.id,
                 "name": role.name,
                 "assignment": a.id,
-                # The role comes through a group: ended on the group, not here.
-                "group": a.group,
                 "ends_at": a.ends_at,
                 **idle.shown(rules, a.id),
             }

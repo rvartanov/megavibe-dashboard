@@ -282,7 +282,7 @@ function lastClosed(closed) {
 }
 
 function closer(who) {
-  const plain = /^(?:person|agent|group):(\S+)$/.exec(who || "");
+  const plain = /^(?:person|agent):(\S+)$/.exec(who || "");
   return plain ? plain[1] : who || "?";
 }
 

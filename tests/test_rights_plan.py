@@ -84,33 +84,17 @@ def test_several_keys_are_the_same_or_differ(core: Core) -> None:
     assert {x["label"] for x in plan["keys_of_person", "person-a"].lines} == {"script", "init"}
 
 
-def test_what_sleeps_through_a_group_or_without_a_key(core: Core) -> None:
+def test_what_sleeps_without_a_key(core: Core) -> None:
     admin = _admin(core)
-    group = core.roles.create_group("group-a", by=admin)
-    core.permissions.grant_holder(group.holder, by=admin, pattern=WRITE)
-    through = core.roles.create_role("reads-pages", by=admin)
-    core.permissions.grant_holder(through.holder, by=admin, pattern=READ)
-    core.roles.assign(through.id, by=admin, group_id=group.id)
     role = core.roles.create_role("keeps-the-wiki", by=admin)
     core.permissions.grant_holder(role.holder, by=admin, pattern="docs.page.write")
-    agent = core.identities.add("agent-a", Kind.AGENT)
-    given = core.roles.assign(role.id, by=admin, principal=agent)
-    core.identities.issue_token(agent.id, "key", assignment=given.id)
-    core.roles.add_member(group.id, agent, by=admin)
     # One without a key, as MVD's own Concierge is.
     inside = core.identities.add("agent-b", Kind.AGENT)
     core.roles.assign(role.id, by=admin, principal=inside)
     core.permissions.grant(inside, by=admin, pattern=WRITE)
     as_before(core.store)
     plan = _plan(core)
-    assert [x["action"] for x in plan["asleep_groups", "agent-a"].lines] == [WRITE]
-    assert [x["action"] for x in plan["asleep_roles", "agent-a"].lines] == [READ]
     assert [x["action"] for x in plan["asleep_rights", "agent-b"].lines] == [WRITE]
-    assert plan["group", "group-a"].lines == (
-        {"member": "agent-a"},
-        {"role": "reads-pages"},
-        {"gives": WRITE, "place": ""},
-    )
 
 
 def test_what_a_person_decides_asks_first_through_a_role(core: Core) -> None:
@@ -143,15 +127,13 @@ def test_a_role_that_is_off_is_said(core: Core) -> None:
     assert ("folded", "agent-a") not in plan
 
 
-def test_a_role_that_is_off_or_past_through_a_group(core: Core) -> None:
+def test_a_role_that_is_off_is_said_and_one_that_is_past_is_not(core: Core) -> None:
     admin = _admin(core)
-    group = core.roles.create_group("group-a", by=admin)
     agent = core.identities.add("agent-a", Kind.AGENT)
-    core.roles.add_member(group.id, agent, by=admin)
     off = core.roles.create_role("is-off", by=admin)
     past = core.roles.create_role("is-past", by=admin)
-    core.roles.assign(off.id, by=admin, group_id=group.id)
-    given = core.roles.assign(past.id, by=admin, group_id=group.id)
+    core.roles.assign(off.id, by=admin, principal=agent)
+    given = core.roles.assign(past.id, by=admin, principal=agent)
     core.roles.set_role_active(off.id, False, by=admin)
     core.roles.set_role_active(past.id, False, by=admin)
     with core.store.transaction() as conn:
@@ -159,7 +141,6 @@ def test_a_role_that_is_off_or_past_through_a_group(core: Core) -> None:
         conn.execute("UPDATE assignment SET ends_at = ? WHERE id = ?", past_end)
     plan = _plan(core)
     assert plan["role_off", "agent-a"].lines == ({"name": "is-off"},)
-    assert plan["group", "group-a"].lines == ({"member": "agent-a"}, {"role": "is-off"})
 
 
 def test_who_talks_in_one_place_or_asks_first_gains_nothing_any_more(core: Core) -> None:
@@ -206,11 +187,10 @@ def test_what_sleeps_and_what_a_yes_would_open(core: Core) -> None:
     assert _plan(core)["asleep_same", "agent-c"].values == {"source": "rights"}
 
 
-def test_names_groups_and_addresses(core: Core) -> None:
+def test_names_and_addresses(core: Core) -> None:
     admin = _admin(core)
     core.roles.create_role("agent-a", by=admin)
     head = core.identities.add("agent-a", Kind.AGENT, beside_role=True)
-    core.roles.create_group("group-a", by=admin)
     core.permissions.grant(head, by=admin, pattern="core.proposal.decide", bootstrap=True)
     for who in (admin, head):
         core.permissions.grant(
@@ -223,7 +203,6 @@ def test_names_groups_and_addresses(core: Core) -> None:
     assert not any(kind == "connections" for kind, _ in plan)
     assert ("decides_nothing", "agent-a") in plan
     assert plan["address_risky", "agent-a"].lines == ({"action": "security.secret.read"},)
-    assert plan["group", "group-a"].step == 5
 
 
 def test_the_tasks_of_who_once_stood_for_others_are_said(core: Core) -> None:
@@ -253,7 +232,6 @@ def test_the_command_only_reads_and_writes_text(
     agent, _, token = core.roles.connect(role.id, "agent-b", by=admin, days=1)
     core.permissions.grant(agent, by=admin, pattern=WRITE)
     as_before(core.store)
-    core.roles.create_group("group-a", by=admin)
     core.identities.issue_token(agent.id, "made\n## up")
     core.store.close()
     held = _files(data)

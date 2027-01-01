@@ -172,11 +172,8 @@ def _role_json(core: Core, role: Role, *, told: bool = False) -> dict[str, Any]:
             a.__dict__
             | {
                 "principal_name": _name(core, a.principal),
-                "group_name": found.name
-                if a.group and (found := core.roles.group(a.group))
-                else None,
                 "principal_kind": _kind(core, a.principal),
-                "connected_by": core.identities.created_by(a.principal) if a.principal else None,
+                "connected_by": core.identities.created_by(a.principal),
             }
             for a in core.roles.assignments(role.id)
         ],

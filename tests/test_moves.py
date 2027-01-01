@@ -123,18 +123,15 @@ def test_a_looser_place_keeps_the_stricter_mode_and_a_stricter_one_is_told(core:
     assert [(c.before, c.after) for c in told] == [(Mode.FREE, Mode.APPROVE)]
 
 
-def test_roles_and_groups_are_carried_too(core: Core) -> None:
+def test_roles_are_carried_too(core: Core) -> None:
     core.permissions.grant(boss(core), by=boss(core), pattern=READ, bootstrap=True)
     core.permissions.grant(boss(core), by=boss(core), pattern=LIST, bootstrap=True)
     maker = agent(core, "maker")
     role = core.roles.create_role("concierge", by=maker)
-    group = core.roles.create_group("helpers", by=maker)
     core.permissions.grant_holder(role.holder, by=boss(core), pattern=READ, scope="vault:demo")
-    core.permissions.grant_holder(group.holder, by=boss(core), pattern=LIST, scope="vault:demo")
     carry(core.permissions, OLD, NEW, ACTIONS, by="x")
     found = reach(core.permissions, NEW, ACTIONS)
     assert found[f"role:{role.id}"] == {READ: Mode.FREE}
-    assert found[f"group:{group.id}"] == {LIST: Mode.FREE}
 
 
 def _limited(core: Core, who: Principal, scope: str) -> tuple[str, str]:

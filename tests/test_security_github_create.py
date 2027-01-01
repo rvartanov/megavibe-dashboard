@@ -16,7 +16,7 @@ from test_security_github import ORIGIN, PEM, TOKEN, FakeGithub, agent, build, m
 from mvd.app import create_app
 from mvd.core.context import Core
 from mvd.core.identity import Kind
-from mvd.core.permissions import Holder, Mode
+from mvd.core.permissions import Mode
 from mvd.security import github
 
 URL = "/api/security/github/manage"
@@ -143,7 +143,7 @@ def test_a_grant_that_asks_a_person_asks_a_person(core: Core, client: TestClient
     assert len(hub.made) == 1
 
 
-@pytest.mark.parametrize("holder", ["agent", "role", "group"])
+@pytest.mark.parametrize("holder", ["agent", "role"])
 def test_a_name_that_a_grant_names_already_is_refused(
     core: Core, client: TestClient, hub: Hub, holder: str
 ) -> None:
@@ -154,13 +154,9 @@ def test_a_name_that_a_grant_names_already_is_refused(
     if holder == "agent":
         agent(core, "b", may("write", SCOPE))
     else:
-        made: Any = (
-            core.roles.create_role("example", by=person)
-            if holder == "role"
-            else core.roles.create_group("example", by=person)
-        )
+        made = core.roles.create_role("example", by=person)
         core.permissions.grant_holder(
-            Holder(holder, made.id), by=person, pattern="security.github.write", scope=SCOPE
+            made.holder, by=person, pattern="security.github.write", scope=SCOPE
         )
     assert why(make(client, auth)) == (409, "github_name_granted")
     assert not hub.calls

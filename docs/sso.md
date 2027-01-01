@@ -82,7 +82,7 @@ The same is on the **Services** page (`#/services`). What a change ends:
 
 ## Who may use a service
 
-Give `core.service.use` with scope `service:<name>` to a person, a group or a role, like any
+Give `core.service.use` with scope `service:<name>` to a person or a role, like any
 other right. Without it, MVD sends the service `error=access_denied` and nothing else. Every
 sign-in to a service is in the audit log as `core.service.use`. There is no consent screen:
 the grant is the consent.

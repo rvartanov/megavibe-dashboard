@@ -1,6 +1,6 @@
 """Removing an agent for good.
 
-What it could do goes: its keys, connections, rights, roles, groups and how it is woken, and what
+What it could do goes: its keys, connections, rights, roles and how it is woken, and what
 the domains hold for it (:class:`Leaving`), such as its membership of conversations. What it did
 stays under its name: the audit log is not touched, and neither are messages, tasks and pages.
 They refer to its row in ``principal``, so that row stays, marked ``removed_at``: in no list or
@@ -88,7 +88,6 @@ _COUNTS = {
     "roles": "SELECT COUNT(*) FROM assignment WHERE principal = :id AND ended_at IS NULL"
     " AND (ends_at IS NULL OR ends_at > :now)",
     "rights": "SELECT COUNT(*) FROM grant_entry WHERE principal = :id",
-    "groups": "SELECT COUNT(*) FROM group_member WHERE principal = :id",
     "wake": "SELECT COUNT(*) FROM wake_option WHERE principal = :id",
     "asked": "SELECT (SELECT COUNT(*) FROM approval WHERE principal = :id"
     " AND status = 'pending' AND expires_at > :now)"
@@ -190,7 +189,6 @@ def _clear(conn: sqlite3.Connection, agent: str, by: Principal) -> None:
         "UPDATE assignment SET ended_at = :now WHERE principal = :id AND ended_at IS NULL",
         "DELETE FROM grant_entry WHERE principal = :id",
         "DELETE FROM idle WHERE who = :id",
-        "DELETE FROM group_member WHERE principal = :id",
         "UPDATE principal SET connection_of = NULL WHERE connection_of = :id",
         "UPDATE approval SET status = 'rejected', decided_by = :actor, decider = :by,"
         " decided_at = :now, reason = 'agent removed'"

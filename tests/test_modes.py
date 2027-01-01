@@ -314,15 +314,15 @@ def test_a_streamed_body_gets_no_approval(core: Core) -> None:
     assert sent.status_code == 409
 
 
-def test_a_group_rule_that_needs_approval_also_binds_the_decider(core: Core) -> None:
+def test_a_role_rule_that_needs_approval_also_binds_the_decider(core: Core) -> None:
     admin, _ = _admin(core)
     person = core.identities.add("person-p", Kind.PERSON)
     core.permissions.grant(person, by=admin, pattern="core.principal.manage")
-    group = core.roles.create_group("careful", by=admin)
+    role = core.roles.create_role("careful", by=admin)
     core.permissions.grant_holder(
-        group.holder, by=admin, pattern="core.principal.manage", mode=Mode.APPROVE
+        role.holder, by=admin, pattern="core.principal.manage", mode=Mode.APPROVE
     )
-    core.roles.add_member(group.id, person, by=admin)
+    core.roles.assign(role.id, by=admin, principal=person)
     _, token = _agent_with(core, admin, "core.principal.manage", Mode.APPROVE)
     _ask(core, token, {"name": "agent-x", "kind": "agent"})
     assert core.approvals.pending_for(person) == []
@@ -350,16 +350,16 @@ def test_nobody_approves_a_change_to_their_own_grant(core: Core) -> None:
     assert [a.id for a in core.approvals.pending_for(admin)] == [approval.id]
 
 
-def test_a_group_rule_that_needs_approval_is_handed_on_with_it(core: Core) -> None:
+def test_a_role_rule_that_needs_approval_is_handed_on_with_it(core: Core) -> None:
     admin, _ = _admin(core)
     person = core.identities.add("person-p", Kind.PERSON)
     core.permissions.grant(person, by=admin, pattern="core.principal.manage")
     core.permissions.grant(person, by=admin, pattern="core.grant.manage")
-    group = core.roles.create_group("careful", by=admin)
+    role = core.roles.create_role("careful", by=admin)
     core.permissions.grant_holder(
-        group.holder, by=admin, pattern="core.principal.manage", mode=Mode.APPROVE
+        role.holder, by=admin, pattern="core.principal.manage", mode=Mode.APPROVE
     )
-    core.roles.add_member(group.id, person, by=admin)
+    core.roles.assign(role.id, by=admin, principal=person)
     agent = core.identities.add("agent-a", Kind.AGENT)
     with pytest.raises(GrantError):
         core.permissions.grant(agent, by=person, pattern="core.principal.manage")
