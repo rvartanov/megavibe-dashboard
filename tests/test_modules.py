@@ -3,6 +3,7 @@ proof (ADR 0027 step 1). A made-up module and made-up data only."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -304,6 +305,36 @@ def test_it_takes_the_right_to_manage_the_service(
     service = core.oidc.service("sample")
     assert service is not None
     assert not service.disabled
+
+
+def test_who_manages_one_module_looks_at_it_and_says_yes(
+    core: Core, client: TestClient, module: Module, boss: dict[str, str]
+) -> None:
+    admin = _admin(core)
+    person = core.identities.add("person-b", Kind.PERSON)
+    for pattern, scope in (
+        (MANAGE, "module:sample"),
+        ("core.service.manage", "service:sample"),
+        ("core.service.read", None),
+    ):
+        core.permissions.grant(person, by=admin, bootstrap=True, pattern=pattern, scope=scope)
+    theirs = strong_headers(core, core.identities.issue_token(person.id, "t")[1])
+    assert add(client, theirs).status_code == 201
+    # Another one says nothing of itself to them, and gets no yes of theirs.
+    _service(core, client, "other")
+    module.manifest = manifest(name="other")
+    seen = client.post("/api/modules/look", json={"address": AT}, headers=theirs)
+    assert seen.status_code == 403
+    sha = hashlib.sha256(module.body()).hexdigest()
+    body = {"address": AT, "sha256": sha}
+    assert client.post("/api/modules", json=body, headers=theirs).status_code == 403
+    assert [m["name"] for m in client.get("/api/modules", headers=boss).json()] == ["sample"]
+    # Without any such right, nothing is even fetched.
+    nobody = core.identities.add("person-c", Kind.PERSON)
+    headers = strong_headers(core, core.identities.issue_token(nobody.id, "t")[1])
+    module.manifest = b"no manifest"
+    seen = client.post("/api/modules/look", json={"address": AT}, headers=headers)
+    assert seen.status_code == 403
 
 
 def test_an_action_that_comes_back_needs_a_new_choice(
