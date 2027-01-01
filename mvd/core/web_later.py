@@ -17,7 +17,7 @@ STATUS = {"invalid": 422, "too_long": 409, "too_many": 409}
 
 class SetAside(BaseModel):
     item: str = Field(max_length=300)
-    at: str = Field(max_length=40)
+    state: str = Field(max_length=64)
     when: str = Field(max_length=10)
 
 
@@ -33,7 +33,7 @@ def routes(api: APIRouter, core: Core) -> None:
     @api.post("/later")
     def set_aside(body: SetAside, who: PersonDep) -> dict[str, Any]:
         try:
-            return core.later.put(who.id, body.item, body.at, body.when)
+            return core.later.put(who.id, body.item, body.state, body.when)
         except LaterError as exc:
             raise HTTPException(STATUS[exc.code], str(exc)) from None
 

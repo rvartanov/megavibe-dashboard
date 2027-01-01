@@ -72,12 +72,13 @@ Receptie liet zien wat er wachtte toen de pagina openging, en veranderde daarna 
 ### D. Iets opzij zetten
 
 16. **Een persoon kan één ding opzij zetten, tot morgen of een week.** Het komt vanzelf terug om
-    08:00 in de tijdzone van de server, of meteen als er iets nieuws mee gebeurt. Het gaat uit de
+    08:00 in de tijdzone van de server, of meteen als er iets aan verandert. Het gaat uit de
     lijst en uit het getal in het menu en staat onder "Opzij gezet", waar het af te handelen of
-    terug te zetten is. Na een week kan het niet nog eens opzij, en bij iets dat eindigt voordat
-    het terug zou komen staat de keuze er niet. Het is voor jezelf: aan het ding zelf verandert
-    niets, niemand krijgt bericht en er is geen recht voor nodig. MVD bewaart de sleutel van het
-    ding en nooit de tekst. `GET` en `POST /api/core/later` en `POST /api/core/later/back` nemen
+    terug te zetten is. Een week na de eerste keer kan het niet nog eens opzij, en bij iets dat
+    eindigt of af moet zijn voordat het terug zou komen staat de keuze er niet. Het is voor
+    jezelf: aan het ding zelf verandert niets, niemand krijgt bericht en er is geen recht voor
+    nodig. MVD bewaart de sleutel van het ding en een controlegetal dat zegt of het veranderde,
+    nooit de tekst. `GET` en `POST /api/core/later` en `POST /api/core/later/back` nemen
     alleen een persoon in de eigen browsersessie aan; een agent houdt zijn eigen werk bij.
 
 ## Niet gekozen

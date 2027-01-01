@@ -71,11 +71,12 @@ showed what waits when the page was opened, and did not change after that.
 ### D. Setting something aside
 
 16. **A person can set one thing aside, until tomorrow or for a week.** It comes back by itself at
-    08:00 in the server's time zone, or at once when something new happens to it. It leaves the
+    08:00 in the server's time zone, or at once when anything about it changes. It leaves the
     list and the number in the menu and stands under "Set aside", where it can be handled or
-    brought back. After a week it can not be set aside again, and something that ends before it
-    would come back is not offered. It is for oneself: nothing changes in the thing itself, nobody
-    is told and it needs no right. MVD keeps the key of the thing and never its text.
+    brought back. A week after the first time it can not be set aside again, and what ends or is
+    due before it would come back has no such choice. It is for oneself: nothing changes in the
+    thing itself, nobody is told and it needs no right. MVD keeps the key of the thing and a
+    digest that tells whether it changed, never its text.
     `GET` and `POST /api/core/later` and `POST /api/core/later/back` take a person in their own
     browser session only; an agent keeps track of its own work.
 
