@@ -1,6 +1,10 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Monitoring names a service that keeps being started again. systemd does not call it failed when it waits between two tries, so the check on services showed nothing wrong. One restart gives no notice. It needs the new `mvd-agent` on the machine (#54).
+- De bewaking noemt een dienst die steeds opnieuw wordt gestart. systemd noemt die niet mislukt als hij tussen twee pogingen wacht, dus de controle op diensten zag niets. Eén herstart geeft geen melding. De nieuwe `mvd-agent` op de machine is nodig (#54).
+- An app that calls itself `degraded` in its health answer now shows as a warning; MVD could not read that word.
+- Een app die zichzelf in zijn gezondheidsantwoord `degraded` noemt, staat nu als waarschuwing; MVD kon dat woord niet lezen.
 - Muse through GatewaySynergy: without a side chat there, the Concierge says so instead of calling the key refused, and when that chat is still busy it waits a moment and asks once more.
 - Muse via GatewaySynergy: is daar geen zijchat gekozen, dan zegt de Concierge dat, in plaats van dat de sleutel is geweigerd. Is die chat nog bezig, dan wacht hij even en vraagt het nog een keer.
 - Modules can be chosen while connecting as well, by whoever manages them. Before, that was only possible afterwards, on the page of the agent.

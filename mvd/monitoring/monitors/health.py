@@ -17,13 +17,15 @@ from typing import Any
 
 from mvd.monitoring.model import Status, clean
 
-# The words of the format with the other spellings it allows, and MVD's own "warning".
+# The words of the format with the other spellings it allows, and "warning" and "degraded",
+# which our own apps say.
 WORDS = {
     "pass": Status.HEALTHY,
     "ok": Status.HEALTHY,
     "up": Status.HEALTHY,
     "warn": Status.DEGRADED,
     "warning": Status.DEGRADED,
+    "degraded": Status.DEGRADED,
     "fail": Status.FAILED,
     "error": Status.FAILED,
     "down": Status.FAILED,

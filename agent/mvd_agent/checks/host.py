@@ -22,6 +22,8 @@ MOUNTINFO = Path("/proc/self/mountinfo")
 OCTAL = re.compile(r"\\([0-7]{3})")  # how the kernel writes a space in a path
 REBOOT_REQUIRED = Path("/run/reboot-required")
 SYSTEMCTL_TIMEOUT = 10
+# The state between two tries of a service that systemd starts again by itself.
+RESTARTING = ("auto-restart", "auto-restart-queued")
 NAMES_SHOWN = 5
 
 
@@ -113,30 +115,54 @@ def _systemctl(*args: str) -> str | None:
 
 
 def units(settings: Mapping[str, Any], now: datetime, previous: Previous | None) -> Result:
-    """Failed when a unit of ``require`` is not active; degraded when another unit failed,
-    except those in ``ignore``."""
+    """Failed when a unit of ``require`` is not active; degraded when another unit failed or
+    waits to be started again after it stopped by itself, except those in ``ignore``.
+
+    A service that goes wrong again and again is never ``failed`` for systemd when it waits long
+    enough between two tries. One restart is no problem: MVD wants two bad runs in a row."""
     required = [str(u) for u in settings.get("require") or []]
     ignored = {str(u) for u in settings.get("ignore") or []}
-    listed = _systemctl("list-units", "--state=failed", "--plain", "--no-legend", "--no-pager")
+    states = ",".join(("failed", *RESTARTING))
+    listed = _systemctl("list-units", f"--state={states}", "--plain", "--no-legend", "--no-pager")
     if listed is None:
         return Result(UNKNOWN, "systemd gives no answer", "systemd geeft geen antwoord")
-    failed = [line.split()[0] for line in listed.splitlines() if line.split()]
-    down = []
+    # UNIT LOAD ACTIVE SUB DESCRIPTION
+    found = [line.split(maxsplit=4) for line in listed.splitlines() if line.split()]
+    again = [words[0] for words in found if words[3:4] and words[3] in RESTARTING]
+    failed = [words[0] for words in found if words[0] not in again]
+    down: list[str] = []
     if required:
         shown = _systemctl("show", "--property=ActiveState", "--value", "--", *required)
-        states = [s for s in (shown or "").splitlines() if s.strip()]
-        if len(states) != len(required):
+        active = [s for s in (shown or "").splitlines() if s.strip()]
+        if len(active) != len(required):
             return Result(UNKNOWN, "systemd gives no answer", "systemd geeft geen antwoord")
         down = [
-            u for u, s in zip(required, states, strict=True) if s not in ("active", "reloading")
+            u for u, s in zip(required, active, strict=True) if s not in ("active", "reloading")
         ]
     other = [u for u in failed if u not in ignored and u not in down]
-    metrics = {"down": float(len(down)), "failed": float(len(other))}
+    looping = [u for u in again if u not in ignored and u not in down]
+    metrics = {
+        "down": float(len(down)),
+        "failed": float(len(other)),
+        "restarting": float(len(looping)),
+    }
     if down:
         return Result(FAILED, f"Not running: {_some(down)}", f"Draait niet: {_some(down)}", metrics)
+    en, nl = [], []
     if other:
-        return Result(DEGRADED, f"Failed: {_some(other)}", f"Mislukt: {_some(other)}", metrics)
+        en.append(f"failed: {_some(other)}")
+        nl.append(f"mislukt: {_some(other)}")
+    if looping:
+        en.append(f"keeps restarting: {_some(looping)}")
+        nl.append(f"start steeds opnieuw: {_some(looping)}")
+    if en:
+        return Result(DEGRADED, _sentence(en), _sentence(nl), metrics)
     return Result(HEALTHY, "All services run", "Alle diensten draaien", metrics)
+
+
+def _sentence(parts: list[str]) -> str:
+    text = "; ".join(parts)
+    return text[0].upper() + text[1:]
 
 
 def _some(names: list[str]) -> str:
