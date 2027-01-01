@@ -189,12 +189,18 @@ def test_the_mcp_server_says_where_to_sign_in(client: TestClient) -> None:
     assert refused.headers["www-authenticate"] == (
         f'Bearer resource_metadata="{MVD}/.well-known/oauth-protected-resource/mcp", scope="mcp"'
     )
-    for path in (
-        "/.well-known/oauth-protected-resource/mcp",
-        "/.well-known/oauth-protected-resource",
+    bare = client.post("/", json={}, headers=MCP_HEADERS)
+    assert bare.status_code == 401
+    assert bare.headers["www-authenticate"] == (
+        f'Bearer resource_metadata="{MVD}/.well-known/oauth-protected-resource", scope="mcp"'
+    )
+    # Each names the address it is for: a client compares them.
+    for path, resource in (
+        ("/.well-known/oauth-protected-resource/mcp", f"{MVD}/mcp"),
+        ("/.well-known/oauth-protected-resource", MVD),
     ):
         meta = client.get(path).json()
-        assert meta["resource"] == f"{MVD}/mcp"
+        assert meta["resource"] == resource
         assert meta["authorization_servers"] == [MVD]
         assert meta["scopes_supported"] == ["mcp"]
     server = client.get("/.well-known/oauth-authorization-server").json()
@@ -204,6 +210,58 @@ def test_the_mcp_server_says_where_to_sign_in(client: TestClient) -> None:
     assert server["client_id_metadata_document_supported"] is True
     assert server["authorization_response_iss_parameter_supported"] is True
     assert server["token_endpoint_auth_methods_supported"] == ["none"]
+
+
+@pytest.mark.parametrize("resource", [MVD, f"{MVD}/", f"{MVD}/mcp", ""])
+def test_an_ai_service_on_the_bare_address_connects_and_works(
+    core: Core, client: TestClient, resource: str
+) -> None:
+    admin = _admin(core)
+    _signed_in(client, admin)
+    role_id = _role(client)
+    code, verifier = _consent(client, admin, role_id, resource=resource)
+    asked = {"resource": resource} if resource else {}
+    got = _token(
+        client,
+        grant_type="authorization_code",
+        code=code,
+        code_verifier=verifier,
+        redirect_uri=CALLBACK,
+        **asked,
+    )
+    assert got.status_code == 200, got.text
+    again = _token(
+        client, grant_type="refresh_token", refresh_token=got.json()["refresh_token"], **asked
+    )
+    assert again.status_code == 200, again.text
+    key = {"Authorization": f"Bearer {again.json()['access_token']}"}
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    answers = [
+        client.post(path, json=call, headers={**MCP_HEADERS, **key}) for path in ("/", "/mcp")
+    ]
+    assert [a.status_code for a in answers] == [200, 200]
+    assert answers[0].json() == answers[1].json()
+    # A stream is answered as on /mcp, never with the page.
+    stream = {"Accept": "text/event-stream", **key}
+    assert (
+        client.get("/", headers=stream).status_code
+        == client.get("/mcp", headers=stream).status_code
+    )
+
+
+def test_the_bare_address_still_opens_the_page_and_takes_no_session(
+    core: Core, client: TestClient
+) -> None:
+    browser = "text/html,application/xhtml+xml,*/*;q=0.8"
+    for accept in (browser, "*/*", "text/html, text/event-stream"):
+        page = client.get("/", headers={"Accept": accept})
+        assert page.status_code == 200
+        assert page.headers["content-type"].startswith("text/html")
+    _signed_in(client, _admin(core))
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    assert client.post("/", json=call, headers={**MCP_HEADERS, **ORIGIN}).status_code == 401
+    other = {**MCP_HEADERS, "Origin": "https://other.example.test"}
+    assert client.post("/", json=call, headers=other).status_code == 403
 
 
 def test_oauth_is_off_on_an_address_that_is_not_configured(core: Core) -> None:

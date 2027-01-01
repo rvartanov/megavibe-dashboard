@@ -330,9 +330,9 @@ def canonical_resource(issuer: str) -> str:
 
 
 def resource_matches(issuer: str, resource: str) -> bool:
-    """The MCP server's canonical address; scheme and host compare without case, the
-    default port may be written out, and a
-    trailing slash is accepted, as the MCP specification asks."""
+    """The MCP server's canonical address, or the bare address, where it answers too; scheme and
+    host compare without case, the default port may be written out, and a trailing slash is
+    accepted, as the MCP specification asks."""
     try:
         want, got = urlsplit(canonical_resource(issuer)), urlsplit(resource)
     except ValueError:
@@ -342,7 +342,7 @@ def resource_matches(issuer: str, resource: str) -> bool:
         and not got.fragment
         and got.scheme.lower() == want.scheme
         and https_host(got.netloc) == want.netloc
-        and got.path.rstrip("/") == want.path
+        and got.path.rstrip("/") in ("", want.path)
     )
 
 

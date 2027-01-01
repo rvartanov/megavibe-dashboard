@@ -85,7 +85,7 @@ from mvd.core.last_method import WorkingMethods
 from mvd.core.links import Links
 from mvd.core.mcp import PATH as MCP_PATH
 from mvd.core.mcp import URL_PATH as MCP_URL_PATH
-from mvd.core.mcp import McpServer
+from mvd.core.mcp import BareRoute, McpServer
 from mvd.core.oauth import OAuth
 from mvd.core.oidc import OIDC
 from mvd.core.packages import Packages
@@ -1049,6 +1049,8 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
     # One MCP server for every entity (ADR 0001 decision 6); the tools come from the domains.
     app.router.routes.append(Route(MCP_PATH, mcp, methods=["GET", "POST", "DELETE"]))
     app.router.routes.append(Route(MCP_URL_PATH, mcp, methods=["GET", "POST", "DELETE"]))
+    # Also on the bare address, which people fill in at an AI service; its GET is the page.
+    app.router.routes.append(BareRoute(mcp))
     release = Release(ui.STATIC)
     app.state.release = release.version
     app.add_api_route("/", release.index, include_in_schema=False)

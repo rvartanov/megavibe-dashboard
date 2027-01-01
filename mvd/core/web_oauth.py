@@ -71,8 +71,10 @@ def issuer_of(core: Core, request: Request) -> str | None:
     return rp.origin if rp else None
 
 
-def resource_metadata_url(issuer: str) -> str:
-    return issuer + RESOURCE_METADATA + MCP_RESOURCE_PATH
+def resource_metadata_url(issuer: str, path: str = MCP_RESOURCE_PATH) -> str:
+    """Of the address the client used: a client compares what it finds there with that (RFC 9728
+    section 3.3), and the bare address answers as MCP too."""
+    return issuer + RESOURCE_METADATA + ("" if path == "/" else MCP_RESOURCE_PATH)
 
 
 def challenge(core: Core, request: Request) -> str:
@@ -81,7 +83,8 @@ def challenge(core: Core, request: Request) -> str:
     issuer = issuer_of(core, request)
     if issuer is None:
         return "Bearer"
-    return f'Bearer resource_metadata="{resource_metadata_url(issuer)}", scope="{MCP_SCOPE}"'
+    where = resource_metadata_url(issuer, request.url.path)
+    return f'Bearer resource_metadata="{where}", scope="{MCP_SCOPE}"'
 
 
 def _need_issuer(core: Core, request: Request) -> str:
@@ -117,7 +120,10 @@ def public_router(core: Core) -> APIRouter:
         issuer = _need_issuer(core, request)
         return JSONResponse(
             {
-                "resource": canonical_resource(issuer),
+                # The bare address has a document of its own, at the root.
+                "resource": canonical_resource(issuer)
+                if request.url.path.endswith(MCP_RESOURCE_PATH)
+                else issuer,
                 "authorization_servers": [issuer],
                 "bearer_methods_supported": ["header"],
                 "scopes_supported": [MCP_SCOPE],
