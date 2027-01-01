@@ -5,6 +5,7 @@
 
 // The sentence of the server ({name}: what differs each time) and its text: refusal.<key>.
 const SENTENCES = [
+  ["an agent that exists keeps its modules", "keeps_modules"],
   ["unknown role template: {name}", "unknown_template"],
   ["the manifest is not right: {name}", "manifest_wrong"],
   ["the module has no such action", "module_actions"],

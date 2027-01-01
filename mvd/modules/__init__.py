@@ -55,6 +55,7 @@ DOMAIN = domain.Domain(
     schemas=(store.SCHEMA,),
     router=web.router,
     live_tools=live_tools,
+    sees=web.sees,
     scope_checks={"module": _scope},
     order=75,
 )

@@ -610,3 +610,46 @@ def test_a_right_that_asks_first_does_not_fit_reading(
     choose(client, boss, who, key, "module:sample")
     assert Mode.FREE in {g.mode for g in core.permissions.grants(who)}
     assert "sample_usage_read" in _names(_rpc(client, token, "tools/list"))
+
+
+def test_a_module_is_chosen_while_connecting(
+    core: Core, client: TestClient, boss: dict[str, str], module: Module
+) -> None:
+    add(client, boss)
+    url = "/api/core/estate/connections"
+    body = {"name": "helper", "grants": [{"pattern": "tasks.*"}], "modules": ["module:sample"]}
+    assert (
+        client.post(url, json={**body, "modules": ["module:no"]}, headers=boss).status_code == 404
+    )
+    assert (
+        client.post(url, json={**body, "modules": ["part:tasks"]}, headers=boss).status_code == 404
+    )
+    assert core.identities.by_name("helper") is None
+    made = client.post(url, json=body, headers=boss)
+    assert made.status_code == 201, made.text
+    who = core.identities.get(made.json()["principal"])
+    assert who is not None
+    [key] = [str(t["id"]) for t in core.identities.tokens(who.id)]
+    assert choices.modules_of(core.store, key) == {"module:sample"}
+    assert choices.own_of(core.store, key) is None
+    assert (f"module:sample choose connection={key}", "ok") in log_of(core, MANAGE)
+    # It gives no right.
+    assert "sample_usage_read" not in _names(_rpc(client, made.json()["token"], "tools/list"))
+    core.permissions.grant(who, by=_admin(core), pattern=READ, scope="module:sample")
+    assert "sample_usage_read" in _names(_rpc(client, made.json()["token"], "tools/list"))
+
+
+def test_who_connects_but_manages_no_modules_chooses_none(
+    core: Core, client: TestClient, boss: dict[str, str], module: Module
+) -> None:
+    add(client, boss)
+    small = core.identities.add("small", Kind.PERSON)
+    for pattern in ("core.*", "tasks.*", "core.role.manage", "core.grant.manage"):
+        core.permissions.grant(small, by=_admin(core), bootstrap=True, pattern=pattern)
+    mine = strong_headers(core, core.identities.issue_token(small.id, "t")[1])
+    body = {"name": "helper", "grants": [{"pattern": "tasks.*"}]}
+    url = "/api/core/estate/connections"
+    refused = client.post(url, json={**body, "modules": ["module:sample"]}, headers=mine)
+    assert refused.status_code == 403, refused.text
+    assert core.identities.by_name("helper") is None
+    assert client.post(url, json=body, headers=mine).status_code == 201

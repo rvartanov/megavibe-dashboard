@@ -89,7 +89,23 @@ try {
   assert.equal(put[0].places.length, 1);
   assert.match(put[0].places[0], /^part:[a-z]+$/);
 
+  // The same while connecting with a key.
+  await page.route("**/api/core/estate/connections", (route) => { put.push(route.request().postDataJSON()); return route.fulfill({ status: 400, json: { detail: "made up" } }); });
+  await page.goto(`${base}/#/who/connect`);
+  const connect = page.locator("form[data-connect]");
+  await page.getByText("Use a key").click();
+  await connect.locator("input[name=name]").fill("made-up");
+  await connect.locator("input[name=role]").first().check();
+  await connect.locator("input[name=sort][value=ai]").check();
+  await connect.locator("[data-modules-field] summary").click();
+  await connect.locator("input[value='module:sample']").check();
+  await connect.locator("button[type=submit]").click();
+  await page.locator("#connect-status").filter({ hasText: "made up" }).waitFor();
+  assert.deepEqual([put.at(-1).modules, put.at(-1).places], [["module:sample"], null]);
+
   await page.goto(`${base}/#/services`);
+  // Refused, so the form still holds what was filled in.
+  await page.locator("dialog").filter({ hasText: "not saved" }).locator("[data-leave]").click();
   await part.locator("[data-module=sample] summary").first().click();
   await part.getByRole("button", { name: "Turn off" }).click();
   await part.getByText("Turned off. It stopped at once.").waitFor();

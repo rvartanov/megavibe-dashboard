@@ -26,6 +26,7 @@ from mvd.core import choices
 from mvd.core.builtin import had_a_key
 from mvd.core.connecting import (
     MAX_SINGLE,
+    Modules,
     Places,
     Singles,
     checked,
@@ -332,6 +333,8 @@ class OAuthDecision(KeyEnd):
     # What this sign-in sees of MVD itself (ADR 0027 decision 34). Not said: all that its rights
     # give, and for an agent that exists what its last sign-in saw.
     places: Places = None
+    # The modules it sees; an agent that exists keeps those of its last sign-in.
+    modules: Modules = Field(default_factory=list)
 
 
 def api_routes(api: APIRouter, core: Core) -> None:
@@ -379,6 +382,10 @@ def api_routes(api: APIRouter, core: Core) -> None:
                 raise HTTPException(
                     status.HTTP_400_BAD_REQUEST, "an agent that exists keeps its name and roles"
                 )
+            if body.modules:
+                raise HTTPException(
+                    status.HTTP_400_BAD_REQUEST, "an agent that exists keeps its modules"
+                )
             return {"redirect": _reconnect(core, who, request_id, body, end)}
         if body.name is None:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "choose a name")
@@ -400,6 +407,7 @@ def api_routes(api: APIRouter, core: Core) -> None:
                 via=None,
                 finish=approve,
                 places=body.places,
+                modules=body.modules,
             )
         except OAuthError as exc:
             raise HTTPException(exc.status, exc.description) from None

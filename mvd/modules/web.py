@@ -299,17 +299,10 @@ def router(core: Core) -> APIRouter:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown connection")
         owner = core.identities.present(principal)
         if new:
-            there = {scope_of(m.name) for m in modules.all()} | {
-                scope_of(m.name, a.name) for m in modules.all() for a in m.manifest.actions
-            }
-            if not new <= there:
-                raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown module or action")
+            there_are(service, new)
             if owner is None or owner.kind is not Kind.AGENT:
                 raise _only_agents()
-            if service.count(wanted) > MAX_TOOLS:
-                raise bad_request(
-                    ModuleError(f"a connection shows at most {MAX_TOOLS} tools of modules")
-                )
+            not_too_many(service, wanted)
         for place in sorted(wanted ^ before):
             require(core, who, MANAGE, place)
 
@@ -331,6 +324,37 @@ def router(core: Core) -> APIRouter:
         return {"places": sorted(wanted)}
 
     return api
+
+
+def there_are(service: Service, wanted: frozenset[str]) -> None:
+    modules = service.modules.all()
+    there = {scope_of(m.name) for m in modules}
+    there |= {scope_of(m.name, a.name) for m in modules for a in m.manifest.actions}
+    if not wanted <= there:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown module or action")
+
+
+def not_too_many(service: Service, wanted: frozenset[str]) -> None:
+    if service.count(wanted) > MAX_TOOLS:
+        raise bad_request(ModuleError(f"a connection shows at most {MAX_TOOLS} tools of modules"))
+
+
+def sees(core: Core, who: Principal, wanted: frozenset[str]) -> Callable[[str], None]:
+    """The same choice as on the page of an agent, for a connection that is being made. The route
+    that connects asked for a person with a strong sign-in."""
+    service = Service(core)
+    there_are(service, wanted)
+    not_too_many(service, wanted)
+    for place in sorted(wanted):
+        require(core, who, MANAGE, place)
+
+    def choose(connection: str) -> None:
+        with core.store.unit() as conn:
+            choices.put_modules(conn, connection, wanted)
+        for place in sorted(wanted):
+            core.audit.append(who.actor, MANAGE, f"{place} choose connection={connection}", "ok")
+
+    return choose
 
 
 def _only_agents() -> HTTPException:
