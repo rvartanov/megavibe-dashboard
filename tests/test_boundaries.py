@@ -27,6 +27,7 @@ EXPECTED_PACKAGES = {
     "tasks",
     "files",
     "security",
+    "modules",
     "monitoring",
     "system",
     "ai",
