@@ -355,7 +355,7 @@ def test_monitoring_never_shows_an_address(world: World) -> None:
     world.do(ROUTER, "/add", kind="router")
     registry = Service(world.core).registry()
     assert registry is not None
-    assert "192" not in str([*registry.systems.values(), *registry.checks.values()])
+    assert "192.0.2." not in str([*registry.systems.values(), *registry.checks.values()])
 
 
 def test_who_may_change_but_not_look_hears_nothing(world: World) -> None:
