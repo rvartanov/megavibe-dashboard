@@ -64,6 +64,29 @@ try {
   assert.deepEqual(sent.at(-1).grants, [{ pattern: await right.inputValue(), mode: "free" }]);
   assert.equal("role" in sent.at(-1), false);
 
+  // What it sees: everything, unless the person picks; then only tools that the chosen rights give.
+  assert.equal(sent.at(-1).places, null);
+  const sees = page.locator("[data-sees]");
+  await right.uncheck();
+  await sees.getByLabel("Only what I pick").check();
+  await sees.getByText("First pick a role or a right above").waitFor();
+  const part = sees.locator("[data-part]").filter({ has: page.locator("input[value='part:tasks']") });
+  assert.equal(await part.isVisible(), false, "no right opens it yet");
+  const before = await sees.locator("[data-part]:visible").count(); // what everybody may do
+  const reads = page.locator("[data-rights] input[name=action][value='tasks.task.read']");
+  await page.locator("[data-rights] .mvd-rights").filter({ has: page.locator("input[value='tasks.task.read']") }).locator("summary").click();
+  await reads.check();
+  assert.equal(await sees.locator("[data-part]:visible").count(), before + 1, "only the part the right opens");
+  await part.locator("summary").click();
+  assert.equal(await part.locator("input[value='part:tasks/task_create']").isVisible(), false);
+  await part.locator("input[value='part:tasks/task_list']").check();
+  await refused("made up");
+  assert.deepEqual(sent.at(-1).places, ["part:tasks/task_list"]);
+  await part.locator("input[value='part:tasks']").check();
+  await refused("made up");
+  assert.deepEqual(sent.at(-1).places, ["part:tasks"]);
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/sees.png`, fullPage: true });
+
   // As one that exists: nothing else to choose, and nothing else goes out.
   await page.locator("input[name=who][value=existing]").check();
   assert.equal(await page.locator("input[name=name]").isVisible(), false);

@@ -72,6 +72,23 @@ try {
   await page.getByText("Modules (1)").first().waitFor();
   assert.deepEqual(sent.at(-1)[2], { places: ["module:sample/usage_read"] });
 
+  // And what it sees of MVD itself.
+  const put = [];
+  await page.route("**/api/core/*/*/choice", (route) => { put.push(route.request().postDataJSON()); return route.fulfill({ json: { places: [] } }); });
+  await page.route("**/api/core/oauth/connections/*/choice", (route) => { put.push(route.request().postDataJSON()); return route.fulfill({ json: { places: [] } }); });
+  const own = page.locator("form[data-sees-form]").first();
+  await page.getByText("Sees: everything").first().click();
+  await own.getByLabel("Only what I pick").check();
+  const first = own.locator("[data-part]:visible").first();
+  await first.locator("summary").click();
+  await first.locator("[data-whole]").check();
+  assert.equal(await first.locator("[data-tool] input:not([disabled])").count(), 0, "the whole part covers its tools");
+  await own.getByRole("button", { name: "Save" }).click();
+  await page.locator("#agents-status").filter({ hasText: "Saved" }).waitFor();
+  assert.equal(put.length, 1);
+  assert.equal(put[0].places.length, 1);
+  assert.match(put[0].places[0], /^part:[a-z]+$/);
+
   await page.goto(`${base}/#/services`);
   await part.locator("[data-module=sample] summary").first().click();
   await part.getByRole("button", { name: "Turn off" }).click();

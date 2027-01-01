@@ -11,6 +11,7 @@ import { chosen, nameField, rightsField, rolesField, withoutRisky } from "/stati
 import { bindDates, changeEnd, endField, endOf, keyUsed, untilText, wayEndOf } from "/static/ends.js";
 import { loadMay, mayPart } from "/static/may.js";
 import { bindChoices, choicePart, loadChoices } from "/static/modules.js";
+import { bindSees, bindSeesParts, loadPlaces, loadSees, picked, placesOf, seesField, seesPart } from "/static/sees.js";
 import { readerPart } from "/static/vault_reader.js";
 
 const PAGE = "#/who";
@@ -41,7 +42,7 @@ export async function showConnect(ctx) {
     return;
   }
   const roles = (await ctx.json(`${API}/estate/roles`)).filter((r) => r.active);
-  const [actions, packages] = await Promise.all([ctx.json(`${API}/actions`), ctx.json(`${API}/packages`)]);
+  const [actions, packages, all] = await Promise.all([ctx.json(`${API}/actions`), ctx.json(`${API}/packages`), loadPlaces(ctx)]);
   const wanted = new URLSearchParams(location.hash.split("?")[1] || "").get("role");
   const address = `${agentsOrigin(me)}/mcp`;
   main.innerHTML = `<p><a href="${PAGE}">${esc(t("who.back"))}</a></p><h1>${esc(t("agents.connect"))}</h1>
@@ -55,6 +56,7 @@ export async function showConnect(ctx) {
       ${nameField(t)}
       ${rolesField(t, roles, wanted)}
       ${rightsField(t, actions, packages)}
+      ${all ? `${seesField(t, all)}<p class="ds-hint">${esc(t("sees.key_hint"))}</p>` : ""}
       <fieldset class="ds-field mvd-choice"><legend class="ds-label">${esc(t("who.sort"))}</legend>
       ${["ai", "program"].map((s) => `<label class="ds-check"><input type="radio" name="sort" value="${s}" required> ${esc(t(`who.sort.${s}`))}</label>`).join("")}</fieldset>
       <fieldset class="ds-field mvd-choice"><legend class="ds-label">${esc(t("agents.key.via"))}</legend>
@@ -72,6 +74,7 @@ export async function showConnect(ctx) {
   // A secret address: nothing risky, and shorter unless somebody says otherwise.
   const form = main.querySelector("form[data-connect]");
   bindDates(form);
+  if (all) bindSees(form, () => picked(form, all, packages));
   for (const way of form.querySelectorAll("input[name=via]")) {
     way.addEventListener("change", () => {
       const secret = way.value === "url";
@@ -92,7 +95,7 @@ export async function showConnect(ctx) {
     if (wrong) return say(wrong);
     button.disabled = true;
     try {
-      const answer = await send(ctx, `${API}/estate/connections`, "POST", { name, ...gets, sort: data.get("sort"), via: data.get("via"), ...wayEndOf(data), gets_end: endOf(data, "gets") });
+      const answer = await send(ctx, `${API}/estate/connections`, "POST", { name, ...gets, sort: data.get("sort"), via: data.get("via"), ...wayEndOf(data), gets_end: endOf(data, "gets"), ...placesOf(data) });
       const role = roles.find((r) => r.id === gets.role)?.name || "";
       keepOnce(answer.assignment || answer.principal, credentialEntry(ctx, answer, name, role, me));
       // Without the right to see agents there is no page to go to: show the key here.
@@ -203,7 +206,7 @@ function rolesPart(ctx, agent, roles, may, asleep = []) {
     ${rows ? `<ul class="mvd-role__list">${rows}</ul>` : `<p class="ds-muted">${esc(t("access.no_role"))}</p>`}${add}</section>`;
 }
 
-function connectionsPart(ctx, agent, clients, tokens, may, me, modules) {
+function connectionsPart(ctx, agent, clients, tokens, may, me, modules, sees) {
   const { t } = ctx;
   const now = Date.now();
   // Only the person who connected an agent renews its key; others connect it again.
@@ -219,10 +222,12 @@ function connectionsPart(ctx, agent, clients, tokens, may, me, modules) {
   const made = (d) => t("agents.connection.made", { date: formatDay(d) });
   const until = (k) => untilText(ctx, { ...k, ends_at: k.expires_at, ended: past(k) }) || t("ends.never");
   const see = (id, name) => (agent.sort === "machine" ? "" : choicePart(ctx, modules, id, name || t("agents.connection.unknown_client")));
+  // What it sees of MVD itself: by the same people who may change until when it lasts.
+  const own = (id, path, name, can, key) => (agent.sort === "machine" ? "" : seesPart(ctx, sees, { id, path: `${path}/${encodeURIComponent(id)}`, name: name || t("agents.connection.unknown_client"), can: Boolean(can), key }));
   const clientRows = clients.map((c) => line(
     t("agents.connection.oauth", { client: c.client || t("agents.connection.unknown_client") }),
     [c.host, c.role ? t("agents.connection.as", { role: roleShown(c.role) }) : "", made(c.created_at), until(c), c.used ? "" : t("agents.connection.never_used"), c.live || c.ended ? "" : t("agents.connection.not_live")],
-    (agent.active && may(MANAGE) && mine ? changeEnd(ctx, `oauth/connections/${encodeURIComponent(c.id)}`, c.client || t("agents.connection.unknown_client"), c.ended, { start: "quarter", unused: c.unused_days }) : "") + see(c.id, c.client) + (may("core.token.revoke")
+    (agent.active && may(MANAGE) && mine ? changeEnd(ctx, `oauth/connections/${encodeURIComponent(c.id)}`, c.client || t("agents.connection.unknown_client"), c.ended, { start: "quarter", unused: c.unused_days }) : "") + own(c.id, "oauth/connections", c.client, agent.active && may(MANAGE) && mine, false) + see(c.id, c.client) + (may("core.token.revoke")
       ? confirmPart(ctx, { label: t("agents.connection.end"), named: t("agents.connection.end_named", { name: c.client }), text: t("agents.connection.end_text"), attr: `data-end-client="${esc(c.id)}"` })
       : ""),
   ));
@@ -241,7 +246,7 @@ function connectionsPart(ctx, agent, clients, tokens, may, me, modules) {
     const revoke = may("core.token.revoke")
       ? confirmPart(ctx, { label: t("agents.connection.revoke"), named: t("agents.connection.revoke_named", { name: k.label }), text: t("agents.connection.revoke_text"), attr: `data-revoke="${esc(k.id)}"` })
       : "";
-    return line(t(`agents.via.${k.via}`), [role ? t("agents.connection.as", { role: roleShown(role) }) : k.label, k.replaced_by ? t("agents.connection.old") : "", made(k.created_at), until(k), keyUsed(ctx, k)], renew + end + see(k.id, role ? roleShown(role) : k.label) + revoke);
+    return line(t(`agents.via.${k.via}`), [role ? t("agents.connection.as", { role: roleShown(role) }) : k.label, k.replaced_by ? t("agents.connection.old") : "", made(k.created_at), until(k), keyUsed(ctx, k)], renew + end + own(k.id, "tokens", role ? roleShown(role) : k.label, mayGive, true) + see(k.id, role ? roleShown(role) : k.label) + revoke);
   });
   const rows = [...clientRows, ...keyRows];
   return `<section class="mvd-mon-section"><h2>${esc(t("agents.connections"))}</h2>
@@ -305,7 +310,7 @@ export async function showAgent(ctx, id) {
     return;
   }
   const at = encodeURIComponent(id);
-  const [clients, tokens, grants, choice, wakes, roles, recent, allowed, vault, modules] = await Promise.all([
+  const [clients, tokens, grants, choice, wakes, roles, recent, allowed, vault, modules, sees] = await Promise.all([
     ctx.json(`${API}/oauth/connections?principal=${at}`),
     ctx.json(`${API}/principals/${at}/tokens`),
     ctx.json(`${API}/principals/${at}/grants`),
@@ -316,6 +321,7 @@ export async function showAgent(ctx, id) {
     loadMay(ctx, agent),
     may("core.role.read") ? readerPart(ctx, id) : "",
     loadChoices(ctx, may, id),
+    loadSees(ctx, may, id),
   ]);
   const made = agent.created_by
     ? t("access.made_by", { date: formatDay(agent.created_at), name: agentShown(agent.created_by) })
@@ -331,7 +337,7 @@ export async function showAgent(ctx, id) {
     <p>${esc(seenText(ctx, agent))}<br><span class="ds-muted">${esc(made)}</span></p>
     ${agent.sort === "machine" ? "" : `<p>${esc(t(agent.sort ? `who.sort.${agent.sort}` : "who.sort.ask"))}</p>`}
     ${mayPart(ctx, agent, allowed)}${vault}${rolesPart(ctx, agent, roles, may, allowed?.roles_asleep)}
-    ${rightsPart(ctx, { title: t("people.rights"), grants, rights: choice, asleep: allowed?.asleep, ends: true, can: may("core.grant.manage") && agent.sort !== "machine", empty: t("agents.rights.empty") })}${connectionsPart(ctx, agent, clients, tokens, may, me, modules)}
+    ${rightsPart(ctx, { title: t("people.rights"), grants, rights: choice, asleep: allowed?.asleep, ends: true, can: may("core.grant.manage") && agent.sort !== "machine", empty: t("agents.rights.empty") })}${connectionsPart(ctx, agent, clients, tokens, may, me, modules, sees)}
     ${may("core.principal.manage") && !agent.name.startsWith("machine.") ? displayNamePart(ctx, agent) + sortPart(ctx, agent) : ""}
     ${wakes ? wakePart(ctx, wakes.get(id), may) : ""}${recent}
     ${pause ? `<section class="mvd-mon-section">${pause}</section>` : ""}`;
@@ -343,6 +349,7 @@ export async function showAgent(ctx, id) {
   bindSleeping(ctx, change);
   bindEnds(ctx, change);
   bindChoices(ctx, change, id);
+  bindSeesParts(ctx, change, sees);
   bindRights(ctx, change, `${API}/principals/${at}/grants`, choice);
   on("[data-end-role]", "click", (el) =>
     change(() => send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.endRole)}`, "DELETE"), "agents.role.ended"));

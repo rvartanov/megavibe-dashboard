@@ -167,7 +167,8 @@ that a chosen tool made.
 - It is about this connection. What an AI asks the Concierge or another agent in a conversation is
   answered by the rights of who answers and who asks, not by this choice.
 
-It takes a person with a strong sign-in and the right to give that way in. Making it smaller takes no
+Choose it while connecting, or later on the page of the agent, under the connection: **Sees**. The
+page offers what its roles and rights give. It takes a person with a strong sign-in and the right to give that way in. Making it smaller takes no
 more; making it wider, or taking the choice away, is checked as giving the key itself. The API:
 
 | | |

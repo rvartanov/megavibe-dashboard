@@ -16,7 +16,7 @@ export const nameField = (t, value = "") => `<label class="ds-field"><span class
 
 // Nothing is chosen beforehand, unless the page was opened for one role.
 export const rolesField = (t, roles, wanted = "") => `<fieldset class="ds-field"><legend class="ds-label">${esc(t("connect.roles"))}</legend>
-  ${roles.map((r) => `<label class="ds-check"><input type="checkbox" name="role" value="${esc(r.id)}"${r.risky ? " data-risky" : ""}${r.id === wanted ? " checked" : ""}> ${esc(roleShown(r.name))}</label>`).join("") || `<p>${esc(t("connect.no_roles"))}</p>`}
+  ${roles.map((r) => `<label class="ds-check"><input type="checkbox" name="role" value="${esc(r.id)}" data-name="${esc(r.name)}"${r.risky ? " data-risky" : ""}${r.id === wanted ? " checked" : ""}> ${esc(roleShown(r.name))}</label>`).join("") || `<p>${esc(t("connect.no_roles"))}</p>`}
   <span class="ds-hint">${esc(t("connect.roles_hint", { max: String(MAX_ALSO + 1) }))}</span></fieldset>`;
 
 // A package of rights: one part of MVD up to one level (mvd.core.packages).
