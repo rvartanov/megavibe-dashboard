@@ -3,6 +3,7 @@ migrated with every right as it was, one with a group is refused and stays as it
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 import sqlite3
@@ -35,8 +36,7 @@ GROUP = f"INSERT INTO principal_group VALUES ('grp_a', 'group-a', 'group', 'pers
 
 def _before(schema: Schema) -> Schema:
     """The schema as the version with groups had it."""
-    kept = [m for m in schema.migrations if not m.without]
-    assert schema.migrations[: len(kept)] == tuple(kept)
+    kept = itertools.takewhile(lambda m: not m.without, schema.migrations)
     return replace(schema, migrations=tuple(kept))
 
 

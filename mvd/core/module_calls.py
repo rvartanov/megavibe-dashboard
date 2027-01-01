@@ -35,7 +35,10 @@ def sign_call(
     call: str,
     body: bytes,
 ) -> str:
-    """The proof for one call of ``action`` with exactly this ``body``, as ``who``."""
+    """The proof for one call of ``action`` with exactly this ``body``, as ``who``. Never for who
+    acts for somebody else: it would name that person as the one who acts."""
+    if who.via is not None or who.standing is not None:
+        raise ValueError("a call to a module is signed for who makes it")
     salt = core.oidc.salt(service.client_id)
     now = int(datetime.now(UTC).timestamp())
     entity = pairwise(salt, who.id)

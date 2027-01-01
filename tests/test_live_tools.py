@@ -175,3 +175,14 @@ def test_the_proof_is_no_sign_in(core: Core, client: TestClient) -> None:
     answer = client.get("/api/core/me", headers={"Authorization": f"Bearer {token}"})
     assert answer.status_code == 401
     assert _claims(token)[1]["sub"] == _claims(token)[1]["act"]["sub"]
+
+
+def test_no_proof_for_who_acts_for_somebody_else(core: Core, client: TestClient) -> None:
+    _service(core, client)
+    service = core.oidc.service("svc")
+    assert service is not None
+    person = core.identities.add("person-b", Kind.PERSON)
+    acting = core.on_behalf(person.id, "agent:agent-a")
+    assert acting is not None
+    with pytest.raises(ValueError, match="who makes it"):
+        sign_call(core, acting, service, issuer=MVD, action="a", call="c-1", body=b"{}")
