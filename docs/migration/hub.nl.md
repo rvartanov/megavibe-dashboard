@@ -2,7 +2,8 @@
 
 [English](hub.md)
 
-Status: voorstel. Dit is het plan voor [ADR 0013](../adr/0013-entrances-hub-and-wiki.md)
+Status: gebouwd. Wat rest is per installatie: de omschakeling hieronder, en daarna de laatste stap
+(de listener en de oude hub uitzetten). Dit is het plan voor [ADR 0013](../adr/0013-entrances-hub-and-wiki.md)
 deel D (besluiten 12 en 13): agents blijven het adres van de hub aanroepen met hun **oude
 hubtokens en paden** tot elk naar MVD is overgestapt; daarna gaat de listener uit op het woord
 van de maintainer. Het volgt de [compatibiliteitslistener van de kluis](secrets-service.nl.md)
@@ -171,7 +172,9 @@ De oude hub blijft hiervoor draaien tot een latere stap, op zijn eigen routes ac
 - **`/v0/aria/check`: kritieke infrastructuur, mag niet breken.** De proxy van de
   shelltunnel vraagt het voor elke tunnel. Het blijft op de oude hub, die zijn eigen
   tokentabel houdt, zodat dezelfde tokens blijven werken. De proxy moet dit pad naar de oude
-  hub blijven sturen. Een oefening controleert het voor en na de omschakeling.
+  hub blijven sturen. Een oefening controleert het voor en na de omschakeling. Toegang tot machines
+  via MVD ([ADR 0016](../adr/0016-machine-access.md)) vervangt die tunnel; staat hij uit, dan vraagt
+  niets dit pad meer.
 - OAuth-clients en `/mcp` van de hub, websessies en passkeys, beacons en wekroutes.
 - Agents die `/v0` van de hub aanroepen met een MVD-bewijs in plaats van een hubtoken (alleen
   waar de hub inloggen via MVD heeft ingesteld): de listener neemt alleen hubtokens aan, dus
@@ -359,7 +362,7 @@ andere poort nodig (`--port`), net als de `/v0`-listener.
      vraagt een tweede omschakeling dus eerst een eigen plan.
 6. Na 14 dagen zonder terugdraaien, en zodra elke agent is overgestapt, gaat de listener uit
    op het woord van de maintainer en wordt de repository van de hub gearchiveerd met een
-   verwijzing.
+   verwijzing. De oude hub zelf kan uit als niets `/v0/aria/check` en de beacon-paden meer vraagt.
 
 ## Bouwvolgorde
 
