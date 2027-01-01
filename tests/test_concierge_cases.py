@@ -300,24 +300,36 @@ def test_a_title_has_the_display_name_of_an_agent(world: tuple[Core, TestClient]
     ]
 
 
+MOMENT = "2026-02-01T00:00:00+00:00"
+
+
 @pytest.mark.parametrize(
-    ("event", "about", "field"),
+    ("event", "data", "ends"),
     [
-        ("core.token.ending", {"agent": "agent-a"}, "ends_at"),
+        ("core.token.ending", {"agent": "agent-a", "ends_at": MOMENT, "days": 3}, MOMENT),
         (
             "system.certificate.expiring",
-            {"machine": "srv-a", "host": "a.example.test"},
-            "not_after",
+            {"machine": "srv-a", "host": "a.example.test", "not_after": MOMENT, "days": 3},
+            MOMENT,
+        ),
+        (
+            "docs.date.due",
+            {"register": "lab", "key": "a", "field": "until", "day": "2026-02-01", "within": 7},
+            "2026-02-01",
+        ),
+        (
+            "core.access.ending",
+            {"kind": "agent", "who": "agent-a", "what": "token", "day": "01-02-2026"},
+            "2026-02-01",
         ),
     ],
 )
 def test_a_case_says_when_what_it_is_about_ends_also_after_a_note(
-    world: tuple[Core, TestClient], event: str, about: dict[str, str], field: str
+    world: tuple[Core, TestClient], event: str, data: dict[str, Any], ends: str
 ) -> None:
     core, client = world
     headers = watcher(core)
-    ends = "2026-02-01T00:00:00+00:00"
-    core.events.publish(event, "operator:cli", {**about, field: ends, "days": 3})
+    core.events.publish(event, "operator:cli", data)
     (case,) = client.get(CASES, headers=headers).json()["cases"]
     assert case["ends_at"] == ends
     noted = client.post(f"{CASES}/{case['id']}/notes", json={"note": "On it"}, headers=headers)

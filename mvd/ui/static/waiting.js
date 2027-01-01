@@ -120,7 +120,7 @@ const SOURCES = [
     load: waitingTasks,
     key: (task) => task.id,
     at: (task) => task.created_at,
-    ends: (task) => task.due && `${task.due.slice(0, 10)}T00:00:00`,
+    ends: (task) => task.due,
     card: waitingTaskCard,
   },
   {
@@ -320,7 +320,8 @@ export function bindWaiting(ctx, root, lists, me, changed) {
   const busy = (el) => answering(el) || el.contains(document.activeElement);
   const filledIn = (field) => (field.matches("select")
     ? field.value !== (field.querySelector("option[selected]") || field.options[0])?.value
-    : field.value !== field.defaultValue || Boolean(field.checked) !== Boolean(field.defaultChecked));
+    : ["checkbox", "radio"].includes(field.type) ? field.checked !== field.defaultChecked
+      : field.value !== field.defaultValue);
   // Drawn again later, when the person is done with it.
   const inUse = (el) => busy(el) || [...el.querySelectorAll("textarea, input, select")].some(filledIn);
 

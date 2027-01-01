@@ -49,7 +49,8 @@ function laterOf(later, { key, source, item, state }) {
   if (!later) return null;
   const mark = later.items.find((m) => m.item === key && m.state === state);
   const end = source.ends ? source.ends(item) : item.expires_at;
-  const ends = end ? Date.parse(end) : Infinity;
+  // A day on its own counts from its start here.
+  const ends = Date.parse(end?.length === 10 ? `${end}T00:00:00` : end) || Infinity;
   const inTime = ({ until }) => Date.parse(until) < ends;
   if (mark?.away && inTime(mark)) return { until: mark.until };
   return { choices: (mark || later).choices.filter(inTime), over: Boolean(mark && !mark.choices.length) };

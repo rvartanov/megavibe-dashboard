@@ -73,7 +73,7 @@ def test_what_was_set_aside_is_away_until_its_time(run: Any) -> None:
         mark: {away: true, until: '2026-01-09T07:00:00+00:00', choices: []}},
       {item: {id: 'over'}, mark: {away: false, until: '2026-01-02T07:00:00+00:00', choices: []}},
       {item: {id: 'ends', expires_at: '2026-01-04T00:00:00+00:00'}},
-      {item: {id: 'due', due: '2026-01-03T00:00:00+00:00'},
+      {item: {id: 'due', due: '2026-01-03'},
         mark: {away: true, until: '2026-01-09T07:00:00+00:00', choices: []}},
       {item: {id: 'other'}},
     ]""".replace("CHOICES", CHOICES)
