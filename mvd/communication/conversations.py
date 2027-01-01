@@ -43,7 +43,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mvd.communication import muting
-from mvd.core.identity import Kind, Principal
+from mvd.core.identity import MACHINE, Kind, Principal
 from mvd.core.storage import Migration, Schema, Store, utc_now
 from mvd.core.taskport import TaskBridge, TaskPort, TaskPortError
 from mvd.core.wake import Wakes
@@ -52,6 +52,8 @@ READ = "communication.conversation.read"
 CREATE = "communication.conversation.create"
 WRITE = "communication.message.write"
 MANAGE = "communication.member.manage"
+INVITE = "communication.member.invite"
+LEAVE = "communication.member.leave"
 OVERSEE = "communication.conversation.oversee"
 TASK_ASSIGN = "communication.task.assign"
 TASK_STATUS = "communication.task.status"
@@ -184,6 +186,19 @@ SCHEMA = Schema(
             ("ALTER TABLE comm_hub_token ADD COLUMN last_used_at TEXT",),
         ),
         Migration(5, "muting and stopping a sender", muting.TABLES),
+        Migration(
+            6,
+            "invitations of who left again",
+            (
+                # Kept for a day, only to count how often somebody invites.
+                """CREATE TABLE comm_left (
+                    added_by     TEXT NOT NULL,
+                    conversation TEXT NOT NULL,
+                    added_at     TEXT NOT NULL
+                ) STRICT""",
+                "CREATE INDEX comm_left_by_who ON comm_left (added_by, added_at)",
+            ),
+        ),
     ),
 )
 
@@ -222,8 +237,18 @@ class NotAssignee(ConversationError):
 class Stopped(ConversationError):
     """Whoever keeps MVD stopped this sender for everyone."""
 
+    code = "stopped"
+    why = "you were stopped from writing in conversations; you can still read"
+
     def __init__(self) -> None:
-        super().__init__("you were stopped from writing in conversations; you can still read")
+        super().__init__(self.why)
+
+
+class NeedsRight(Stopped):
+    """What everybody may do in a conversation they are in does not reach this far."""
+
+    code = "needs_right"
+    why = "this takes a right of your own here, not only being in the conversation"
 
 
 class NotFound(LookupError):
@@ -232,6 +257,9 @@ class NotFound(LookupError):
 
 class Conflict(Exception):
     """The request clashes with what is there (the same text again, a finished task)."""
+
+
+WAITS = "first answer the task or the request that waits for you here"
 
 
 class TooMany(Exception):
@@ -891,6 +919,14 @@ class Conversations:
             raise ConversationError(f"no active principal {ref!r}")
         return str(row[0]), str(row[1]), str(row[2])
 
+    @classmethod
+    def _member(cls, conn: sqlite3.Connection, ref: object) -> tuple[str, str, str]:
+        """An active principal that can take part: the account of a machine does not talk."""
+        found = cls._principal(conn, ref)
+        if found[1].startswith(MACHINE):
+            raise ConversationError("the account of a machine takes part in no conversation")
+        return found
+
     def start(
         self,
         who: Principal,
@@ -911,11 +947,10 @@ class Conversations:
         with self._store.unit() as conn:
             if muting.is_stopped(conn, who.id):
                 raise Stopped
+            self._bring_rate(conn, who)
             others = list(
                 dict.fromkeys(
-                    pid
-                    for pid, _, _ in (self._principal(conn, m) for m in members)
-                    if pid != who.id
+                    pid for pid, _, _ in (self._member(conn, m) for m in members) if pid != who.id
                 )
             )
             if private and len(others) != 1:
@@ -953,7 +988,8 @@ class Conversations:
         with self._store.unit() as conn:
             if muting.is_stopped(conn, who.id):
                 raise Stopped
-            pid, name, kind = self._principal(conn, ref)
+            self._bring_rate(conn, who)
+            pid, name, kind = self._member(conn, ref)
             count = conn.execute(
                 "SELECT COUNT(*) FROM comm_member WHERE conversation = ? AND oversees = 0",
                 (conversation_id,),
@@ -974,6 +1010,63 @@ class Conversations:
                     (conversation_id, pid, who.id, utc_now()),
                 )
         return Member(pid, name, kind)
+
+    @staticmethod
+    def reads_along(who: Principal, conversation: Conversation) -> bool:
+        """Whether ``who`` is only there because it oversees the space."""
+        return any(m.oversees and m.principal == who.id for m in conversation.members)
+
+    @staticmethod
+    def _bring_rate(conn: sqlite3.Connection, who: Principal) -> None:
+        """How often ``who`` starts a conversation or invites somebody has the limits of writing:
+        it needs no right, and it puts something in front of others."""
+        now = datetime.now(UTC)
+        for delta, most, when in (
+            (timedelta(minutes=1), PER_MINUTE, "invitations this minute"),
+            (timedelta(days=1), PER_DAY, "invitations today"),
+        ):
+            # A new conversation puts all its members in at one moment, and counts once, also when
+            # whoever started it left it again.
+            since = (now - delta).isoformat(timespec="microseconds")
+            count = conn.execute(
+                "SELECT COUNT(*) FROM (SELECT DISTINCT conversation, added_at FROM comm_member"
+                " WHERE added_by = ?1 AND oversees = 0 AND added_at > ?2"
+                " UNION SELECT conversation, added_at FROM comm_left"
+                " WHERE added_by = ?1 AND added_at > ?2"
+                " UNION SELECT id, created_at FROM comm_conversation"
+                " WHERE created_by = ?1 AND created_at > ?2)",
+                (who.id, since),
+            ).fetchone()[0]
+            if int(count) >= most:
+                raise TooMany(when)
+
+    def leave(self, who: Principal, conversation_id: str) -> None:
+        """``who`` takes part no longer, and reads it no longer. What still waits for them there is
+        answered first, or it would wait for nobody."""
+        conversation = self.visible(who, conversation_id)
+        # Also who was invited and has that right: the next look would put them back in.
+        if not conversation.private and self._oversees(who, conversation.scope):
+            raise ConversationError("who oversees a conversation leaves it with that right")
+        with self._store.unit() as conn:
+            tasks = conn.execute(
+                _MESSAGE_SELECT + " WHERE m.kind = 'task' AND m.assignee = ?"
+                " AND m.conversation = ? AND m.status IN ('open', 'accepted')",
+                (who.id, conversation_id),
+            ).fetchall()
+            if any(self._holds(who, _message(t)) for t in tasks):
+                raise ConversationError(WAITS)
+            # The invitation still counts for who sent it, or inviting would have no limit.
+            day = (datetime.now(UTC) - timedelta(days=1)).isoformat(timespec="microseconds")
+            conn.execute("DELETE FROM comm_left WHERE added_at <= ?", (day,))
+            conn.execute(
+                "INSERT INTO comm_left SELECT added_by, conversation, added_at FROM comm_member"
+                " WHERE conversation = ? AND principal = ? AND added_at > ?",
+                (conversation_id, who.id, day),
+            )
+            conn.execute(
+                "DELETE FROM comm_member WHERE conversation = ? AND principal = ?",
+                (conversation_id, who.id),
+            )
 
     def _mentions(
         self, text: str, explicit: Sequence[object], conversation: Conversation
@@ -1100,6 +1193,18 @@ class Conversations:
         mentioned = self._mentions("" if generated else body, mentions, conversation)
         message_id = "m_" + secrets.token_hex(8)
         with self._store.unit() as conn:
+            # Somebody can have left since the conversation was read: nothing may wait for them.
+            here = {
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT principal FROM comm_member WHERE conversation = ?", (conversation.id,)
+                )
+            }
+            if who.id not in here:
+                raise NotFound(conversation.id)
+            if {*mentioned, *([task_for] if task_for else []), *request_for} - here:
+                raise ConversationError("somebody you name here left this conversation just now")
+            members &= here
             if reply_to is not None:
                 row = conn.execute(
                     "SELECT conversation FROM comm_message WHERE id = ?", (reply_to,)

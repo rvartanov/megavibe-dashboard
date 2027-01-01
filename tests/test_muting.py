@@ -171,9 +171,9 @@ def test_who_is_wrong_and_who_is_removed(
     assert _put(client, a_token, "muted", "nobody", True).status_code == 400
     body = client.put(f"{API}/muted/admin", json={"on": "yes"}, headers=_auth(a_token))
     assert body.status_code == 422
-    none, none_token = _someone(core, admin, "agent-none", ())
-    assert _put(client, none_token, "muted", a.id, True).status_code == 403
-    assert none.active
+    none, _ = _someone(core, admin, "agent-none", ())
+    limited = core.identities.issue_token(none.id, "t", 1, Restriction(("docs.page.read",)))[1]
+    assert _put(client, limited, "muted", a.id, True).status_code == 403
 
 
 def test_a_muted_sender_still_brings_work_a_standing_permission_gave(

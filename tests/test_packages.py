@@ -23,7 +23,8 @@ WORK = "package:tasks.work"
 
 def _may(core: Core, who: Principal) -> set[str]:  # noqa: F811
     own = Packages.collect(core.domains).parts["account"]["own"]
-    return set(core.permissions.allowed_actions(who)) - set(own)
+    everyone = {a.name for a in core.actions if a.everyone}
+    return set(core.permissions.allowed_actions(who)) - set(own) - everyone
 
 
 def _before(core: Core, monkeypatch: pytest.MonkeyPatch, *later: str) -> None:  # noqa: F811

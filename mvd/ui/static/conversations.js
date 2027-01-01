@@ -14,6 +14,7 @@ import { bindVoice } from "/static/voice.js";
 import { inPlace, keepRows, updateRows, whenHere } from "/static/thread_rows.js";
 import { addPanel, bindAddPanels } from "/static/add_panel.js";
 import { typeAgain } from "/static/leave.js";
+import { refusalReason } from "/static/refusals.js";
 
 const API = "/api/communication";
 const CONVERSATION_ID = /^cv_[0-9a-f]{16}$/;
@@ -42,6 +43,7 @@ function errorText(ctx, error) {
   if (aboutFile) return aboutFile;
   if (error?.status === 429) return ctx.t("communication.error.too_many");
   if (error?.status === 404) return ctx.t("communication.error.not_found");
+  if (error?.detail?.code === "needs_right") return ctx.t("communication.error.needs_right");
   if (error?.detail?.code === "stopped") return ctx.t("communication.error.stopped");
   if (error?.detail?.code === "strong_sign_in") return ctx.t("error.strong_sign_in");
   if (error?.status === 403) return ctx.t("communication.error.forbidden");
@@ -228,7 +230,9 @@ async function showConversation(ctx, id, again = false) {
       <span class="ds-hint" id="conv-reply-hint">${esc(t("communication.reply_hint"))}</span></label>
       ${filePicker(ctx, limits)}
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("communication.send"))}</button></div>
-    </form>${addForm ? addPanel({ id: "conv-member", label: t("communication.member.add"), quiet: true, body: addForm }) : ""}${quietPart(ctx, conversation.members, me.id, quiet)}`;
+    </form>${addForm ? addPanel({ id: "conv-member", label: t("communication.member.add"), quiet: true, body: addForm }) : ""}${quietPart(ctx, conversation.members, me.id, quiet)}
+    <div class="mvd-form-actions"><button class="ds-btn" type="button" data-leave>${esc(t("communication.leave"))}</button></div>
+    <p class="ds-muted">${esc(t(conversation.private ? "communication.leave.hint_private" : "communication.leave.hint"))}</p>`;
   bindAddPanels(main);
   for (const run of main.querySelectorAll("[data-run]")) run.open = opened.has(run.dataset.run);
   // Open on what waits on me, so it is in view without scrolling.
@@ -278,6 +282,26 @@ async function showConversation(ctx, id, again = false) {
     const member = String(new FormData(event.target).get("member") || "").trim();
     if (!member) return;
     act(event.target, () => json(`${API}/conversations/${encodeURIComponent(id)}/members`, { method: "POST", body: JSON.stringify({ member }) }), t("communication.member.added"));
+  });
+  const leave = main.querySelector("[data-leave]");
+  leave.addEventListener("click", async () => {
+    // Coming back takes an invitation, so it asks once more.
+    if (!leave.dataset.sure) {
+      leave.dataset.sure = "1";
+      leave.textContent = t("communication.leave.sure");
+      return;
+    }
+    // An answer that is not sent yet cannot be sent any more afterwards.
+    if (!await ctx.mayLeave()) return;
+    try {
+      await oneAtATime(leave, () => json(`${API}/conversations/${encodeURIComponent(id)}/members/me`, { method: "DELETE" }));
+      location.hash = "#/conversations";
+    } catch (error) {
+      if (error.signin) return ctx.signin();
+      // There is nothing to correct here: the server says what to do first.
+      const why = error.status === 400 && typeof error.detail === "string";
+      status(why ? refusalReason(ctx, error.detail) : errorText(ctx, error));
+    }
   });
   for (const button of main.querySelectorAll("[data-quiet]")) {
     const { quiet: what, who, on, name } = button.dataset;

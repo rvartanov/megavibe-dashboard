@@ -7,6 +7,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from fastapi.testclient import TestClient
 from mvd.app import build_core, create_app
 from mvd.communication.conversations import (
     CREATE,
+    INVITE,
     MANAGE,
     MAX_TEXT,
     PER_MINUTE,
@@ -27,7 +29,7 @@ from mvd.communication.conversations import (
     mention_key,
 )
 from mvd.core.context import Core
-from mvd.core.identity import Kind, Principal
+from mvd.core.identity import Kind, Principal, Restriction
 from mvd.core.mcp import run_tool, tools_of, visible
 from mvd.core.tools import ToolError
 
@@ -142,12 +144,13 @@ def test_a_non_member_gets_not_found_even_with_the_grant(
     assert client.get(f"{API}/conversations", headers=_auth(outsider)).json()["conversations"] == []
 
 
-def test_without_a_grant_a_member_is_refused(
+def test_a_key_limited_to_something_else_is_refused(
     core: Core, admin: Principal, client: TestClient
 ) -> None:
     _, a = _someone(core, admin, "agent-a")
-    _someone(core, admin, "agent-n", ())
-    nobody_token = core.identities.issue_token(core.identities.by_name("agent-n").id, "t")[1]  # type: ignore[union-attr]
+    limited, _ = _someone(core, admin, "agent-n")
+    only = Restriction(("docs.page.read",))
+    nobody_token = core.identities.issue_token(limited.id, "t", 1, only)[1]
     conv = _start(client, a, members=["agent-n"])
     path = f"{API}/conversations/{conv['id']}"
     assert client.get(path, headers=_auth(nobody_token)).status_code == 403
@@ -167,10 +170,12 @@ def test_without_a_grant_a_member_is_refused(
     assert any(e.action == READ for e in denied)
 
 
-def test_a_grant_on_a_space_covers_its_conversations_only(
+def test_a_key_for_a_space_covers_its_conversations_only(
     core: Core, admin: Principal, client: TestClient
 ) -> None:
-    _, ops = _someone(core, admin, "agent-ops", scope="conversation:ops")
+    who, _ = _someone(core, admin, "agent-ops", scope="conversation:ops")
+    only = Restriction(MEMBER, "conversation:ops")
+    ops = core.identities.issue_token(who.id, "ops", 1, only)[1]
     _, a = _someone(core, admin, "agent-a")
     in_ops = _start(client, ops, "Ops", space="ops", members=["agent-a"])
     assert in_ops["space"] == "ops"
@@ -332,7 +337,10 @@ def test_adding_members(core: Core, admin: Principal, client: TestClient) -> Non
     conv = _start(client, lead, members=["agent-a"])
     _post(client, lead, conv["id"], "history before c")
     path = f"{API}/conversations/{conv['id']}/members"
-    assert client.post(path, json={"member": "agent-c"}, headers=_auth(plain)).status_code == 403
+    _someone(core, admin, "agent-d", ())
+    # Whoever is in it invites, also without a right.
+    invited = client.post(path, json={"member": "agent-d"}, headers=_auth(plain))
+    assert invited.status_code == 201
     added = client.post(path, json={"member": "agent-c"}, headers=_auth(lead))
     assert added.status_code == 201
     assert added.json()["member"]["id"] == c.id
@@ -354,6 +362,7 @@ def test_adding_members(core: Core, admin: Principal, client: TestClient) -> Non
     assert three.status_code == 400
     entry = next(e for e in core.audit.entries() if e.action == MANAGE and e.outcome == "ok")
     assert f"member={c.id}" in entry.target
+    assert any(e.action == INVITE and e.outcome == "ok" for e in core.audit.entries())
 
 
 def test_a_mention_a_task_or_a_private_message_wakes_the_member(
@@ -441,6 +450,7 @@ def test_the_hub_tools_keep_their_names_and_shapes(core: Core, admin: Principal)
         "hub_post",
         "hub_start",
         "hub_invite",
+        "hub_leave",
         "hub_task_status",
         "hub_inbox",
         "hub_mark_seen",
@@ -523,9 +533,9 @@ def _tool(core: Core, who: Principal, name: str, args: dict[str, Any]) -> Any:
     return result.structured_content
 
 
-def test_the_new_hub_tools_show_only_with_a_read_grant(core: Core, admin: Principal) -> None:
-    nobody, _ = _someone(core, admin, "agent-none", ())
-    reader, _ = _someone(core, admin, "agent-reader", (READ,))
+def test_the_hub_tools_show_unless_a_key_is_limited(core: Core, admin: Principal) -> None:
+    reader, _ = _someone(core, admin, "agent-reader", ())
+    nobody = replace(reader, restriction=Restriction(("docs.page.read",)))
     added = {"hub_me", "hub_wait", "hub_participants", "hub_attention_act"}
     assert not added & {t.name for t in visible(core, nobody, tools_of(core))}
     assert added <= {t.name for t in visible(core, reader, tools_of(core))}

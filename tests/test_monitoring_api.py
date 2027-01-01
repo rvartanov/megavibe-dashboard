@@ -228,7 +228,8 @@ def test_nobody_without_a_grant_sees_anything(world: tuple[World, Core, TestClie
     nobody = person(core, "nobody")
     assert client.get("/api/monitoring/status", headers=nobody).status_code == 403
     assert client.get("/api/monitoring/status").status_code == 401
-    assert client.get("/api/core/nav", headers=nobody).json() == []
+    seen = client.get("/api/core/nav", headers=nobody).json()
+    assert [d["domain"] for d in seen] == ["ui", "communication"]  # talking is for everybody
 
 
 def test_a_viewer_sees_monitoring_in_the_menu(world: tuple[World, Core, TestClient]) -> None:

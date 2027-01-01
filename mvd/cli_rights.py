@@ -179,7 +179,8 @@ def _compare(args: argparse.Namespace, lang: str) -> int:
         print(t("cli.rights.same_rules"))
     if after["migrated"]:
         print(t("cli.rights.after_migrated"))
-    wider = [d for d in found if d.wider]
+    wider = [d for d in found if d.wider and not d.everyone]
+    everyone = [d for d in found if d.everyone]
     narrower = [d for d in found if not d.wider]
     for heading, some in (("wider", wider), ("narrower", narrower)):
         print(t(f"cli.rights.{heading}", count=len(some)))
@@ -205,4 +206,9 @@ def _compare(args: argparse.Namespace, lang: str) -> int:
                 )
                 + "".join(f" ({n})" for n in notes)
             )
+    if everyone:
+        # One line: this is the same for everybody, and it was chosen.
+        who = len({d.name for d in everyone})
+        actions = ", ".join(sorted({d.action for d in everyone}))
+        print(t("cli.rights.everyone", count=who, actions=actions))
     return EXIT_PROBLEMS if wider else EXIT_OK

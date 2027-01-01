@@ -50,8 +50,8 @@ def test_the_sort_is_asked_when_mvd_cannot_see_it(core: Core) -> None:
     assert ("sort_machine", "machine.server-a") in plan
     assert ("paused", "agent-c") in plan
     assert not any(name == "person-a" and kind.startswith("sort") for kind, name in plan)
-    # A machine does not talk, and neither does who cannot get in.
-    assert {name for kind, name in plan if kind == "talks"} == {"agent-a"}
+    # Everybody talks since step 5, so nobody gains that any more.
+    assert not any(kind == "talks" for kind, _ in plan)
 
 
 def test_several_keys_are_the_same_or_differ(core: Core) -> None:
@@ -162,7 +162,7 @@ def test_a_role_that_is_off_or_past_through_a_group(core: Core) -> None:
     assert plan["group", "group-a"].lines == ({"member": "agent-a"}, {"role": "is-off"})
 
 
-def test_who_talks_in_one_place_gains_too_and_who_asks_first_does_not(core: Core) -> None:
+def test_who_talks_in_one_place_or_asks_first_gains_nothing_any_more(core: Core) -> None:
     admin = _admin(core)
     for name, rest in (
         ("agent-a", {}),
@@ -172,7 +172,7 @@ def test_who_talks_in_one_place_gains_too_and_who_asks_first_does_not(core: Core
         who = core.identities.add(name, Kind.AGENT)
         core.permissions.grant(who, by=admin, pattern="communication.*", **rest)
         core.identities.issue_token(who.id, "key")
-    assert {n for k, n in _plan(core) if k == "talks" and n != "person-a"} == {"agent-b"}
+    assert not any(k == "talks" for k, _ in _plan(core))
 
 
 def test_what_sleeps_and_what_a_yes_would_open(core: Core) -> None:

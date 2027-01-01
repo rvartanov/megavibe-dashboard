@@ -63,6 +63,7 @@ function throughText(ctx, line) {
     w.kind === "role"
       ? `<a href="#/roles/${esc(w.id)}">${esc(roleShown(w.name || w.id))}</a>`
       : esc(ctx.t("rights.through.group", { name: w.name || w.id })));
+  if (line.everyone) others.push(esc(ctx.t("rights.through.everyone")));
   if (singles) others.push(esc(ctx.t(singles > 1 ? "rights.through.singles" : "rights.through.single")));
   return others.length ? `<span class="ds-muted">${esc(ctx.t("rights.through"))} ${others.join(", ")}</span>` : "";
 }

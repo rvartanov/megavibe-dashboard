@@ -882,7 +882,7 @@ async function route() {
     else if (page === "docs") await showWiki({ main: view, t, i18n, json, saved, signin });
     else if (page === "search") await showSearch({ main: view, t, json });
     else if (page === "conversations") {
-      const shown = await showConversations({ main: view, t, i18n, json, icons, loadIcon, signin });
+      const shown = await showConversations({ main: view, t, i18n, json, icons, loadIcon, signin, mayLeave });
       if (view === mine) keepThread(shown, looksBefore);
     }
     else if (page === "tasks") await showTasks({ main: view, t, i18n, json, icons, loadIcon, signin });

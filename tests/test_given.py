@@ -130,7 +130,8 @@ def test_a_right_from_the_operator_command_waits_for_the_persons_yes(
             assert one["confirmed_at"] is None
             assert one["decided_by_person"] is False
             # It works all the same.
-            assert ok(client.get("/api/core/me", headers=agent))["actions"] == [READ]
+            may = set(ok(client.get("/api/core/me", headers=agent))["actions"])
+            assert may - {a.name for a in core.actions if a.everyone} == {READ}
 
             admin = core.identities.by_name("admin-a")
             assert admin is not None

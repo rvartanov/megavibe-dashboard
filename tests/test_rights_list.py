@@ -47,7 +47,15 @@ def _everybody(core: Core) -> dict[str, Any]:
 
 
 def _ways(core: Core, name: str) -> dict[str, dict[str, Any]]:
-    return {w["way"]: w for w in _everybody(core)["ways"].values() if w["name"] == name}
+    """Each way in with its rights, without what everybody may do."""
+    found = {w["way"]: w for w in _everybody(core)["ways"].values() if w["name"] == name}
+    for way in found.values():
+        way["rights"] = {
+            action: places
+            for action, places in way["rights"].items()
+            if not core.actions.get(action).everyone or places != {"": "free"}
+        }
+    return found
 
 
 def test_the_answer_names_the_grants_it_comes_from(core: Core) -> None:
@@ -197,7 +205,10 @@ def test_an_agent_acts_in_its_role_with_and_without_a_key(core: Core) -> None:
     [more] = differences(keyed, _everybody(core))
     assert (more.kind, more.action, more.wider) == ("role", WRITE, True)
     core.identities.revoke_token(token)
-    assert differences(keyed, bare) == []
+    # Only talking with the key that is gone.
+    gone = differences(keyed, bare)
+    assert {d.kind for d in gone} == {"key"}
+    assert all(core.actions.get(d.action).everyone and not d.wider for d in gone)
 
 
 def test_a_person_with_two_roles_that_are_off(core: Core) -> None:
@@ -374,7 +385,7 @@ def test_the_command_reads_only_and_keeps_its_file_private(
     assert cli.main(["rights", "compare", str(first), str(first)], EN) == 0
     assert cli.main(["rights", "compare", str(second), str(first)], EN) == 0
     said = capsys.readouterr().out
-    assert "Less, or stricter: 1" in said
+    assert "Less, or stricter: 7" in said  # with the six that everybody may do
     assert "by the same rules" in said
     assert cli.main(["rights", "compare", str(first), str(second)], EN) == 1
     out = capsys.readouterr().out

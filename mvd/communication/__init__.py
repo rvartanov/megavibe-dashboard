@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import sys
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -29,6 +30,8 @@ from pydantic import BaseModel, Field, StrictBool, StrictInt
 from mvd.communication import muting
 from mvd.communication.conversations import (
     CREATE,
+    INVITE,
+    LEAVE,
     MANAGE,
     MAX_MEMBERS,
     MAX_MENTIONS,
@@ -46,6 +49,7 @@ from mvd.communication.conversations import (
     WAIT_MAX,
     WAIT_POLL,
     WAIT_SCOPES,
+    WAITS,
     WRITE,
     Busy,
     Conflict,
@@ -54,6 +58,7 @@ from mvd.communication.conversations import (
     Conversations,
     Ended,
     Message,
+    NeedsRight,
     NotFound,
     OldPage,
     Stopped,
@@ -121,15 +126,20 @@ from mvd.core.web_files import attaching, files_schema, tool_errors
 # Adding a member is ``write``, not ``risky``: it stays inside MVD between principals that
 # exist, it is audited, only a member may do it, and a member could pass the history on
 # anyway. It does show the new member the whole history, so it has its own action.
+# Everybody can always talk with everybody (ADR 0028 decision 14): what takes no right. Who is not
+# in a conversation still sees nothing of it.
 ACTIONS = (
-    Action(READ, Risk.READ, "action.communication.conversation.read"),
-    Action(CREATE, Risk.WRITE, "action.communication.conversation.create"),
-    Action(WRITE, Risk.WRITE, "action.communication.message.write"),
+    Action(READ, Risk.READ, "action.communication.conversation.read", everyone=True),
+    Action(CREATE, Risk.WRITE, "action.communication.conversation.create", everyone=True),
+    Action(WRITE, Risk.WRITE, "action.communication.message.write", everyone=True),
+    Action(INVITE, Risk.WRITE, "action.communication.member.invite", everyone=True),
+    Action(LEAVE, Risk.WRITE, "action.communication.member.leave", everyone=True),
+    # Also removes a file that somebody else sent.
     Action(MANAGE, Risk.WRITE, "action.communication.member.manage"),
     # Risky, so only a grant that names it gives it: it shows the holder what others write.
     Action(OVERSEE, Risk.RISKY, "action.communication.conversation.oversee", proposable=False),
     Action(TASK_ASSIGN, Risk.WRITE, "action.communication.task.assign"),
-    Action(TASK_STATUS, Risk.WRITE, "action.communication.task.status"),
+    Action(TASK_STATUS, Risk.WRITE, "action.communication.task.status", everyone=True),
     Action(ASK, Risk.WRITE, "action.communication.request.create"),
     # Only the person a request is for decides, in their own browser: never proposed.
     Action(DECIDE, Risk.WRITE, "action.communication.request.decide", proposable=False),
@@ -331,6 +341,7 @@ class Service:
         detail = f"conversation={conversation.id} kind={kind} len={size}"
         if attached:
             detail += f" files={len(attached)}"
+        self._own_right(who, WRITE, conversation, files=bool(attached))
 
         def run() -> Message:
             message = self.store.post(
@@ -385,11 +396,25 @@ class Service:
         except NotFound:
             return None
 
+    def _own_right(
+        self, who: Principal, action: str, conversation: Conversation, *, files: bool = False
+    ) -> None:
+        """Refuse what goes further than taking part, without a right for ``action``: sending
+        ``files``, and anything by who only reads along by its right to oversee."""
+        if not files and not self.store.reads_along(who, conversation):
+            return
+        if self._core.permissions.answers(who)(action, conversation.scope).because:
+            return
+        self._core.audit.append(who.actor, action, conversation.scope, "denied")
+        raise NeedsRight
+
     def add_member(self, who: Principal, conversation_id: str, member: object) -> dict[str, Any]:
         conversation = self.store.visible(who, conversation_id)
+        # Who has the right to manage members invites with it, also when that asks first.
+        manages = self._core.permissions.mode(who, MANAGE, conversation.scope) is not None
         added = self._perform(
             who,
-            MANAGE,
+            MANAGE if manages else INVITE,
             lambda: self.store.add_member(who, conversation.id, member),
             scope=conversation.scope,
             detail=f"conversation={conversation.id}",
@@ -398,11 +423,38 @@ class Service:
         result: dict[str, Any] = added.to_json()
         return result
 
+    def leave(self, who: Principal, conversation_id: str) -> None:
+        conversation = self.store.visible(who, conversation_id)
+
+        def step() -> int:
+            """How many requests of ``who`` were taken back."""
+            mine = self.requests.involving(who, {conversation.id}, "pending", most=sys.maxsize)
+            if any(r.person == who.id and not r.answer_at_source for r in mine):
+                raise ConversationError(WAITS)
+            self.store.leave(who, conversation.id)
+            # Nobody else can take those back. Who would do the work is never kept here by them.
+            asked = [r for r in mine if r.asker == who.id]
+            for request in asked:
+                self.requests.close(
+                    who, request.id, "withdrawn", both("communication.request.said.left")
+                )
+            return len(asked)
+
+        self._perform(
+            who,
+            LEAVE,
+            step,
+            scope=conversation.scope,
+            detail=f"conversation={conversation.id}",
+            outcome_detail=lambda n: f"requests_taken_back={n}",
+        )
+
     def task_status(self, who: Principal, message_id: str, value: object) -> Message:
         task = self.store.message(message_id)
         conversation = self.store.visible(who, task.conversation)
         if value not in ("accepted", "done", "refused"):
             raise ConversationError("status is accepted, done or refused")
+        self._own_right(who, TASK_STATUS, conversation)
         result: Message = self._perform(
             who,
             TASK_STATUS,
@@ -496,6 +548,7 @@ class Service:
         """File a request (it is a message too, so it needs both rights and is recorded
         once, with the stricter mode) and ping the person."""
         conversation = self.store.visible(who, conversation_id)
+        self._own_right(who, WRITE, conversation)
         scope = conversation.scope
         permissions = self._core.permissions
         detail = f"conversation={conversation.id}"
@@ -572,6 +625,7 @@ class Service:
         """The one who does the work lets the person decide after all (it posts a message)."""
         found = self.requests.get(request_id)
         conversation = self.store.visible(who, found.conversation)
+        self._own_right(who, WRITE, conversation)
 
         def run() -> Request:
             returned = self.requests.hand_back(who, conversation, found.id, reason)
@@ -751,12 +805,13 @@ class Service:
         ``advise`` or ``view``, worked out from the caller's grants. About the caller
         itself, so it needs no grant here (an empty ``domains`` then); the MCP tool is
         shown with the read right, like the other ``hub_*`` tools."""
-        allowed = self._core.permissions.allowed
+        # By a right on the space, not what everybody may do in a conversation they are in.
+        answers = self._core.permissions.answers(who)
         domains: dict[str, str] = {}
         for space in self.store.spaces():
             scope = scope_of(space)
             for layer, action in (("manage", MANAGE), ("advise", WRITE), ("view", READ)):
-                if allowed(who, action, scope):
+                if answers(action, scope).because:
                     domains[space] = layer
                     break
         return {
@@ -914,7 +969,7 @@ def _errors() -> Iterator[None]:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     except Stopped as exc:
         raise HTTPException(
-            status.HTTP_403_FORBIDDEN, {"code": "stopped", "message": str(exc)}
+            status.HTTP_403_FORBIDDEN, {"code": exc.code, "message": str(exc)}
         ) from None
     except ConversationError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
@@ -1003,6 +1058,11 @@ def router(core: Core) -> APIRouter:
     def add_member(conversation_id: str, body: AddMember, who: CallerDep) -> dict[str, Any]:
         with _errors():
             return {"member": service.add_member(who, conversation_id, body.member)}
+
+    @api.delete("/conversations/{conversation_id}/members/me", status_code=204)
+    def leave(conversation_id: str, who: CallerDep) -> None:
+        with _errors():
+            service.leave(who, conversation_id)
 
     @api.post("/conversations/{conversation_id}/read")
     def mark_read(conversation_id: str, body: UpTo, who: CallerDep) -> dict[str, Any]:
@@ -1246,6 +1306,10 @@ def tools(core: Core) -> list[Tool]:
         added = call(lambda: service.add_member(who, conversation, member))
         return {"ok": True, "member": added}
 
+    def leave(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        call(lambda: service.leave(who, _string(args, "conversation") or ""))
+        return {"ok": True}
+
     def task_status(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         message = _string(args, "message") or ""
         value = _string(args, "status") or ""
@@ -1404,11 +1468,21 @@ def tools(core: Core) -> list[Tool]:
             "Add a principal (id or name) to a circle you are a member of; they can then read"
             " its whole history.",
             invite,
-            action=MANAGE,
+            action=INVITE,
+            also=(MANAGE,),  # a key limited to managing members invites with that
             read_only=False,
             schema=schema(
                 {"conversation": text, "participant": text}, ["conversation", "participant"]
             ),
+        ),
+        Tool(
+            "hub_leave",
+            "Leave a conversation: you no longer read it or hear from it. Answer first what waits"
+            " for you there; a request you asked there that is still open is taken back.",
+            leave,
+            action=LEAVE,
+            read_only=False,
+            schema=schema({"conversation": text}, ["conversation"]),
         ),
         Tool(
             "hub_task_status",
@@ -1670,7 +1744,7 @@ def _listen(core: Core) -> None:
 
 
 # What everybody can do from step 5 of ADR 0028 on, without a right for it.
-TALKS = (READ, CREATE, WRITE, MANAGE)
+TALKS = tuple(a.name for a in ACTIONS if a.everyone)
 
 PACKAGES = (
     Part(
@@ -1681,6 +1755,8 @@ PACKAGES = (
             "communication.conversation.create",
             "communication.message.write",
             "communication.task.status",
+            "communication.member.invite",
+            "communication.member.leave",
         ),
         work=(
             "communication.request.create",
