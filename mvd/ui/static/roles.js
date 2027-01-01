@@ -148,7 +148,7 @@ async function showRole(ctx, id) {
   const at = encodeURIComponent(id);
   const change = changer(ctx, me, "roles-status", () => showRole(ctx, id));
   const on = onEach(main);
-  bindRights(ctx, change, `${API}/estate/roles/${at}/grants`);
+  bindRights(ctx, change, `${API}/estate/roles/${at}/grants`, choice);
   bindDisplayName(ctx, change, `${API}/estate/roles/${at}`);
   bindRoleVault(ctx, change, `${API}/estate/roles/${at}/grants`);
   on("form[data-names]", "submit", (el, data) =>

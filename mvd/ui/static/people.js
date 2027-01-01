@@ -204,7 +204,7 @@ export async function showPerson(ctx, id) {
   const on = onEach(main);
   bindSleeping(ctx, change);
   bindEnds(ctx, change);
-  bindRights(ctx, change, `${API}/principals/${at}/grants`);
+  bindRights(ctx, change, `${API}/principals/${at}/grants`, choice);
   on("[data-link]", "click", () => change(() => makeLink(ctx, person, me), "people.link.made"));
   on("[data-end-role]", "click", (el) =>
     change(() => send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.endRole)}`, "DELETE"), "agents.role.ended"));

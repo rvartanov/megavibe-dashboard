@@ -1606,12 +1606,14 @@ PACKAGES = (
             "communication.task.status",
         ),
         work=(
-            "communication.member.manage",
             "communication.request.create",
-            "communication.request.decide",
             "communication.task.assign",
         ),
-        by_name=("communication.conversation.oversee",),
+        by_name=(
+            "communication.conversation.oversee",
+            "communication.member.manage",
+            "communication.request.decide",
+        ),
     ),
 )
 

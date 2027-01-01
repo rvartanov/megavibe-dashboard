@@ -165,7 +165,8 @@ def _role_json(core: Core, role: Role, *, told: bool = False) -> dict[str, Any]:
         # Not for a secret address (ADR 0028 decision 9).
         "risky": any(map(core.permissions.risky, core.permissions.holder_grants(role.holder))),
         "grants": [
-            g.__dict__ | {"holder": None} for g in core.permissions.holder_grants(role.holder)
+            g.__dict__ | {"holder": None, "new": core.permissions.new_in(g)}
+            for g in core.permissions.holder_grants(role.holder)
         ],
         "assignments": [
             a.__dict__

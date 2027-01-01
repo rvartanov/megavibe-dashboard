@@ -59,10 +59,11 @@ export async function showOAuth(ctx) {
   let request;
   let roles;
   let actions;
+  let packages;
   try {
     request = await ctx.json(`${API}/oauth/requests/${id}`);
     roles = (await ctx.json(`${API}/estate/roles`)).filter((r) => r.active);
-    actions = await ctx.json(`${API}/actions`);
+    [actions, packages] = await Promise.all([ctx.json(`${API}/actions`), ctx.json(`${API}/packages`)]);
   } catch (error) {
     if (error.signin) throw error;
     if (needsSignIn(error)) return signInAgain(ctx);
@@ -90,7 +91,7 @@ export async function showOAuth(ctx) {
       <p class="ds-callout ds-callout--warning" data-keys hidden>${esc(t("oauth.existing_keys"))}</p></div>` : ""}
       <div data-who="new">${nameField(t, request.suggested_name)}
       ${rolesField(t, roles)}
-      ${rightsField(t, actions)}</div>
+      ${rightsField(t, actions, packages)}</div>
       ${endField(ctx, { label: "ends.sign_in", start: "quarter", hint: t("oauth.days_hint", { minutes: request.access_minutes }) })}
       <div data-who="new">${endField(ctx, { label: "ends.gets", name: "gets" })}</div>
       <p id="oauth-status" role="status"></p>

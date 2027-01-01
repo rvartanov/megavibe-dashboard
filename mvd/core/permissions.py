@@ -268,6 +268,16 @@ SCHEMA = Schema(
                 "ALTER TABLE grant_entry ADD COLUMN note TEXT NOT NULL DEFAULT ''",
             ),
         ),
+        Migration(
+            13,
+            "packages of rights",
+            (
+                # What a package had when it was given (a list of actions). What MVD adds to the
+                # package later is not in it until a yes (ADR 0028 decision 12).
+                "ALTER TABLE grant_entry ADD COLUMN actions TEXT",
+                "ALTER TABLE holder_grant ADD COLUMN actions TEXT",
+            ),
+        ),
     ),
 )
 
@@ -303,16 +313,27 @@ class RoleTemplate:
 
 
 @dataclass(frozen=True)
+class Offer:
+    """A package of rights to give (ADR 0028 decision 12): one part of MVD up to one level."""
+
+    part: str
+    level: str
+    actions: tuple[str, ...]
+    places: frozenset[str]  # the kinds of place it can be limited to
+
+
+@dataclass(frozen=True)
 class Grant:
     id: str
     principal: str
-    role: str | None
+    role: str | None  # a role template, or a package (``package:tasks.work``)
     pattern: str | None
     scope: str | None
     mode: Mode = Mode.FREE
     excluded: tuple[str, ...] = ()
     ends_at: str | None = None  # None: no end
     note: str = ""
+    actions: tuple[str, ...] = ()  # what the package had when it was given
 
 
 @dataclass(frozen=True)
@@ -331,11 +352,12 @@ class Holder:
 class HolderGrant:
     id: str
     holder: Holder
-    role: str | None  # a role template name, as in Grant
+    role: str | None  # as in Grant
     pattern: str | None
     scope: str | None
     mode: Mode = Mode.FREE
     excluded: tuple[str, ...] = ()
+    actions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -487,6 +509,7 @@ class Permissions:
         self._actions = actions
         self._roles: dict[str, RoleTemplate] = {}
         self._scope_checks: dict[str, Callable[[str], bool]] = {}
+        self._offers: dict[str, Offer] = {}
         self.add_roles(CORE_ROLES)
 
     @property
@@ -503,6 +526,51 @@ class Permissions:
 
     def roles(self) -> list[RoleTemplate]:
         return sorted(self._roles.values(), key=lambda r: r.name)
+
+    # -- packages -----------------------------------------------------------
+
+    def add_packages(self, offers: Mapping[str, Offer]) -> None:
+        """What a right can be given as, by ``package:<part>.<level>``."""
+        for name, offer in offers.items():
+            for action in offer.actions:
+                if self._actions.get(action).risk is Risk.RISKY:
+                    raise ValueError(f"{action} is risky and never comes along with {name}")
+            self._offers[name] = offer
+
+    def packages(self) -> dict[str, Offer]:
+        return dict(self._offers)
+
+    def new_in(self, grant: Grant | HolderGrant) -> list[str]:
+        """What MVD added to the package since it was given: it gives nothing until a yes."""
+        offer = self._offers.get(grant.role or "")
+        return [a for a in offer.actions if a not in grant.actions] if offer else []
+
+    def take_in(self, grant_id: str, actions: Iterable[str], *, by: Principal) -> bool:
+        """The yes to what is new in a package: these actions count along from now on, checked as
+        giving them now. False when there is no such right."""
+        wanted = tuple(dict.fromkeys(actions))
+        with self._store.unit() as conn:
+            found = self._changeable(grant_id, by)
+            if found is None:
+                return False
+            if not wanted or not set(wanted) <= set(self.new_in(found)):
+                raise GrantError("that is not new in this package")
+            until = None
+            if isinstance(found, Grant):
+                self._check_receiver(conn, found.principal, by)
+                until = found.ends_at
+                if ends.passed(until):
+                    raise GrantError("this right ended: extend it first")
+            self._check_holds(by, wanted, found.scope, found.mode, found.excluded, until=until)
+            table = "holder_grant" if isinstance(found, HolderGrant) else "grant_entry"
+            guard = self.guard(conn)
+            conn.execute(
+                f"UPDATE {table} SET actions = ? WHERE id = ?",  # noqa: S608 (fixed table name)
+                (json.dumps([*found.actions, *wanted]), grant_id),
+            )
+            guard()
+            given.record(conn, grant_id)
+        return True
 
     # -- scopes a domain spells one way -------------------------------------
 
@@ -565,11 +633,13 @@ class Permissions:
                 cut,
                 until,
                 note,
+                self._frozen(role),
             )
             guard = self.guard(conn)
             conn.execute(
                 "INSERT INTO grant_entry (id, principal, role, pattern, scope, mode, granted_by,"
-                " granted_at, excluded, ends_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " granted_at, excluded, ends_at, note, actions)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     grant.id,
                     principal.id,
@@ -582,6 +652,7 @@ class Permissions:
                     _encode_excluded(cut),
                     until,
                     note,
+                    _encode_excluded(grant.actions),
                 ),
             )
             guard()
@@ -593,7 +664,7 @@ class Permissions:
         on (ADR 0028 decision 22): checked as giving it now. False when there is none."""
         with self._store.unit() as conn:
             row = conn.execute(
-                "SELECT principal, role, pattern, scope, mode, excluded, adds_up, ends_at"
+                "SELECT principal, role, pattern, scope, mode, excluded, adds_up, ends_at, actions"
                 " FROM grant_entry WHERE id = ?",
                 (grant_id,),
             ).fetchone()
@@ -603,7 +674,7 @@ class Permissions:
                 return True
             self._check_receiver(conn, str(row[0]), by)
             cut = _decode_excluded(row[5])
-            asked = self._check_request(row[1], row[2], row[3])
+            asked = _decode_excluded(row[8]) or self._check_request(row[1], row[2], row[3])
             self._check_holds(by, asked, row[3], Mode(str(row[4])), cut, until=row[7])
             self.check_wakes(
                 conn, str(row[0]), [g for g in self.grants_of(str(row[0])) if g.id == grant_id]
@@ -694,7 +765,7 @@ class Permissions:
                 self._check_stops_unused(conn, found.principal)
             if longer:
                 self._check_receiver(conn, found.principal, by)
-                asked = self._check_request(found.role, found.pattern, found.scope)
+                asked = found.actions or self._check_request(found.role, found.pattern, found.scope)
                 self._check_holds(by, asked, found.scope, found.mode, found.excluded, until=until)
             guard = self.guard(conn)
             until = idle.keep(conn, "right", grant_id, found.principal, until, unused_days)
@@ -771,7 +842,8 @@ class Permissions:
         with self._store.reading() as conn:
             if grant_id.startswith("hg_"):
                 row = conn.execute(
-                    "SELECT role, grp, template, pattern, scope, mode, excluded FROM holder_grant"
+                    "SELECT role, grp, template, pattern, scope, mode, excluded, actions"
+                    " FROM holder_grant"
                     " WHERE id = ?",
                     (grant_id,),
                 ).fetchone()
@@ -790,9 +862,10 @@ class Permissions:
                     row[4],
                     Mode(str(row[5])),
                     _decode_excluded(row[6]),
+                    _decode_excluded(row[7]),
                 )
             row = conn.execute(
-                "SELECT principal, role, pattern, scope, mode, excluded, ends_at, note"
+                "SELECT principal, role, pattern, scope, mode, excluded, ends_at, note, actions"
                 " FROM grant_entry WHERE id = ?",
                 (grant_id,),
             ).fetchone()
@@ -819,6 +892,7 @@ class Permissions:
             _decode_excluded(row[5]),
             row[6],
             str(row[7]),
+            _decode_excluded(row[8]),
         )
 
     def affected(self, grant_id: str) -> str | None:
@@ -857,13 +931,23 @@ class Permissions:
     ) -> tuple[str, ...]:
         if (role is None) == (pattern is None):
             raise GrantError("give either a role or an action pattern")
-        if role is not None and role not in self._roles:
+        offer = self._offers.get(role or "")
+        if role is not None and offer is None and role not in self._roles:
             raise GrantError(f"unknown role template: {role}")
         if pattern is not None and pattern not in SPECIAL and not self._actions.matching(pattern):
             raise GrantError(f"pattern matches no action: {pattern}")
         if scope is not None and not self.scope_ok(scope):
             raise GrantError("invalid scope")
+        if offer is not None:
+            if scope is not None and scope.partition(":")[0] not in offer.places:
+                raise GrantError(f"this package has nothing on {scope}")
+            return offer.actions
         return self._roles[role].patterns if role is not None else (pattern or "",)
+
+    def _frozen(self, role: str | None) -> tuple[str, ...]:
+        """What a package has now, to keep with the right that gives it."""
+        offer = self._offers.get(role or "")
+        return offer.actions if offer else ()
 
     def _check_excluded(self, scope: str | None, excluded: Iterable[str]) -> tuple[str, ...]:
         """Exceptions are valid scopes strictly inside the grant's scope, without
@@ -957,12 +1041,20 @@ class Permissions:
             chosen = Mode(mode)
             self._check_holds(by, patterns, scope, chosen, cut)
             grant = HolderGrant(
-                "hg_" + secrets.token_hex(8), holder, role, pattern, scope, chosen, cut
+                "hg_" + secrets.token_hex(8),
+                holder,
+                role,
+                pattern,
+                scope,
+                chosen,
+                cut,
+                self._frozen(role),
             )
             guard = self.guard(conn)
             conn.execute(
                 "INSERT INTO holder_grant (id, role, grp, template, pattern, scope, mode,"
-                " granted_by, granted_at, excluded) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " granted_by, granted_at, excluded, actions)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     grant.id,
                     holder.id if holder.kind == "role" else None,
@@ -974,6 +1066,7 @@ class Permissions:
                     by.actor,
                     utc_now(),
                     _encode_excluded(cut),
+                    _encode_excluded(grant.actions),
                 ),
             )
             guard()
@@ -988,13 +1081,20 @@ class Permissions:
         column = "role" if holder.kind == "role" else "grp"
         with self._store.reading() as conn:
             rows = conn.execute(
-                "SELECT id, template, pattern, scope, mode, excluded FROM holder_grant"  # noqa: S608 (fixed column name)
+                "SELECT id, template, pattern, scope, mode, excluded, actions FROM holder_grant"  # noqa: S608 (fixed column name)
                 f" WHERE {column} = ? ORDER BY granted_at, id",
                 (holder.id,),
             ).fetchall()
         return [
             HolderGrant(
-                str(r[0]), holder, r[1], r[2], r[3], Mode(str(r[4])), _decode_excluded(r[5])
+                str(r[0]),
+                holder,
+                r[1],
+                r[2],
+                r[3],
+                Mode(str(r[4])),
+                _decode_excluded(r[5]),
+                _decode_excluded(r[6]),
             )
             for r in rows
         ]
@@ -1183,7 +1283,7 @@ class Permissions:
         signs in with a role. ``ended``: also what ended, which gives nothing."""
         with self._store.reading() as conn:
             rows = conn.execute(
-                "SELECT id, principal, role, pattern, scope, mode, excluded, ends_at, note"
+                "SELECT id, principal, role, pattern, scope, mode, excluded, ends_at, note, actions"
                 " FROM grant_entry WHERE principal = ? AND adds_up >= ? ORDER BY granted_at, id",
                 (principal_id, int(adding)),
             ).fetchall()
@@ -1198,6 +1298,7 @@ class Permissions:
                 _decode_excluded(r[6]),
                 r[7],
                 str(r[8]),
+                _decode_excluded(r[9]),
             )
             for r in rows
             if ended or not ends.passed(r[7])
@@ -1520,6 +1621,8 @@ class Permissions:
     def _patterns(self, grant: Grant | HolderGrant) -> tuple[str, ...]:
         if grant.pattern is not None:
             return (grant.pattern,)
+        if grant.actions:
+            return grant.actions
         template = self._roles.get(grant.role or "")
         return template.patterns if template else ()
 

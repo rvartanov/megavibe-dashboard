@@ -34,7 +34,8 @@ _ALL: Final = """
       JOIN role r ON r.id = a.role
      WHERE a.ends_at IS NOT NULL AND a.ended_at IS NULL AND a.principal IS NOT NULL
     UNION ALL
-    SELECT id, principal, coalesce(pattern, role), granted_at, ends_at FROM grant_entry
+    SELECT id, principal, replace(coalesce(pattern, role), 'package:', ''), granted_at, ends_at
+      FROM grant_entry
      WHERE ends_at IS NOT NULL
 """
 

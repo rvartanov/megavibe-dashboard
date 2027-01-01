@@ -7,6 +7,7 @@ import { formatDateTime } from "/static/ds/js/i18n.js";
 import { loadDisplayNames, roleShown } from "/static/actor.js";
 import { bindDates, changeEnd, endField, endOf, untilText } from "/static/ends.js";
 import { needsSignIn } from "/static/oauth.js";
+import { PACKAGE, packageText } from "/static/connect.js";
 
 export const API = "/api/core";
 // The same rule as mvd.core.identity.NAME, so the browser says it before the server refuses.
@@ -294,20 +295,26 @@ export const MODES = ["free", "report", "approve"];
 
 const labelled = (ctx, key, fallback) => (ctx.t(key) === key ? fallback : ctx.t(key));
 
-// What to choose from: the templates, and every registered action with its text.
+// What to choose from: the packages and every registered action with its text. The templates are
+// what rights from before the packages were given as, and what gives everything at once.
 export async function loadRights(ctx, may) {
-  const [templates, actions] = await Promise.all([
+  const [templates, actions, packages] = await Promise.all([
     may("core.principal.read") ? optional(ctx.json(`${API}/roles`), []) : [],
     may("core.role.read") ? optional(ctx.json(`${API}/actions`), []) : [],
+    may("core.role.read") ? optional(ctx.json(`${API}/packages`), []) : [],
   ]);
-  return { templates, actions };
+  return { templates, actions, packages };
 }
+
+// What gives everything there is, also what MVD adds later (CORE_ROLES in mvd.core.permissions).
+const EVERYTHING = ["viewer", "admin"];
 
 const areaText = (ctx, area) => area === "core"
   ? ctx.t("access.right.area_core")
   : ctx.t("access.right.area", { name: labelled(ctx, `domain.${area}`, area) });
 
 function rightText(ctx, grant, rights) {
+  if (grant.role?.startsWith(PACKAGE)) return packageText(ctx.t, ...grant.role.slice(PACKAGE.length).split("."));
   if (grant.role) {
     const template = rights.templates.find((r) => r.name === grant.role);
     return template ? ctx.t(template.label) : labelled(ctx, `role.${grant.role}`, grant.role);
@@ -354,7 +361,7 @@ function rightRow(ctx, grant, rights, can, asleep = []) {
   const { t } = ctx;
   const what = rightText(ctx, grant, rights);
   const facts = [
-    grant.role ? t("access.right.template") : "",
+    grant.role?.startsWith(PACKAGE) ? t("access.right.package") : "",
     grant.pattern && what !== grant.pattern ? grant.pattern : "",
     grant.scope ? t("access.right.only", { scope: grant.scope }) : "",
     grant.excluded?.length ? t("access.right.except", { scope: grant.excluded.join(", ") }) : "",
@@ -368,38 +375,43 @@ function rightRow(ctx, grant, rights, can, asleep = []) {
   const remove = can
     ? confirmPart(ctx, { label: t("access.right.remove"), named: t("access.right.remove_named", { name: what }), text: t(grant.mode === "free" ? "access.right.remove_text" : "access.right.remove_stricter"), attr: `data-remove-grant="${esc(grant.id)}"` })
     : "";
-  return `<li class="mvd-right"><span class="mvd-route__body"><strong>${esc(what)}</strong>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${mode}${can && grant.id.startsWith("g_") ? changeEnd(ctx, `grants/${grant.id}`, what, grant.ended, { unused: grant.unused_days }) : ""}${asleep.includes(grant.id) ? sleeping(ctx, can ? `grants/${grant.id}` : "", what) : ""}${remove}</li>`;
+  return `<li class="mvd-right"><span class="mvd-route__body"><strong>${esc(what)}</strong>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${mode}${can && grant.id.startsWith("g_") ? changeEnd(ctx, `grants/${grant.id}`, what, grant.ended, { unused: grant.unused_days }) : ""}${asleep.includes(grant.id) ? sleeping(ctx, can ? `grants/${grant.id}` : "", what) : ""}${newPart(ctx, grant, what, can && !grant.ended)}${remove}</li>`;
+}
+
+// What MVD added to a package since it was given: it gives nothing until somebody says yes.
+function newPart(ctx, grant, what, can) {
+  if (!grant.new?.length) return "";
+  const names = grant.new.map((a) => labelled(ctx, `action.${a}`, a)).join(", ");
+  return `<span class="ds-muted">${esc(ctx.t("access.package.new", { names }))}</span>${can
+    ? confirmPart(ctx, { label: ctx.t("access.package.take_in"), named: ctx.t("access.package.take_in_named", { name: what }), text: ctx.t("access.package.take_in_text", { names }), attr: `data-take-in="${esc(grant.id)}" data-new="${esc(grant.new.join(" "))}"` })
+    : ""}`;
 }
 
 // Rights to read only, without the templates and actions to choose from.
-export const rightRows = (ctx, grants) => grants.map((g) => rightRow(ctx, g, { templates: [] }, false)).join("");
+export const rightRows = (ctx, grants) => grants.map((g) => rightRow(ctx, g, { templates: [], packages: [] }, false)).join("");
 
 function rightForm(ctx, rights, ends) {
   const { t } = ctx;
   const option = (value, text) => `<option value="${esc(value)}">${esc(text)}</option>`;
-  // Every beginning that more than one action shares: monitoring, monitoring.check...
-  const count = new Map();
-  for (const a of rights.actions) {
-    const parts = a.name.split(".");
-    for (let n = 1; n < parts.length; n += 1) {
-      const start = parts.slice(0, n).join(".");
-      count.set(start, (count.get(start) || 0) + 1);
-    }
-  }
-  const areas = [...count].filter(([start, n]) => n > 1 || !start.includes(".")).map(([start]) => start).sort();
   const actionText = (a) => {
     const name = a.risk === "risky" ? t("access.right.risky", { name: t(a.label) }) : t(a.label);
     return a.held ? name : t("access.right.not_held", { name });
   };
+  const packed = (p) => {
+    const name = packageText(t, p.part, p.level);
+    return p.held ? name : t("access.right.not_held", { name });
+  };
+  const everything = rights.templates.filter((r) => EVERYTHING.includes(r.name));
   const groups = [
-    [t("access.right.templates"), rights.templates.map((r) => option(`role:${r.name}`, t(r.label)))],
+    [t("access.right.packages"), rights.packages.map((p) => option(`role:${p.name}`, packed(p)))],
     [t("access.right.actions"), rights.actions.map((a) => option(`pattern:${a.name}`, actionText(a)))],
-    [t("access.right.areas"), areas.map((a) => option(`pattern:${a}.*`, areaText(ctx, a)))],
+    [t("access.right.everything"), everything.map((r) => option(`role:${r.name}`, t(r.label)))],
   ].filter(([, options]) => options.length);
   return `<details class="mvd-mon-more"><summary>${esc(t("access.right.add"))}</summary><form class="mvd-route-form" data-add-grant>
     <label class="ds-field"><span class="ds-label">${esc(t("access.right.what"))}</span>
     <select class="ds-select" name="what" required>${option("", t("access.right.choose"))}${groups.map(([name, options]) => `<optgroup label="${esc(name)}">${options.join("")}</optgroup>`).join("")}</select>
     <span class="ds-hint">${esc(t("access.right.what_hint"))}</span></label>
+    <p class="ds-muted" role="status" data-holds></p>
     <label class="ds-field"><span class="ds-label">${esc(t("access.right.scope"))}</span>
     <input class="ds-input" name="scope" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false"><span class="ds-hint">${esc(t("access.right.scope_hint"))}</span></label>
     <label class="ds-field"><span class="ds-label">${esc(t("access.mode"))}</span>
@@ -416,8 +428,15 @@ export function rightsPart(ctx, { title, grants, rights, can, empty, asleep, end
 }
 
 // `url` is where a new right of this role or person is posted.
-export function bindRights(ctx, change, url) {
+export function bindRights(ctx, change, url, rights) {
   const on = onEach(ctx.main);
+  on("form[data-add-grant] select[name=what]", "change", (el) => {
+    const found = rights?.packages.find((p) => `role:${p.name}` === el.value);
+    el.form.querySelector("[data-holds]").textContent = found
+      ? ctx.t("access.package.holds", { names: found.actions.map((a) => ctx.t(a.label)).join(", ") }) : "";
+  });
+  on("[data-take-in]", "click", (el) =>
+    change(() => send(ctx, `${API}/grants/${encodeURIComponent(el.dataset.takeIn)}/new`, "POST", { actions: el.dataset.new.split(" ") }), "access.package.taken_in"));
   on("[data-mode]", "click", (el) => {
     if (el.getAttribute("aria-pressed") === "true") return;
     change(() => send(ctx, `${API}/grants/${encodeURIComponent(el.dataset.grant)}/mode`, "PUT", { mode: el.dataset.mode }), "access.saved",
