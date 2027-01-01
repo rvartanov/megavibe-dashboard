@@ -118,9 +118,16 @@ def test_connect_refuses_an_existing_agent_and_an_existing_file(
     )
     assert not again.exists()
     assert op(data, "connect", "--role", "nope", "--agent", "two", "--token-file", str(again)) == 1
+    # A name that only a role has: refused further on, and as clearly.
+    assert (
+        op(data, "connect", "--role", "reader", "--agent", "reader", "--token-file", str(again))
+        == 1
+    )
     assert not again.exists()
     err = capsys.readouterr().err
     assert "exists" in err
+    assert "one-2 is free" in err
+    assert "reader-2 is free" in err
     assert "no role" in err
 
 

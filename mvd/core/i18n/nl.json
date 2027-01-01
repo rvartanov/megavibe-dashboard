@@ -747,6 +747,7 @@
   "cli.operator.forbidden": "{action} mag deze persoon niet; niets gewijzigd.",
   "cli.operator.key_unreadable": "Kan het sleutelbestand {path} niet lezen: {reason}; niets gewijzigd.",
   "cli.operator.linked": "{name}: opgeslagen.",
+  "cli.operator.name_free": "{free} is nog vrij.",
   "cli.operator.needs_approval": "{action} heeft voor deze persoon een goedkeuring nodig; doe het in de webinterface. Niets gewijzigd.",
   "cli.operator.no_admin": "{name} is geen actieve persoon in deze datamap; niets gewijzigd.",
   "cli.operator.no_agent": "Er is geen agent met de naam {name}; niets gewijzigd.",

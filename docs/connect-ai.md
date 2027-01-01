@@ -106,7 +106,8 @@ itself. The agent keeps its role, for when you connect it again.
 - *You cannot give the role*: nobody gives what they do not hold. The page names the rights you miss.
   A right that MVD itself no longer has does not count.
 - *The name is taken*: also a removed agent keeps its name, because the log mentions it. The page
-  starts with a name that is free (`chatgpt-2`).
+  starts with a name that is free (`chatgpt-2`). Type one that is taken and MVD says which is free;
+  the same with a key and on the command line.
 
 ## With a key
 
