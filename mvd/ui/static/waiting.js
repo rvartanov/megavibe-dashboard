@@ -10,7 +10,7 @@ import { bindProposals, proposalRow } from "/static/proposals.js";
 import { REQUEST_ICONS, answering, bindRequests, loadRequest, outcomeText, requestCard, requestFromHash } from "/static/requests.js";
 import { CASE_ICONS, caseRow } from "/static/cases.js";
 import { TASK_ICONS, waitingTaskCard, waitingTasks } from "/static/tasks.js";
-import { arrange, caseNews, caseWaits, changes, drawnFrom } from "/static/waiting_model.js";
+import { arrange, caseEnds, caseNews, caseWaits, changes, drawnFrom, newsState } from "/static/waiting_model.js";
 import { waitingWiki, waitingWikiCard } from "/static/wiki_proposals.js";
 
 const API = "/api/communication";
@@ -132,6 +132,7 @@ const SOURCES = [
     load: async (json) => (await json("/api/concierge/cases")).cases,
     key: (c) => c.id,
     at: (c) => c.opened_at,
+    ends: caseEnds,
     news: caseNews,
     waits: caseWaits,
     card: (ctx, c, me) => `${caseRow(ctx, c, { closable: false, taskable: me.actions.includes("tasks.task.create"), tag: "div" })}
@@ -289,7 +290,7 @@ export function bindWaiting(ctx, root, lists, me, changed) {
         const { later: when } = button.dataset;
         button.disabled = true;
         try {
-          await (when
+          later = await (when
             ? ctx.json(LATER, { method: "POST", body: JSON.stringify({ item: entry.key, state: entry.state, when }) })
             : takeBack(entry.key));
         } catch (error) {
@@ -304,7 +305,9 @@ export function bindWaiting(ctx, root, lists, me, changed) {
         try {
           await again();
           // It changed since this card was drawn, so it waits after all.
-          if (when && shown.waits.has(entry.key)) text = "waiting.later.changed";
+          const { source } = entry;
+          const now = (last.get(source.id) || []).find((item) => source.key(item) === source.key(entry.item));
+          if (when && now && newsState(source, now) !== entry.state) text = "waiting.later.changed";
         } catch (error) {
           if (error.signin) return ctx.signin(); // else it is kept; the page follows when it can read
         }
@@ -372,7 +375,7 @@ export function bindWaiting(ctx, root, lists, me, changed) {
     for (const { source, items } of now) if (items) last.set(source.id, items);
     later = now[0]?.later || later;
     const { waits, running, aside } = arrange(now.map((l) => ({ ...l, later, items: l.items || last.get(l.source.id) })), Date.now());
-    const known = new Set(shown.waits.keys());
+    const known = new Set([...shown.waits.keys(), ...shown.aside.keys()]);
     const first = box.dataset.drawn !== "1";
     box.dataset.drawn = "1";
     const stay = new Set([...waits, ...aside].map((e) => e.key));

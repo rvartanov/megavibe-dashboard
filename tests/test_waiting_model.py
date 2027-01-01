@@ -110,6 +110,14 @@ def test_days_that_count_down_are_no_news_of_a_case(run: Any) -> None:
     assert was != news("{seq: 1, at: 'a', key: 'k', data: {host: 'h'}}", "noted_at: 'b',")
 
 
+def test_a_case_ends_when_what_it_is_about_ends(run: Any) -> None:
+    said = (
+        "[{ends_at: 'a'}, {not_after: 'b'}, {host: 'h'}].map((data) => m.caseEnds({last: {data}}))"
+    )
+    assert run(said) == ["a", "b", None]
+    assert run("m.caseEnds({last: null})") is None
+
+
 def test_the_mark_of_an_item_is_one_the_server_takes(run: Any) -> None:
     marks = run("[{a: 1}, {a: 2}, {a: 'é😀'}, {a: 1}].map(m.stateOf)")
     assert all(re.fullmatch(r"[0-9a-f]{16}", mark) for mark in marks)

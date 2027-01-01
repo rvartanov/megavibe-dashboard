@@ -20,6 +20,9 @@ export function caseNews(c) {
   return { ...without(c, ["updated_at", "entries"]), last };
 }
 
+// When what the case is about ends, for a certificate or a key that runs out.
+export const caseEnds = (c) => c.last?.data?.ends_at || c.last?.data?.not_after || null;
+
 // A short mark that differs when anything about an item does (cyrb53; no secret is in play).
 export function stateOf(item) {
   let a = 0xdeadbeef;
@@ -33,6 +36,8 @@ export function stateOf(item) {
   b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
   return [b, a].map((part) => (part >>> 0).toString(16).padStart(8, "0")).join("");
 }
+
+export const newsState = (source, item) => stateOf(source.news ? source.news(item) : item);
 
 // What the person set aside (``later`` of /api/core/later) says of one thing: ``until`` when it is
 // away, otherwise the ``choices`` to set it aside; ``over`` when its week is over. Anything that
@@ -57,7 +62,7 @@ export function arrange(lists, now) {
   const aside = [];
   for (const { source, items, later } of lists) {
     for (const item of items || []) {
-      const entry = { key: `${source.id}:${source.key(item)}`, source, item, at: source.at(item), state: stateOf(source.news ? source.news(item) : item) };
+      const entry = { key: `${source.id}:${source.key(item)}`, source, item, at: source.at(item), state: newsState(source, item) };
       if (source.waits && !source.waits(item, now)) {
         running.push(entry);
         continue;
