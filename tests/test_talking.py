@@ -379,3 +379,17 @@ def test_who_only_reads_along_writes_with_a_right_of_its_own(core: Core, admin: 
         service.ask(reader, talk.id, {"person": "admin"})
     core.permissions.grant(reader, by=admin, bootstrap=True, pattern=WRITE)
     assert service.post(reader, talk.id, "me too").text == "me too"
+
+
+def test_a_key_for_managing_members_still_finds_inviting(core: Core, admin: Principal) -> None:  # noqa: F811
+    from mvd.core.mcp import tools_of, visible
+
+    a, _ = _someone(core, admin, "agent-a", (MANAGE,))
+
+    def finds(*only: str) -> bool:
+        who = replace(a, restriction=Restriction(only))
+        return "hub_invite" in {t.name for t in visible(core, who, tools_of(core))}
+
+    assert finds(MANAGE)
+    assert finds(INVITE)
+    assert not finds(READ)

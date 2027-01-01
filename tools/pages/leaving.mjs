@@ -175,6 +175,13 @@ try {
   // Sent: a page that goes on by itself, or a link after it, asks nothing.
   await page.locator(".mvd-conv-reply button[type=submit]").click();
   await page.locator("main li").filter({ hasText: "Half an answer" }).first().waitFor();
+
+  // What keeps somebody in the conversation is said as it is.
+  await page.unroute("**/api/communication/conversations/*/members/me");
+  await page.route("**/api/communication/conversations/*/members/me", (route) => route.fulfill({ status: 400, json: { detail: "first answer the task or the request that waits for you here" } }), { times: 1 });
+  await out.click();
+  if (await out.getAttribute("data-sure")) await out.click();
+  await page.locator("#conv-status").filter({ hasText: "Something still waits for you here" }).waitFor();
   await page.locator('.ds-domains a[data-page="reception"]').first().click();
   await heading("Reception");
   assert.equal(await question.count(), 0);

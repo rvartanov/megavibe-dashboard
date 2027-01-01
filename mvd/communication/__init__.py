@@ -1469,6 +1469,7 @@ def tools(core: Core) -> list[Tool]:
             " its whole history.",
             invite,
             action=INVITE,
+            also=(MANAGE,),  # a key limited to managing members invites with that
             read_only=False,
             schema=schema(
                 {"conversation": text, "participant": text}, ["conversation", "participant"]

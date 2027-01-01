@@ -14,6 +14,7 @@ import { bindVoice } from "/static/voice.js";
 import { inPlace, keepRows, updateRows, whenHere } from "/static/thread_rows.js";
 import { addPanel, bindAddPanels } from "/static/add_panel.js";
 import { typeAgain } from "/static/leave.js";
+import { refusalReason } from "/static/refusals.js";
 
 const API = "/api/communication";
 const CONVERSATION_ID = /^cv_[0-9a-f]{16}$/;
@@ -297,7 +298,9 @@ async function showConversation(ctx, id, again = false) {
       location.hash = "#/conversations";
     } catch (error) {
       if (error.signin) return ctx.signin();
-      status(errorText(ctx, error));
+      // There is nothing to correct here: the server says what to do first.
+      const why = error.status === 400 && typeof error.detail === "string";
+      status(why ? refusalReason(ctx, error.detail) : errorText(ctx, error));
     }
   });
   for (const button of main.querySelectorAll("[data-quiet]")) {
