@@ -263,6 +263,34 @@ def test_units(
     assert host.units(settings, NOW, None).status == status
 
 
+RESTARTING = (
+    "web.service loaded activating auto-restart Web page\n"
+    "feed.service loaded activating auto-restart-queued Feed\n"
+)
+
+
+def test_a_service_that_keeps_restarting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """systemd does not call it failed when it waits long enough between two tries."""
+    monkeypatch.setattr(host, "_systemctl", systemctl(RESTARTING))
+    got = host.units({"ignore": ["feed.service"]}, NOW, None)
+    assert (got.status, got.metrics["restarting"]) == ("degraded", 1.0)
+    assert got.summary_en == "Keeps restarting: web.service"
+    assert host.units({"ignore": ["web.service", "feed.service"]}, NOW, None).status == "healthy"
+
+    monkeypatch.setattr(host, "_systemctl", systemctl(FAILED_LINE + RESTARTING))
+    both = host.units({}, NOW, None)
+    assert both.metrics == {"down": 0.0, "failed": 1.0, "restarting": 2.0}
+    assert both.summary_en == (
+        "Failed: backup.service; keeps restarting: web.service, feed.service"
+    )
+
+    # A required one is named once, as not running.
+    monkeypatch.setattr(host, "_systemctl", systemctl(RESTARTING, "activating\n"))
+    needed = host.units({"require": ["web.service"]}, NOW, None)
+    assert (needed.status, needed.summary_en) == ("failed", "Not running: web.service")
+    assert needed.metrics == {"down": 1.0, "failed": 0.0, "restarting": 0.0}
+
+
 def test_reboot(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     flag = tmp_path / "reboot-required"
     monkeypatch.setattr(host, "REBOOT_REQUIRED", flag)

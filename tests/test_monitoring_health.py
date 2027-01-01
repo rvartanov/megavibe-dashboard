@@ -33,6 +33,7 @@ def ask(
         ("ok", 200, Status.HEALTHY),
         ("WARN", 200, Status.DEGRADED),
         ("warning", 200, Status.DEGRADED),
+        ("degraded", 200, Status.DEGRADED),
         ("fail", 503, Status.FAILED),
         ("down", 200, Status.FAILED),
         ("pass", 503, Status.FAILED),  # the code still has to be the expected one

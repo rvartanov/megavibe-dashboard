@@ -141,7 +141,7 @@ Settings per type (`site` refuses a setting it does not know):
 | `push` | none. Reported with `mvd monitoring record` or `monitoring.observation.record`. |
 | `disk` | `path` (`/`), `warn_percent` (80), `fail_percent` (90), `mount` (false; true: failed when nothing is mounted there). Counts space and inodes. |
 | `memory` | `warn_percent` (90), `fail_percent` (97) of the memory in use. |
-| `units` | `require` (systemd units that must run, else failed), `ignore`. Any other failed unit is degraded. |
+| `units` | `require` (systemd units that must run, else failed), `ignore`. Any other unit that failed, or that keeps being started again, is degraded. |
 | `reboot` | none. Degraded when an update asked for a restart. Reads `/run/reboot-required`, which Debian and Ubuntu write only with `unattended-upgrades` or `update-notifier-common` installed; without them it is always healthy. It says how many days the restart waits. |
 | `snmp` | A router or switch near the machine; see [network devices](#network-devices-over-snmpv3). |
 
@@ -209,8 +209,8 @@ Our own apps answer `GET /health` without a sign-in in one shape, based on
   which of its parts matter.
 - `fail` is failed whatever the status code. Otherwise the code must be `expect_status`. An
   answer with another shape is `unknown`. `contains` still works next to it.
-- The other spellings are read too: `ok` and `up` for `pass`, `warning` for `warn`, `error` and
-  `down` for `fail`.
+- The other spellings are read too: `ok` and `up` for `pass`, `warning` and `degraded` for `warn`,
+  `error` and `down` for `fail`.
 - Everybody can read this answer. It names no hosts, addresses, versions, paths, people or error
   texts; choose fixed names and sentences. MVD treats the texts as untrusted: shortened, on one
   line, without control characters.
