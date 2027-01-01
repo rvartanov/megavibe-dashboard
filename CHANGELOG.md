@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Moving a secret or folder with "Move and keep them out" now also works for somebody whose access stops when unused here, and lasts until a later day there. MVD refused such a move.
+- Een geheim of map verplaatsen met "Verplaats en houd hen erbuiten" werkt nu ook voor iemand van wie de toegang hier stopt zonder gebruik, en daar tot een latere dag duurt. MVD weigerde zo'n verplaatsing.
 - When the name for a new connection is taken, MVD says which one is free. A removed agent keeps its name, also when it never did anything: the log and the policy of a machine can mention it (#428).
 - Is de naam voor een nieuwe koppeling bezet, dan zegt MVD welke nog vrij is. Een verwijderde agent houdt zijn naam, ook als hij nooit iets deed: het logboek en het beleid van een machine kunnen hem noemen (#428).
 - Groups that hold rights are gone; a role does this (ADR 0028 decisions 6 and 20). No page or command ever made one, and nobody's rights change. A database that still has one is refused and left exactly as it was: [how to take it out](docs/migration/groups.md). A task or drop box no longer takes `group:NAME`, and conversations of a group stay. Back up first: this changes the database (core.identity 15, core.permissions 14, tasks 4 and files 2).

@@ -270,6 +270,9 @@ The vault can be arranged by role ([ADR 0012](../adr/0012-vault-by-role.md)): `r
 - **Whoever reaches it keeps it.** A role, person or agent that reached the item through its
   old folder gets the same right, in the same mode, on this one item at the new place; a token that
   was limited to the old folder gets the item added to its limit. Never the whole new folder.
+  What ends by itself keeps its end, and what stops for not being used keeps that too. Who had both
+  kinds gets both: the one that use keeps for longest, and the one that lasts longest without use. Each in
+  the strictest mode that counted at the old place, since [an end never leaves something freer](../connect-ai.md).
 - **Whoever would get it is shown first.** Somebody with a right on the new folder would reach the
   item too. The plan lists them, and the move stops (409 `move_widens`) until `keep_out` gives them an
   exception for this item or `accept` names them by the plan's `id`. Accepting is giving a right, so the

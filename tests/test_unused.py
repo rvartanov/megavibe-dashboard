@@ -470,6 +470,59 @@ def test_a_move_tells_that_it_no_longer_stops_so_soon(
     assert _left(core, there.id) == 7
 
 
+@pytest.mark.parametrize("mode", list(Mode))
+@pytest.mark.parametrize("ends_here", [None, 60])
+def test_a_move_keeps_out_what_lasts_longer_unused(
+    core: Core, admin: Principal, agent: Principal, mode: Mode, ends_here: int | None
+) -> None:
+    """Use could keep it for longer here; without use it goes on for longer there."""
+
+    def day(after: int) -> str:
+        return (datetime.now(UTC) + timedelta(days=after)).isoformat()
+
+    may = core.permissions
+    may.grant(admin, by=admin, bootstrap=True, pattern=SECRET)
+    until = {} if ends_here is None else {"ends_at": day(ends_here)}
+    _right(core, admin, agent, 7, pattern=SECRET, scope="vault:demo", mode=mode, **until)
+    may.grant(agent, by=admin, pattern=SECRET, scope="vault:shared", mode=mode, ends_at=day(30))
+    with pytest.raises(moves.Widens):
+        _carry(core)
+    assert _carry(core, keep_out=True).changes == ()
+    [there] = [g for g in may.grants(agent) if g.scope == NEW]
+    assert (there.mode, _left(core, there.id)) == (mode, 7)
+
+
+def test_a_move_leaves_alone_what_lasted_as_long_before(
+    core: Core, admin: Principal, agent: Principal
+) -> None:
+    """Of two rights one goes on by use and the other until a day; that one holds there too."""
+    may = core.permissions
+    may.grant(admin, by=admin, bootstrap=True, pattern=SECRET)
+    _right(core, admin, agent, 7, pattern=SECRET, scope="vault:demo")
+    last = (datetime.now(UTC) + timedelta(days=30)).isoformat()
+    for place in ("vault:demo", "vault:shared"):
+        may.grant(agent, by=admin, pattern=SECRET, scope=place, ends_at=last)
+    done = _carry(core, keep_out=True)
+    assert (done.changes, done.kept_out) == ((), ())
+
+
+@pytest.mark.parametrize("mode", list(Mode))
+def test_a_move_keeps_both_what_use_keeps_and_what_lasts_without(
+    core: Core, admin: Principal, agent: Principal, mode: Mode
+) -> None:
+    """Who comes back after ten days still gets in, and who uses it goes on past the thirty."""
+    may = core.permissions
+    may.grant(admin, by=admin, bootstrap=True, pattern=SECRET)
+    _right(core, admin, agent, 7, pattern=SECRET, scope="vault:demo", mode=mode)
+    for place, days in (("vault:demo", 30), ("vault:shared", 40)):
+        last = (datetime.now(UTC) + timedelta(days=days)).isoformat()
+        may.grant(agent, by=admin, pattern=SECRET, scope=place, mode=mode, ends_at=last)
+    done = _carry(core, keep_out=True)
+    assert (done.changes, len(done.kept_out)) == ((), 1)
+    there = [g for g in may.grants(agent) if g.scope == NEW]
+    assert sorted((_left(core, g.id), g.mode) for g in there) == [(7, mode), (30, mode)]
+
+
 def test_what_goes_on_by_use_does_so_after_a_move(
     core: Core, admin: Principal, agent: Principal
 ) -> None:
