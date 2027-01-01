@@ -118,6 +118,12 @@ def test_a_case_ends_when_what_it_is_about_ends(run: Any) -> None:
     assert run("m.caseEnds({last: null})") is None
 
 
+def test_a_list_that_cannot_be_read_again_hides_nothing_past_its_time(run: Any) -> None:
+    items = "['2026-01-02T11:00:00Z', '2026-01-03T07:00:00Z'].map((until) => ({until, away: true}))"
+    assert run(f"m.keptLater({{items: {items}}}, {NOW}).items.map((i) => i.away)") == [False, True]
+    assert run(f"m.keptLater(null, {NOW})") is None
+
+
 def test_the_mark_of_an_item_is_one_the_server_takes(run: Any) -> None:
     marks = run("[{a: 1}, {a: 2}, {a: 'é😀'}, {a: 1}].map(m.stateOf)")
     assert all(re.fullmatch(r"[0-9a-f]{16}", mark) for mark in marks)

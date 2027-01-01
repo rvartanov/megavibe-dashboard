@@ -39,6 +39,11 @@ export function stateOf(item) {
 
 export const newsState = (source, item) => stateOf(source.news ? source.news(item) : item);
 
+// The list of what was set aside when it could not be read again: what is over by now is back.
+export const keptLater = (later, now) => later && {
+  ...later, items: later.items.map((m) => ({ ...m, away: m.away && Date.parse(m.until) > now })),
+};
+
 // What the person set aside (``later`` of /api/core/later) says of one thing: ``until`` when it is
 // away, otherwise the ``choices`` to set it aside; ``over`` when its week is over. Anything that
 // changed on it gives another ``state``, and then it waits again. What ends or is due before it

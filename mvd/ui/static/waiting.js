@@ -10,7 +10,7 @@ import { bindProposals, proposalRow } from "/static/proposals.js";
 import { REQUEST_ICONS, answering, bindRequests, loadRequest, outcomeText, requestCard, requestFromHash } from "/static/requests.js";
 import { CASE_ICONS, caseRow } from "/static/cases.js";
 import { TASK_ICONS, waitingTaskCard, waitingTasks } from "/static/tasks.js";
-import { arrange, caseEnds, caseNews, caseWaits, changes, drawnFrom, newsState } from "/static/waiting_model.js";
+import { arrange, caseEnds, caseNews, caseWaits, changes, drawnFrom, keptLater, newsState } from "/static/waiting_model.js";
 import { waitingWiki, waitingWikiCard } from "/static/wiki_proposals.js";
 
 const API = "/api/communication";
@@ -373,7 +373,7 @@ export function bindWaiting(ctx, root, lists, me, changed) {
     if (!box.isConnected) return;
     // A list that cannot be read now keeps what it showed.
     for (const { source, items } of now) if (items) last.set(source.id, items);
-    later = now[0]?.later || later;
+    later = now[0]?.later || keptLater(later, Date.now());
     const { waits, running, aside } = arrange(now.map((l) => ({ ...l, later, items: l.items || last.get(l.source.id) })), Date.now());
     const known = new Set([...shown.waits.keys(), ...shown.aside.keys()]);
     const first = box.dataset.drawn !== "1";
