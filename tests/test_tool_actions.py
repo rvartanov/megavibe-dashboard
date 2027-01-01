@@ -13,7 +13,7 @@ def _shown(allowed: list[str], **more: Any) -> bool:
     tool = Tool("x_add", "x", lambda who, args: None, **more)
     permissions = SimpleNamespace(allowed_actions=lambda who: allowed)
     core = SimpleNamespace(permissions=permissions)
-    return bool(visible(cast(Any, core), cast(Any, None), {"x_add": tool}))
+    return bool(visible(cast(Any, core), cast(Any, SimpleNamespace(chosen=None)), {"x_add": tool}))
 
 
 def test_any_of_its_actions_shows_it() -> None:

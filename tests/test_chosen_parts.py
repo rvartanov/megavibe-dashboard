@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import anyio
@@ -223,9 +224,10 @@ def test_an_instruction_of_a_person_stays_within_it(
     _, key, token = _agent(core)
     _choose(client, boss, key, "part:tasks")
     narrow = core.identities.lookup(token)[1]  # type: ignore[index]
-    domain = next(d for d in core.domains if d.instructions is not None)
     admin = _admin(core)
-    object.__setattr__(domain, "instructions", lambda _: lambda *_: Instruction(admin.id, "x#1"))
+    told = lambda _: lambda *_: Instruction(admin.id, "x#1")  # noqa: E731
+    domains = [replace(d, instructions=told) if d.instructions else d for d in core.domains]
+    monkeypatch.setattr(core, "domains", tuple(domains))
     acting = instructed(core, narrow, tools_of(core)["task_create"], {"mvd_instruction": "x#1"})
     assert isinstance(acting, Principal)
     assert acting.via
