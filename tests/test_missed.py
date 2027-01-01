@@ -313,17 +313,19 @@ def test_a_key_in_a_missed_message_is_a_case_without_the_key(world: World) -> No
     assert KEY not in str([e.target for e in world.core.audit.entries()])
 
 
-@pytest.mark.parametrize("why", ["muted", "stopped", "left", "off", "task", "not named"])
+@pytest.mark.parametrize(
+    "why", ["muted", "stopped", "left", "off", "task", "task of another", "not named"]
+)
 def test_what_is_not_missed(world: World, why: str) -> None:
     world.on()
     store = world.core.store
-    if why == "task":
+    if why.startswith("task"):
         world.chats.post(
             world.admin,
             world.chats.visible(world.admin, world.chat),
             "@agent-b do it",
             kind="task",
-            assignee=world.reader.id,
+            assignee=(world.reader if why == "task" else world.writer).id,
         )
     elif why == "not named":
         world.chats.post(world.writer, world.chats.visible(world.writer, world.chat), WORDS)

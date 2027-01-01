@@ -105,7 +105,7 @@ def _due(store: Store, now: datetime) -> list[dict[str, Any]]:
             # HOURS, in its order.
             " WHERE m.created_at <= CASE w.hours WHEN 4 THEN ? WHEN 24 THEN ? WHEN 72 THEN ? END"
             " AND EXISTS (SELECT 1 FROM json_each(m.mentions) n WHERE n.value = b.principal)"
-            " AND m.author <> b.principal AND m.assignee IS NOT b.principal"
+            " AND m.author <> b.principal AND m.kind <> 'task'"
             # A request waits for its answer on a list of its own.
             " AND NOT EXISTS (SELECT 1 FROM comm_request r WHERE r.message = m.id)"
             " AND NOT EXISTS (SELECT 1 FROM comm_missed d WHERE d.message = m.id"
