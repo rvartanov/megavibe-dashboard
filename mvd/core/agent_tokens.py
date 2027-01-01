@@ -66,7 +66,7 @@ def role_scope(name: str) -> str:
     return f"role:{scope_segment(name)}"
 
 
-def _pairwise(salt: bytes, value: str) -> str:
+def pairwise(salt: bytes, value: str) -> str:
     return b64u(hmac.new(salt, value.encode("utf-8"), hashlib.sha256).digest())
 
 
@@ -214,7 +214,7 @@ def _sign(
                 " VALUES (?, ?, ?, ?, ?)",
                 (jti, audience, credential, issuer, expires),
             )
-        entity = _pairwise(salt, who.id)
+        entity = pairwise(salt, who.id)
         claims: dict[str, Any] = {
             "iss": issuer,
             "aud": audience,
@@ -228,10 +228,10 @@ def _sign(
         if who.role is not None and who.assignment is not None:
             role = core.roles.role_by_name(who.role)
             subject = role.id if role is not None else who.role
-            claims["sub"] = _pairwise(salt, "role " + subject)
+            claims["sub"] = pairwise(salt, "role " + subject)
             claims["act"] = {"sub": entity, "name": who.name}
             claims["mvd_role"] = who.role
-            claims["mvd_assignment"] = _pairwise(salt, "assignment " + who.assignment)
+            claims["mvd_assignment"] = pairwise(salt, "assignment " + who.assignment)
             claims["name"] = f"{who.role} ({who.name})"
         kid, key = signing
         return sign_jwt(key, kid, claims, typ="at+jwt")
