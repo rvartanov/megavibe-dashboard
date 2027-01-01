@@ -592,10 +592,11 @@ class Conversations:
             # for anyone who is not a member, and never waits unseen.
             grouped = conversation.grouped
             now = dict(self._by_right(conversation.scope, grouped))
-            # The caller as it acts in this call.
+            # The caller as it acts in this call: a key limited to overseeing only reads along, also
+            # when whoever it is of takes part.
             mine = self._through(who, conversation.scope, grouped)
             if mine is not None:
-                now.setdefault(who.id, mine)
+                now[who.id] = mine
             members = tuple(
                 replace(m, by_group=m.oversees and now[m.principal] == GROUP)
                 for m in conversation.members

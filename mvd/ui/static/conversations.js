@@ -202,13 +202,15 @@ let open = null;
 async function showConversation(ctx, id, again = false) {
   const { main, t, json } = ctx;
   const before = beforeFromHash();
+  const reading = json(`${API}/conversations/${encodeURIComponent(id)}?limit=${PAGE}&before=${before || NEWEST}`);
   const [me, read, items, limits, quiet, group] = await Promise.all([
     json("/api/core/me"),
-    json(`${API}/conversations/${encodeURIComponent(id)}?limit=${PAGE}&before=${before || NEWEST}`),
+    reading,
     attentionItems(json),
     loadLimits(ctx),
     json(`${API}/muted`),
-    json(`${API}/conversations/${encodeURIComponent(id)}/group`),
+    // After it: reading puts who takes part by a right in the conversation, once.
+    reading.then(() => json(`${API}/conversations/${encodeURIComponent(id)}/group`)),
   ]);
   if (!onView(id)) return;
   const { conversation, messages } = read;

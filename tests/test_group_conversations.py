@@ -21,17 +21,25 @@ from test_communication import (  # noqa: F401 (fixtures)
     core,
 )
 
-from mvd.communication.conversations import GROUP, OVERSEE
+from mvd.communication.conversations import GROUP, OVERSEE, READ, WRITE
 from mvd.core.context import Core
-from mvd.core.identity import Kind, Principal
+from mvd.core.identity import Kind, Principal, Restriction
 from mvd.core.permissions import Grant, Mode
 
 OPS = "conversation:ops"
 ORIGIN = {"Origin": MVD}
 
 
-def _takes_part(core: Core, admin: Principal, who: Principal, scope: str = OPS) -> Grant:  # noqa: F811
-    return core.permissions.grant(who, by=admin, bootstrap=True, pattern=GROUP, scope=scope)
+def _takes_part(
+    core: Core,  # noqa: F811
+    admin: Principal,  # noqa: F811
+    who: Principal,
+    scope: str = OPS,
+    mode: Mode = Mode.FREE,
+) -> Grant:
+    return core.permissions.grant(
+        who, by=admin, bootstrap=True, pattern=GROUP, scope=scope, mode=mode
+    )
 
 
 def _read(client: TestClient, token: str, cid: str) -> Any:  # noqa: F811
@@ -214,3 +222,55 @@ def test_who_oversees_and_takes_part_starts_one_there(
     _takes_part(core, admin, a)
     talk = _start(client, a_token, space="ops", group=True)
     assert [m["name"] for m in talk["members"]] == ["agent-a"]
+
+
+def test_a_key_limited_to_overseeing_only_reads_along(
+    core: Core,  # noqa: F811
+    admin: Principal,  # noqa: F811
+    client: TestClient,  # noqa: F811
+) -> None:
+    """Also when the agent it is of takes part in the group with its other keys."""
+    a, a_token = _someone(core, admin, "agent-a", ())
+    b, b_token = _someone(core, admin, "agent-b", ())
+    _takes_part(core, admin, a)
+    _takes_part(core, admin, b)
+    core.permissions.grant(b, by=admin, bootstrap=True, pattern=OVERSEE, scope=OPS)
+    talk = _start(client, a_token, space="ops", group=True)
+    only = Restriction((OVERSEE, READ, WRITE))
+    small = core.identities.issue_token(b.id, "small", restriction=only)[1]
+    assert _read(client, small, talk["id"]).status_code == 200
+    messages = f"{API}/conversations/{talk['id']}/messages"
+    refused = client.post(messages, json={"text": "hello"}, headers=_auth(small))
+    assert refused.status_code == 403, refused.text
+    _post(client, b_token, talk["id"], "hello")
+
+
+def test_taking_part_by_a_right_that_reports_is_reported(
+    core: Core,  # noqa: F811
+    admin: Principal,  # noqa: F811
+    client: TestClient,  # noqa: F811
+) -> None:
+    a, a_token = _someone(core, admin, "agent-a", ())
+    b, b_token = _someone(core, admin, "agent-b", ())
+    _takes_part(core, admin, a)
+    talk = _start(client, a_token, space="ops", group=True)
+    _takes_part(core, admin, b, mode=Mode.REPORT)
+    for _ in range(2):
+        assert _read(client, b_token, talk["id"]).status_code == 200
+    with core.store.reading() as conn:
+        told = conn.execute("SELECT actor, action FROM report_entry").fetchall()
+    assert [tuple(r) for r in told] == [(b.actor, GROUP)]
+
+
+def test_who_would_read_it_can_be_asked_before_the_conversation_is_opened(
+    core: Core,  # noqa: F811
+    admin: Principal,  # noqa: F811
+    client: TestClient,  # noqa: F811
+) -> None:
+    a, a_token = _someone(core, admin, "agent-a", ())
+    b, b_token = _someone(core, admin, "person-b", (), kind=Kind.PERSON)
+    _takes_part(core, admin, a)
+    talk = _start(client, a_token, space="ops", group=True)
+    _takes_part(core, admin, b)
+    asked = client.get(f"{API}/conversations/{talk['id']}/group", headers=_auth(b_token))
+    assert (asked.status_code, asked.json()["may_mark"]) == (200, False)

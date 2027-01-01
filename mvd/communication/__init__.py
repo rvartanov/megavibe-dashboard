@@ -227,16 +227,23 @@ class Service:
         if not {OVERSEE, GROUP} & set(self._core.permissions.allowed_actions(who)):
             return
         for conversation_id, scope, right in self.store.to_join(who):
+            put_in = functools.partial(self.store.join, who, conversation_id)
             if right == GROUP:
+                detail = f"conversation={conversation_id}"
+                if self._core.permissions.mode(who, GROUP, scope) is Mode.REPORT:
+                    # Who has to sign in again is put in only after that.
+                    if not who.lapsed:
+                        self._core.perform(who, GROUP, put_in, scope=scope, detail=detail)
+                    continue
+                # Not as the risky action it is to give: opening a list asks for no new sign-in.
                 with self._core.store.atomic():
-                    self.store.join(who, conversation_id)
-                    target = f"{scope} conversation={conversation_id}"
-                    self._core.audit.append(who.actor, GROUP, target, "ok")
+                    put_in()
+                    self._core.audit.append(who.actor, GROUP, f"{scope} {detail}", "ok")
                 continue
             self._perform(
                 who,
                 OVERSEE,
-                functools.partial(self.store.join, who, conversation_id),
+                put_in,
                 scope=scope,
                 detail=f"conversation={conversation_id}",
             )
@@ -301,6 +308,7 @@ class Service:
 
     def readers(self, who: Principal, conversation_id: str) -> dict[str, Any]:
         """For who may mark it: who would read it through the group, with its whole history."""
+        self._join(who)
         conversation = self.store.visible(who, conversation_id)
         if conversation.private or not self._core.permissions.allowed(
             who, GIVES, conversation.scope
