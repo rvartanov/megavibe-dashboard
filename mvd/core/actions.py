@@ -60,12 +60,19 @@ class Action:
     # is on, but not the account of a machine. A right that asks first still asks first, and a key
     # that is limited to other actions stays limited. The domain checks who takes part.
     everyone: bool = False
+    # An action on things from outside MVD, given one thing at a time (ADR 0027 decision 9): only a
+    # right that names this action and a place counts, never a wildcard, a template or a right for
+    # everywhere. So a new thing is open to nobody, whatever they may do elsewhere. This is the
+    # action whose holders give that right, without having it themselves.
+    given_by: str = ""
 
     def __post_init__(self) -> None:
         if not ACTION_NAME.fullmatch(self.name):
             raise ValueError(f"action name must be domain.object.verb: {self.name!r}")
         if self.everyone and (self.risk is Risk.RISKY or self.person_decides):
             raise ValueError(f"not everybody can have {self.name!r}")
+        if self.given_by and self.everyone:
+            raise ValueError(f"{self.name!r} is for everybody or given by name")
 
     @property
     def domain(self) -> str:

@@ -2490,6 +2490,7 @@
   "refusal.machine_talks": "This is the account of a machine. It takes part in no conversation.",
   "refusal.machine_unused": "What belongs to a machine or to MVD itself never stops for not being used.",
   "refusal.name_for_machines": "a name that starts with machine. is only for a machine that MVD manages. Choose another name.",
+  "refusal.names_what": "this right is given for one thing by name: choose what it is for.",
   "refusal.no_briefing": "the role {name} has no instruction.",
   "refusal.no_key_to_renew": "this connection has no working key any more. Connect it again.",
   "refusal.no_name_left": "there is no free name left like {name}. Choose another.",

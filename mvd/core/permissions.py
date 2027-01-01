@@ -956,8 +956,7 @@ class Permissions:
         modes = [
             g.mode
             for g in self.grants(holder)
-            if _grant_covers(g, scope)
-            and any(_covers(p, registered.name, registered.risk) for p in self._patterns(g))
+            if _grant_covers(g, scope) and self.gives(g, registered)
         ]
         return strictest(modes) if modes else None
 
@@ -973,6 +972,8 @@ class Permissions:
             raise GrantError(f"pattern matches no action: {pattern}")
         if scope is not None and not self.scope_ok(scope):
             raise GrantError("invalid scope")
+        if scope is None and any(a.given_by and a.name == pattern for a in self._actions):
+            raise GrantError("this right names what it is for")
         if offer is not None:
             if scope is not None and scope.partition(":")[0] not in offer.places:
                 raise GrantError(f"this package has nothing on {scope}")
@@ -1032,11 +1033,7 @@ class Permissions:
         for grant in self.effective_grants(holder):
             if not (_scope_covers(grant.scope, scope) or _scope_covers(scope, grant.scope)):
                 continue
-            covered = {
-                a.name
-                for a in self._actions
-                if any(_covers(q, a.name, a.risk) for q in self._patterns(grant))
-            }
+            covered = {a.name for a in self._actions if self.gives(grant, a)}
             if touched & covered:
                 modes.append(grant.mode)
         return strictest(modes)
@@ -1219,9 +1216,17 @@ class Permissions:
                 registered = self._actions.get(pattern)
             except UnknownActionError:
                 return False
+            if registered.given_by:
+                giver = self._actions.get(registered.given_by)
+                if any(
+                    _grant_holds_within(grant, scope, excluded)
+                    and grant.mode is not Mode.APPROVE
+                    and self.gives(grant, giver)
+                    for grant in own
+                ):
+                    return True
             return any(
-                _grant_holds_within(grant, scope, excluded)
-                and any(_covers(p, registered.name, registered.risk) for p in self._patterns(grant))
+                _grant_holds_within(grant, scope, excluded) and self.gives(grant, registered)
                 for grant in own
             )
         return any(
@@ -1325,12 +1330,7 @@ class Permissions:
         those that cover it (a read is always ``free``), or None. The grants only; the limit
         of a token, a standing order or an instruction comes on top (:meth:`mode`)."""
         registered = self._actions.get(action)
-        modes = [
-            g.mode
-            for g in grants
-            if _grant_covers(g, scope)
-            and any(_covers(p, registered.name, registered.risk) for p in self._patterns(g))
-        ]
+        modes = [g.mode for g in grants if _grant_covers(g, scope) and self.gives(g, registered)]
         if not modes:
             return None
         return Mode.FREE if registered.risk is Risk.READ else strictest(modes)
@@ -1468,8 +1468,7 @@ class Permissions:
             _grant_covers(grant, s) or (_scope_covers(s, grant.scope) and s != grant.scope)
             for s in (limit.scope, *limit.also)
         ) and any(
-            any(_covers(p, a.name, a.risk) for p in self._patterns(grant))
-            and any(_covers(p, a.name, a.risk) for p in limit.patterns)
+            self.gives(grant, a) and any(_covers(p, a.name, a.risk) for p in limit.patterns)
             for a in self._actions
         )
 
@@ -1568,8 +1567,7 @@ class Permissions:
         if row is None or not row[0]:
             return False
         return any(
-            _grant_covers(grant, scope)
-            and any(_covers(p, registered.name, registered.risk) for p in self._patterns(grant))
+            _grant_covers(grant, scope) and self.gives(grant, registered)
             for grant in self.holder_grants(holder)
         )
 
@@ -1624,7 +1622,10 @@ class Permissions:
         return check
 
     def gives(self, grant: Grant | HolderGrant, action: Action) -> bool:
-        """Whether a grant is for this action, at whatever place."""
+        """Whether a grant is for this action, at whatever place. An action that is given one
+        thing at a time (``Action.given_by``) takes a right that names both it and the thing."""
+        if action.given_by:
+            return grant.scope is not None and action.name in self._patterns(grant)
         return any(_covers(p, action.name, action.risk) for p in self._patterns(grant))
 
     def patterns(self, grant: Grant | HolderGrant) -> tuple[str, ...]:
@@ -1648,14 +1649,13 @@ class Permissions:
             return [a for a in own if a in other]
         if not principal.active:
             return []
-        patterns = [p for g in self.effective_grants(principal) for p in self._patterns(g)]
+        grants = self.effective_grants(principal)
         limit = principal.restriction
         return [
             a.name
             for a in self._actions
             if (
-                (not given and _for_all(principal.name, a))
-                or any(_covers(p, a.name, a.risk) for p in patterns)
+                (not given and _for_all(principal.name, a)) or any(self.gives(g, a) for g in grants)
             )
             and (limit is None or any(_covers(p, a.name, a.risk) for p in limit.patterns))
         ]
