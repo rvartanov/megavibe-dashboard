@@ -1,6 +1,6 @@
 # ADR 0025: One list of what waits on a person, with questions that have options
 
-- Status: accepted and built, 23-12-2026
+- Status: accepted and built, 23-12-2026; decision 16 added 01-01-2027 (#52)
 - Builds on: [ADR 0019](0019-requests.md) (requests), [ADR 0014](0014-app-and-push.md) (push),
   [ADR 0009](0009-concierge-watches.md) (wake)
 - Nederlands: [0025-waiting-list.nl.md](0025-waiting-list.nl.md)
@@ -67,6 +67,18 @@ showed what waits when the page was opened, and did not change after that.
     looks whether one still stands (a case that is open and has no note since the signal, a message
     that is unread, an answer that was not fetched). A case waits five minutes first, except
     severity 1. This changes ADR 0009: a cleared case no longer wakes who watches.
+
+### D. Setting something aside
+
+16. **A person can set one thing aside, until tomorrow or for a week.** It comes back by itself at
+    08:00 in the server's time zone, or at once when anything about it changes. It leaves the
+    list and the number in the menu and stands under "Set aside", where it can be handled or
+    brought back. A week after the first time it can not be set aside again, and what ends or is
+    due before it would come back has no such choice. It is for oneself: nothing changes in the
+    thing itself, nobody is told and it needs no right. MVD keeps the key of the thing and a
+    digest that tells whether it changed, never its text.
+    `GET` and `POST /api/core/later` and `POST /api/core/later/back` take a person in their own
+    browser session only; an agent keeps track of its own work.
 
 ## Not chosen
 

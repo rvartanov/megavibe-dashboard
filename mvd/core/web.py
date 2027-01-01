@@ -2239,6 +2239,9 @@ def router(core: Core) -> APIRouter:
 
     web_push.routes(api, core)
     web_devices.routes(api, core)
+    from mvd.core import web_later  # imports this module; only at router time
+
+    web_later.routes(api, core)
     from mvd.core import web_mail  # imports this module; only at router time
 
     web_mail.routes(api, core)

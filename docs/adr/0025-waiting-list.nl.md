@@ -1,6 +1,6 @@
 # ADR 0025: Eén lijst van wat op iemand wacht, met vragen die keuzes hebben
 
-- Status: aanvaard en gebouwd, 23-12-2026
+- Status: aanvaard en gebouwd, 23-12-2026; besluit 16 toegevoegd 01-01-2027 (#52)
 - Bouwt op: [ADR 0019](0019-requests.nl.md) (verzoeken), [ADR 0014](0014-app-and-push.nl.md)
   (push), [ADR 0009](0009-concierge-watches.nl.md) (wekken)
 - English: [0025-waiting-list.md](0025-waiting-list.md)
@@ -68,6 +68,18 @@ Receptie liet zien wat er wachtte toen de pagina openging, en veranderde daarna 
     aanroep kijkt MVD of er nog één geldt (een zaak die open is en sinds het signaal geen notitie
     kreeg, een ongelezen bericht, een antwoord dat niet is opgehaald). Een zaak wacht eerst vijf
     minuten, behalve bij ernst 1. Dit wijzigt ADR 0009: een opgeloste zaak wekt de kijkers niet meer.
+
+### D. Iets opzij zetten
+
+16. **Een persoon kan één ding opzij zetten, tot morgen of een week.** Het komt vanzelf terug om
+    08:00 in de tijdzone van de server, of meteen als er iets aan verandert. Het gaat uit de
+    lijst en uit het getal in het menu en staat onder "Opzij gezet", waar het af te handelen of
+    terug te zetten is. Een week na de eerste keer kan het niet nog eens opzij, en bij iets dat
+    eindigt of af moet zijn voordat het terug zou komen staat de keuze er niet. Het is voor
+    jezelf: aan het ding zelf verandert niets, niemand krijgt bericht en er is geen recht voor
+    nodig. MVD bewaart de sleutel van het ding en een controlegetal dat zegt of het veranderde,
+    nooit de tekst. `GET` en `POST /api/core/later` en `POST /api/core/later/back` nemen
+    alleen een persoon in de eigen browsersessie aan; een agent houdt zijn eigen werk bij.
 
 ## Niet gekozen
 

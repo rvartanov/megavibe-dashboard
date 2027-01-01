@@ -1,6 +1,9 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+
+- MVD keeps what a person set aside for later: `GET` and `POST /api/core/later` and `POST /api/core/later/back`, only for that person in their own browser session. Adds one table (#52).
+- MVD onthoudt wat iemand opzij zette voor later: `GET` en `POST /api/core/later` en `POST /api/core/later/back`, alleen voor die persoon in de eigen browsersessie. Voegt één tabel toe (#52).
 - Monitoring names a service that keeps being started again. systemd does not call it failed when it waits between two tries, so the check on services showed nothing wrong. One restart gives no notice. It needs the new `mvd-agent` on the machine (#54).
 - De bewaking noemt een dienst die steeds opnieuw wordt gestart. systemd noemt die niet mislukt als hij tussen twee pogingen wacht, dus de controle op diensten zag niets. Eén herstart geeft geen melding. De nieuwe `mvd-agent` op de machine is nodig (#54).
 - An app that calls itself `degraded` in its health answer now shows as a warning; MVD could not read that word.

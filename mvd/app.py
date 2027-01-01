@@ -59,6 +59,7 @@ from mvd.core import (
     heartbeat,
     identity,
     language,
+    later,
     mail,
     oauth,
     oidc,
@@ -233,6 +234,7 @@ def database_schemas(domains: Sequence[Domain] = DOMAINS) -> list[Schema]:
         core_settings.SCHEMA,
         heartbeat.SCHEMA,
         files.SCHEMA,
+        later.SCHEMA,
     ]
     for domain in domains:
         schemas.extend(domain.schemas)
@@ -392,6 +394,7 @@ def build_core(
         signouts=SignOuts(store, identities, perms, provider, trail),
         wakes=wake.Wakes(store, provider.keys.derived),
         standing=standing,
+        later=later.Later(store, server_settings),
         push=push.Push(
             store,
             identities,
