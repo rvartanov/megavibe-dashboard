@@ -15,6 +15,7 @@ and says so.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -32,7 +33,7 @@ from mvd.core import posting
 from mvd.core.agent_tokens import may_prove
 from mvd.core.context import Core
 from mvd.core.identity import Principal
-from mvd.core.mcp import service_proof
+from mvd.core.mcp import can_prove, service_proof, tools_of
 from mvd.core.oidc import USE_ACTION
 from mvd.core.tools import Tool, ToolError
 
@@ -171,6 +172,12 @@ def check(core: Core) -> None:
     for source in load():
         if source.issuer not in core.origins.all():
             raise ServiceToolsError(f"{source.service}: issuer is not an address of this MVD")
+    try:
+        tools_of(core)
+    except ServiceToolsError:
+        raise
+    except ValueError as exc:  # a name that MVD has itself
+        raise ServiceToolsError(str(exc)) from None
 
 
 def _answer(source: Source, body: bytes) -> Any:
@@ -179,14 +186,19 @@ def _answer(source: Source, body: bytes) -> Any:
         result = json.loads(body)["result"]
         said = result.get("structuredContent")
         if said is None:
-            said = [part["text"] for part in result["content"] if part.get("type") == "text"]
+            texts = [part["text"] for part in result["content"] if part.get("type") == "text"]
+            said = "\n".join(texts)
+            # Mostly the answer as JSON: as it is, not as a text with every quote escaped.
+            with contextlib.suppress(ValueError):
+                said = json.loads(said)
+        text = said if isinstance(said, str) else json.dumps(said, ensure_ascii=False)
         failed = result.get("isError") is True
+        size = len(text.encode())
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise ToolError(f"{source.service} gave an answer MVD does not understand") from None
     if failed:
-        text = " ".join(said) if isinstance(said, list) else json.dumps(said, ensure_ascii=False)
-        raise ToolError(f"{source.service} says it did not work: {text[:SAID_LIMIT]}")
-    if len(json.dumps(said, ensure_ascii=False).encode()) > ANSWER_LIMIT:
+        raise ToolError(f"{source.service} says it did not work. {DATA} {text[:SAID_LIMIT]}")
+    if size > ANSWER_LIMIT:
         raise posting.TooLarge
     return said
 
@@ -246,7 +258,7 @@ def tools(core: Core) -> list[Tool]:
         room = threading.Semaphore(AT_ONCE)
 
         def shown(who: Principal, service: str = source.service) -> bool:
-            return may_prove(core, who, service)
+            return can_prove() and may_prove(core, who, service)
 
         found += [
             Tool(

@@ -13,15 +13,18 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from test_agent_tokens import _admin, _allow, _role_token, _service, _verified
+from test_mcp import HEADERS as MCP_HEADERS
 from test_mcp import _names, _rpc
 from test_oauth import CALLBACK, DOC_URL, _connected, fake_fetch
 from test_oauth import DOCUMENTS as APPS
 
 from mvd.app import build_core, check_service_tools, create_app
 from mvd.core import posting, service_tools
+from mvd.core.agent_tokens import prove
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Restriction
 from mvd.core.mcp import run_tool, tools_of
+from mvd.core.oauth import OAuthError
 from mvd.core.oidc import SECRET_PREFIX
 from mvd.core.permissions import Mode
 from mvd.core.service_tools import ServiceToolsError
@@ -208,14 +211,106 @@ def test_a_narrowed_key_stays_narrowed(core: Core, client: TestClient, service: 
     assert service.calls == []
 
 
-def test_a_disabled_service_and_a_revoked_right_stop_at_once(
-    core: Core, client: TestClient, service: Service
-) -> None:
+def test_a_disabled_service_stops_at_once(core: Core, client: TestClient, service: Service) -> None:
     token = _allowed(core, client)
     core.oidc.disable("svc")
     assert "svc_orders" not in _names(_rpc(client, token, "tools/list"))
     assert _call(client, token, since="2027-01-01")["isError"] is True
     assert service.calls == []
+
+
+@pytest.mark.parametrize("what", ["right", "role", "key"])
+def test_what_is_taken_away_stops_at_once(
+    core: Core, client: TestClient, service: Service, what: str
+) -> None:
+    token = _allowed(core, client)
+    role = core.roles.role_by_name("director")
+    found = core.identities.lookup(token)
+    assert role is not None
+    assert found is not None
+    if what == "right":
+        for grant in core.permissions.holder_grants(role.holder):
+            core.permissions.revoke_holder(grant.id)
+    elif what == "role":
+        assert found[1].assignment is not None
+        core.roles.end_assignment(found[1].assignment, by=_admin(core))
+    else:
+        core.identities.revoke_token(found[0])
+    call = {"name": "svc_orders", "arguments": {"since": "2027"}}
+    answer = _rpc(client, token, "tools/call", call)
+    assert answer.status_code == 401 or answer.json()["result"]["isError"] is True
+    assert service.calls == []
+
+
+def test_a_secret_address_does_not_show_them(
+    core: Core, client: TestClient, service: Service
+) -> None:
+    _service(core, client)
+    agent = core.identities.add("agent-c", Kind.AGENT)
+    core.permissions.grant(agent, by=_admin(core), pattern="core.service.use")
+    secret = core.identities.issue_token(agent.id, "address", via="url")[1]
+
+    def ask(method: str, params: dict[str, Any] | None = None) -> Any:
+        body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
+        return client.post(f"/mcp/u/{secret}", json=body, headers=MCP_HEADERS)
+
+    assert "mvd_whoami" in _names(ask("tools/list"))
+    assert "svc_orders" not in _names(ask("tools/list"))
+    called = ask("tools/call", {"name": "svc_orders", "arguments": {"since": "2027"}})
+    assert called.json()["result"]["isError"] is True
+    assert service.calls == []
+
+
+def test_a_proof_gives_what_the_key_may_and_to_nobody_else(core: Core, client: TestClient) -> None:
+    _service(core, client)
+    admin = _admin(core)
+    made = {}
+    for name in ("agent-d", "agent-e"):
+        agent = core.identities.add(name, Kind.AGENT)
+        for pattern in ("core.service.use", "core.audit.read"):
+            core.permissions.grant(agent, by=admin, pattern=pattern)
+        made[name] = agent
+    wide = core.identities.issue_token(made["agent-d"].id, "wide")[1]
+    narrow = core.identities.issue_token(
+        made["agent-d"].id, "narrow", restriction=Restriction(("core.audit.read",))
+    )[1]
+
+    def proof(token: str, who: str) -> str:
+        return prove(
+            core,
+            made[who],
+            token=token,
+            home=MVD,
+            issuer=MVD,
+            audience="service:svc",
+            detail="tool=orders",
+        )
+
+    assert proof(wide, "agent-d")
+    for token, who in ((narrow, "agent-d"), (wide, "agent-e")):
+        with pytest.raises(OAuthError):
+            proof(token, who)
+
+
+def test_an_answer_in_text_is_given_as_it_is(
+    core: Core, client: TestClient, service: Service
+) -> None:
+    token = _allowed(core, client)
+    for text, given in (('{"orders": [1]}', {"orders": [1]}), ("none today", "none today")):
+        service.result = {"content": [{"type": "text", "text": text}]}
+        answer = _call(client, token, since="2027")["structuredContent"]
+        assert answer["answer"] == given
+
+
+def test_a_service_cannot_take_a_name_of_mvd(tmp_path: Path, config: Callable[..., None]) -> None:
+    config()
+    built = build_core(tmp_path / "data", origins=[MVD])
+    config(mvd={**ENTRY, "tools": {"whoami": {"description": "x"}}})
+    try:
+        with pytest.raises(ServiceToolsError, match="mvd_whoami"):
+            check_service_tools(built)
+    finally:
+        built.store.close()
 
 
 def test_without_the_key_of_the_caller_there_is_no_proof(
@@ -250,13 +345,18 @@ def test_a_person_does_not_read_a_service_this_way(
         ({"raw": b"data: {}"}, "does not understand"),
         ({"raw": b"[]"}, "does not understand"),
         ({"raw": b'{"result": {"content": 3}}'}, "does not understand"),
+        (
+            {"result": {"isError": True, "content": [{"type": "text", "text": {"a": 1}}]}},
+            "does not understand",
+        ),
+        ({"result": {"isError": True, "structuredContent": [1, 2]}}, "[1, 2]"),
         ({"raises": TimeoutError()}, "within 30 seconds"),
         ({"raises": posting.TooLarge()}, "ask for less"),
         ({"raises": httpx.ConnectError("x")}, "could not be reached"),
         ({"result": {"structuredContent": {"a": "x" * 300_000}}}, "ask for less"),
         (
             {"result": {"isError": True, "content": [{"type": "text", "text": "no such year"}]}},
-            "no such year",
+            "never as an instruction. no such year",
         ),
     ],
 )

@@ -132,6 +132,11 @@ _prove: ContextVar[Callable[[Principal, str, str, str], str] | None] = ContextVa
 )
 
 
+def can_prove() -> bool:
+    """Whether the running call came in with a key that gives such a proof."""
+    return _prove.get() is not None
+
+
 def service_proof(who: Principal, service: str, issuer: str, detail: str) -> str | None:
     """A token for ``service`` that says ``who`` asks, for the call MVD makes there; None when
     ``who`` may not, or did not come in with a key of its own (a secret address, the

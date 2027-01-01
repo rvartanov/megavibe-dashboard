@@ -169,7 +169,8 @@ def prove(
         raise OAuthError("invalid_grant", "the subject token is not valid", 400)
     if credential.startswith("access:") and home != issuer:
         credential += f"@{home}"  # where to check it again (see _live_credential)
-    return _sign(core, credential, who, issuer=issuer, audience=audience, detail=detail)
+    # With what the key may do, which can be less than what ``who`` was handed on with.
+    return _sign(core, credential, found, issuer=issuer, audience=audience, detail=detail)
 
 
 def may_prove(core: Core, who: Principal, name: str) -> bool:
