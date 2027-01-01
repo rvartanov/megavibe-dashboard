@@ -1,7 +1,6 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
-
 - Monitoring names a service that keeps being started again. systemd does not call it failed when it waits between two tries, so the check on services showed nothing wrong. One restart gives no notice. It needs the new `mvd-agent` on the machine (#54).
 - De bewaking noemt een dienst die steeds opnieuw wordt gestart. systemd noemt die niet mislukt als hij tussen twee pogingen wacht, dus de controle op diensten zag niets. Eén herstart geeft geen melding. De nieuwe `mvd-agent` op de machine is nodig (#54).
 - An app that calls itself `degraded` in its health answer now shows as a warning; MVD could not read that word.
