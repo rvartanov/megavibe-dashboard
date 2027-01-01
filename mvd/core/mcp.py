@@ -51,6 +51,7 @@ from starlette.types import Receive, Scope, Send
 from mvd import __version__
 from mvd.core.approvals import ApprovalRequired, RequestContext, request_digest, serving
 from mvd.core.identity import Kind, Principal
+from mvd.core.oauth import OAuthError
 from mvd.core.proposals import ProposalFiled
 from mvd.core.tools import Picture, Tool, ToolError
 
@@ -124,6 +125,26 @@ _caller: ContextVar[Principal | None] = ContextVar("mvd_mcp_caller", default=Non
 # Checks again that the credential of the running call still signs in as its caller (a
 # long tool such as ``hub_wait`` asks it on every look; an expired or revoked token ends it).
 _still_valid: ContextVar[Callable[[], bool] | None] = ContextVar("mvd_mcp_still", default=None)
+# Gives a short proof for one service in the name of the caller of the running call, made with
+# the key it came in with. Nothing else of that key reaches a tool.
+_prove: ContextVar[Callable[[Principal, str, str, str], str] | None] = ContextVar(
+    "mvd_mcp_prove", default=None
+)
+
+
+def service_proof(who: Principal, service: str, issuer: str, detail: str) -> str | None:
+    """A token for ``service`` that says ``who`` asks, for the call MVD makes there; None when
+    ``who`` may not, or did not come in with a key of its own (a secret address, the
+    Concierge). ``detail`` is for the audit log."""
+    make = _prove.get()
+    if make is None:
+        return None
+    try:
+        # Never an approval or a proposal: those would keep what was asked of the service.
+        with serving(None):
+            return make(who, service, issuer, detail)
+    except OAuthError:
+        return None
 
 
 def credential_still_valid() -> bool:
@@ -422,6 +443,7 @@ class McpServer:
         secret = scope.get("path_params", {}).get("secret")
         who = None
         again: Callable[[], Principal | None] | None = None
+        prove: Callable[[Principal, str, str, str], str] | None = None
         if isinstance(secret, str):
             # A secret URL (decision 9c) is the only credential on that address.
             if not header:
@@ -433,12 +455,25 @@ class McpServer:
             header = header or "secret-url"
         elif kind.lower() == "bearer" and token.strip():
             presented = token.strip()
+            from mvd.core.agent_tokens import prove as proof
+            from mvd.core.web_oauth import issuer_of
+
+            issuer = issuer_of(self._core, request)
+
+            def prove(who: Principal, service: str, at: str, detail: str) -> str:
+                return proof(
+                    self._core,
+                    who,
+                    token=presented,
+                    home=issuer,
+                    issuer=at,
+                    audience=f"service:{service}",
+                    detail=detail,
+                )
+
             # An OAuth access token works only here, at the MCP server it was issued for.
             if self._core.oauth.is_access_token(presented):
-                from mvd.core.web_oauth import issuer_of
-
                 # Its audience: only the MCP server address the grant was made for.
-                issuer = issuer_of(self._core, request)
 
                 def again() -> Principal | None:
                     return self._core.oauth.authenticate(presented, issuer=issuer)
@@ -487,8 +522,10 @@ class McpServer:
 
         reset = _caller.set(who)
         reset_check = _still_valid.set(still_valid)
+        reset_prove = _prove.set(prove)
         try:
             await self._asgi(scope, receive, send)
         finally:
+            _prove.reset(reset_prove)
             _still_valid.reset(reset_check)
             _caller.reset(reset)

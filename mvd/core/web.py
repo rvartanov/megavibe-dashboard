@@ -41,7 +41,7 @@ from fastapi import (
 )
 from pydantic import BaseModel, Field, ValidationError
 
-from mvd.core import files, given, i18n, mail, own_rights, public, search
+from mvd.core import files, given, i18n, mail, own_rights, public, search, service_tools
 from mvd.core.actions import Action, Risk
 from mvd.core.approvals import Approval, ApprovalError, ApprovalRequired, current
 from mvd.core.context import Core, Forbidden, SignInAgain
@@ -2619,6 +2619,7 @@ def tools(core: Core) -> list[Tool]:
                 "additionalProperties": False,
             },
         ),
+        *service_tools.tools(core),
     ]
 
 

@@ -902,6 +902,7 @@
   "cli.serve.bad_hub_compat": "The hub compatibility address {address} is not HOST:PORT.",
   "cli.serve.bad_origin": "Not a public https address: {origin}",
   "cli.serve.bad_public_listen": "A public entrance needs both --public-origin URL and --public-listen HOST:PORT.",
+  "cli.serve.bad_service_tools": "MVD_SERVICE_TOOLS: {reason}",
   "cli.serve.bad_vault_compat": "The compatibility address {address} is not 127.0.0.1:PORT.",
   "cli.serve.bad_vault_compat_gateway": "The gateway options are not usable: {reason}.",
   "cli.serve.gateway.bad_host": "a gateway host is an explicit lower-case DNS name with a port, such as vault.example.test:8473",
