@@ -146,6 +146,8 @@ class Case:
     # When someone last wrote on it what they do about it, and who.
     noted_at: str | None = None
     noted_by: str | None = None
+    # When what it is about ends (a certificate, a token), by its newest signal.
+    ends_at: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -163,6 +165,7 @@ class Case:
             "incident": self.incident,
             "noted_at": self.noted_at,
             "noted_by": self.noted_by,
+            "ends_at": self.ends_at,
         }
 
 
@@ -595,7 +598,9 @@ class Cases:
                 " AND source = 'note' ORDER BY seq DESC LIMIT 1",
                 (case_id,),
             ).fetchone()
-        incident = json.loads(signal[0]).get("data", {}).get("incident") if signal else None
+        facts = json.loads(signal[0]).get("data", {}) if signal else {}
+        incident = facts.get("incident")
+        ends_at = facts.get("ends_at") or facts.get("not_after")
         return Case(
             id=str(row[0]),
             kind=str(row[1]),
@@ -609,6 +614,7 @@ class Cases:
             incident=incident if row[1] == INCIDENT and type(incident) is int else None,
             noted_at=str(noted[0]) if noted else None,
             noted_by=str(noted[1]) if noted else None,
+            ends_at=ends_at if isinstance(ends_at, str) else None,
         )
 
     def needs_somebody(self, case_id: str, now: datetime) -> bool | None:

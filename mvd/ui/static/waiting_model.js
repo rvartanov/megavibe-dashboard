@@ -20,9 +20,6 @@ export function caseNews(c) {
   return { ...without(c, ["updated_at", "entries"]), last };
 }
 
-// When what the case is about ends, for a certificate or a key that runs out.
-export const caseEnds = (c) => c.last?.data?.ends_at || c.last?.data?.not_after || null;
-
 // A short mark that differs when anything about an item does (cyrb53; no secret is in play).
 export function stateOf(item) {
   let a = 0xdeadbeef;

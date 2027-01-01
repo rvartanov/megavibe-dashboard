@@ -10,7 +10,7 @@ import { bindProposals, proposalRow } from "/static/proposals.js";
 import { REQUEST_ICONS, answering, bindRequests, loadRequest, outcomeText, requestCard, requestFromHash } from "/static/requests.js";
 import { CASE_ICONS, caseRow } from "/static/cases.js";
 import { TASK_ICONS, waitingTaskCard, waitingTasks } from "/static/tasks.js";
-import { arrange, caseEnds, caseNews, caseWaits, changes, drawnFrom, keptLater, newsState } from "/static/waiting_model.js";
+import { arrange, caseNews, caseWaits, changes, drawnFrom, keptLater, newsState } from "/static/waiting_model.js";
 import { waitingWiki, waitingWikiCard } from "/static/wiki_proposals.js";
 
 const API = "/api/communication";
@@ -132,7 +132,7 @@ const SOURCES = [
     load: async (json) => (await json("/api/concierge/cases")).cases,
     key: (c) => c.id,
     at: (c) => c.opened_at,
-    ends: caseEnds,
+    ends: (c) => c.ends_at,
     news: caseNews,
     waits: caseWaits,
     card: (ctx, c, me) => `${caseRow(ctx, c, { closable: false, taskable: me.actions.includes("tasks.task.create"), tag: "div" })}

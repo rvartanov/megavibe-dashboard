@@ -300,6 +300,31 @@ def test_a_title_has_the_display_name_of_an_agent(world: tuple[Core, TestClient]
     ]
 
 
+@pytest.mark.parametrize(
+    ("event", "about", "field"),
+    [
+        ("core.token.ending", {"agent": "agent-a"}, "ends_at"),
+        (
+            "system.certificate.expiring",
+            {"machine": "srv-a", "host": "a.example.test"},
+            "not_after",
+        ),
+    ],
+)
+def test_a_case_says_when_what_it_is_about_ends_also_after_a_note(
+    world: tuple[Core, TestClient], event: str, about: dict[str, str], field: str
+) -> None:
+    core, client = world
+    headers = watcher(core)
+    ends = "2026-02-01T00:00:00+00:00"
+    core.events.publish(event, "operator:cli", {**about, field: ends, "days": 3})
+    (case,) = client.get(CASES, headers=headers).json()["cases"]
+    assert case["ends_at"] == ends
+    noted = client.post(f"{CASES}/{case['id']}/notes", json={"note": "On it"}, headers=headers)
+    assert noted.status_code == 201, noted.text
+    assert client.get(CASES, headers=headers).json()["cases"][0]["ends_at"] == ends
+
+
 # -- what was missed (the process stopped, the database was busy) -------------------------
 
 

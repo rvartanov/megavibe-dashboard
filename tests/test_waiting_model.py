@@ -110,14 +110,6 @@ def test_days_that_count_down_are_no_news_of_a_case(run: Any) -> None:
     assert was != news("{seq: 1, at: 'a', key: 'k', data: {host: 'h'}}", "noted_at: 'b',")
 
 
-def test_a_case_ends_when_what_it_is_about_ends(run: Any) -> None:
-    said = (
-        "[{ends_at: 'a'}, {not_after: 'b'}, {host: 'h'}].map((data) => m.caseEnds({last: {data}}))"
-    )
-    assert run(said) == ["a", "b", None]
-    assert run("m.caseEnds({last: null})") is None
-
-
 def test_a_list_that_cannot_be_read_again_hides_nothing_past_its_time(run: Any) -> None:
     items = "['2026-01-02T11:00:00Z', '2026-01-03T07:00:00Z'].map((until) => ({until, away: true}))"
     assert run(f"m.keptLater({{items: {items}}}, {NOW}).items.map((i) => i.away)") == [False, True]
