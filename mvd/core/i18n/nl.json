@@ -4319,7 +4319,7 @@
   "waiting.later.done": "Opzij gezet. Het komt vanzelf terug.",
   "waiting.later.failed": "Dat is niet gelukt. Het staat nog waar het stond.",
   "waiting.later.named": "Later: {what}",
-  "waiting.later.over": "Dit stond al een week opzij. Beslis nu.",
+  "waiting.later.over": "Dit zette je een week geleden of langer voor het eerst opzij. Beslis nu.",
   "waiting.later.tomorrow": "Morgen ({when})",
   "waiting.later.until": "Terug op {when}",
   "waiting.later.was_back": "Het staat weer in de lijst.",

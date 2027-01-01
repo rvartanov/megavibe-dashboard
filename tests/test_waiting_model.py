@@ -3,6 +3,7 @@ in Node."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -57,41 +58,53 @@ def test_one_list_decisions_first_then_the_oldest(run: Any) -> None:
     }
 
 
-LATER = """{choices: [{when: 'tomorrow', until: '2026-01-03T07:00:00+00:00'},
-                     {when: 'week', until: '2026-01-09T07:00:00+00:00'}],
-  items: [
-    {item: 'x:away', at: 'a', until: '2026-01-03T07:00:00+00:00', choices: []},
-    {item: 'x:first', at: 'a', until: '2026-01-02T18:00:00+00:00', choices: []},
-    {item: 'x:back', at: 'a', until: '2026-01-02T07:00:00+00:00',
-     choices: [{when: 'tomorrow', until: '2026-01-03T07:00:00+00:00'}]},
-    {item: 'x:news', at: 'older', until: '2026-01-09T07:00:00+00:00', choices: []},
-    {item: 'x:over', at: 'a', until: '2026-01-02T07:00:00+00:00', choices: []},
-    {item: 'x:ends', at: 'a', until: '2026-01-09T07:00:00+00:00', choices: []},
-  ]}"""
+CHOICES = """[{when: 'tomorrow', until: '2026-01-03T07:00:00+00:00'},
+  {when: 'week', until: '2026-01-09T07:00:00+00:00'}]"""
 
 
 def test_what_was_set_aside_is_away_until_its_time(run: Any) -> None:
-    ids = "['away', 'first', 'back', 'news', 'over', 'other']"
-    source = "{id: 'x', rank: 0, key: (i) => i.id, at: (i) => i.at}"
-    ending = "{id: 'ends', at: 'a', expires_at: '2026-01-04T00:00:00+00:00'}"
-    lists = (
-        f"[{{source: {source}, later: {LATER}, items: [...{ids}.map((id) => ({{id, at: 'a'}})),"
-        f" {ending}]}}]"
-    )
-    shown = (
-        "{aside: r.aside.map((e) => e.item.id), waits: Object.fromEntries(r.waits.map((e) =>"
-        " [e.item.id, [e.later.choices.map((c) => c.when).join(), e.later.over]]))}"
-    )
-    assert run(f"((r) => ({shown}))(m.arrange({lists}, {NOW}))") == {
+    # Each item, and what is marked on it; ``of`` is the item as it was set aside.
+    cases = """[
+      {item: {id: 'away'}, mark: {away: true, until: '2026-01-03T07:00:00+00:00', choices: []}},
+      {item: {id: 'first'}, mark: {away: true, until: '2026-01-02T18:00:00+00:00', choices: []}},
+      {item: {id: 'back'}, mark: {away: false, until: '2026-01-02T07:00:00+00:00',
+        choices: CHOICES.slice(0, 1)}},
+      {item: {id: 'news', text: 'new'}, of: {id: 'news', text: 'old'},
+        mark: {away: true, until: '2026-01-09T07:00:00+00:00', choices: []}},
+      {item: {id: 'over'}, mark: {away: false, until: '2026-01-02T07:00:00+00:00', choices: []}},
+      {item: {id: 'ends', expires_at: '2026-01-04T00:00:00+00:00'}},
+      {item: {id: 'due', due: '2026-01-03T00:00:00+00:00'},
+        mark: {away: true, until: '2026-01-09T07:00:00+00:00', choices: []}},
+      {item: {id: 'other'}},
+    ]""".replace("CHOICES", CHOICES)
+    got = run(f"""((cases) => {{
+      const source = {{id: 'x', rank: 0, key: (i) => i.id, at: () => 'a',
+        ends: (i) => i.due || i.expires_at}};
+      const items = cases.filter((c) => c.mark).map((c) =>
+        ({{item: 'x:' + c.item.id, state: m.stateOf(c.of || c.item), ...c.mark}}));
+      const later = {{choices: {CHOICES}, items}};
+      const r = m.arrange([{{source, later, items: cases.map((c) => c.item)}}], {NOW});
+      return {{aside: r.aside.map((e) => e.item.id), waits: Object.fromEntries(r.waits.map((e) =>
+        [e.item.id, [e.later.choices.map((c) => c.when).join(), e.later.over]]))}};
+    }})({cases})""")
+    assert got == {
         "aside": ["first", "away"],
         "waits": {
             "back": ["tomorrow", False],
-            "news": ["tomorrow,week", False],  # something new came since
+            "news": ["tomorrow,week", False],  # it changed since
             "over": ["", True],
+            "ends": ["tomorrow", False],  # only what is back before it ends
+            "due": ["", True],  # never away past the day it is due
             "other": ["tomorrow,week", False],
-            "ends": ["", True],  # it would end before it came back
         },
     }
+
+
+def test_the_mark_of_an_item_is_one_the_server_takes(run: Any) -> None:
+    marks = run("[{a: 1}, {a: 2}, {a: 'é😀'}, {a: 1}].map(m.stateOf)")
+    assert all(re.fullmatch(r"[0-9a-f]{16}", mark) for mark in marks)
+    assert marks[0] == marks[3]
+    assert len(set(marks)) == 3
 
 
 def test_without_the_list_of_later_everything_waits(run: Any) -> None:

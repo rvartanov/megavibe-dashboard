@@ -4319,7 +4319,7 @@
   "waiting.later.done": "Set aside. It comes back by itself.",
   "waiting.later.failed": "That did not work. It is where it was.",
   "waiting.later.named": "Later: {what}",
-  "waiting.later.over": "Set aside for a week already. Decide now.",
+  "waiting.later.over": "You first set this aside a week ago or more. Decide now.",
   "waiting.later.tomorrow": "Tomorrow ({when})",
   "waiting.later.until": "Back on {when}",
   "waiting.later.was_back": "It is in the list again.",

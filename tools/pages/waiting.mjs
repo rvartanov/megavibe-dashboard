@@ -36,6 +36,9 @@ try {
   const waiting = async (page) => Number((await page.locator("#waiting-title").innerText()).match(/\d+/)[0]);
   const all = await waiting(here);
   const day = "Which day suits the restart?";
+  // What is being typed on the other screen goes along with the card.
+  const typed = (list) => there.locator(`[data-list=${list}] [data-item]`).filter({ hasText: day }).locator("[name=note]");
+  await typed("waits").evaluate((field) => { field.value = "Half a thought"; });
   await card(here, day).locator("summary", { hasText: /^Later$/ }).click();
   await card(here, day).locator("[data-later=tomorrow]").click();
   await card(here, day).waitFor({ state: "detached", timeout: 10_000 });
@@ -44,10 +47,14 @@ try {
   const aside = here.locator("[data-block=aside]");
   await aside.locator("summary").first().click();
   await aside.locator("[data-item]").filter({ hasText: day }).getByText(/Back on \d\d-\d\d-\d{4} \d\d:\d\d/).waitFor();
+  assert.equal(await typed("aside").inputValue(), "Half a thought");
+  assert.equal(await there.locator("[data-item]").filter({ hasText: day }).count(), 1);
   await aside.locator("[data-later-back]").click();
   await card(here, day).waitFor();
   await card(there, day).waitFor({ timeout: 10_000 });
   assert.equal(await waiting(here), all);
+  assert.equal(await typed("waits").inputValue(), "Half a thought");
+  await typed("waits").evaluate((field) => { field.value = ""; });
 
   // Taken back: nothing went, and the card is as it was.
   const question = card(here, "When can the photos move?");

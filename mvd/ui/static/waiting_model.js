@@ -13,16 +13,31 @@ export function caseWaits(c, now) {
   return now - Date.parse(c.opened_at) >= PICK_UP_MS;
 }
 
+// A short mark that differs when anything about an item does (cyrb53; no secret is in play).
+export function stateOf(item) {
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (const char of JSON.stringify(item)) {
+    const code = char.codePointAt(0);
+    a = Math.imul(a ^ code, 2654435761);
+    b = Math.imul(b ^ code, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return [b, a].map((part) => (part >>> 0).toString(16).padStart(8, "0")).join("");
+}
+
 // What the person set aside (``later`` of /api/core/later) says of one thing: ``until`` when it is
-// away, otherwise the ``choices`` to set it aside; ``over`` when it was away for a week already.
-// Something new on it is another moment ``at``, and then it waits again. What ends before it would
-// come back is not set aside.
-function laterOf(later, { key, item, at }, now) {
-  if (!later || !at) return null;
-  const mark = later.items.find((m) => m.item === key && m.at === at);
-  const ends = item.expires_at ? Date.parse(item.expires_at) : Infinity;
+// away, otherwise the ``choices`` to set it aside; ``over`` when its week is over. Anything that
+// changed on it gives another ``state``, and then it waits again. What ends or is due before it
+// would come back is not set aside.
+function laterOf(later, { key, source, item, state }) {
+  if (!later) return null;
+  const mark = later.items.find((m) => m.item === key && m.state === state);
+  const end = source.ends ? source.ends(item) : item.expires_at;
+  const ends = end ? Date.parse(end) : Infinity;
   const inTime = ({ until }) => Date.parse(until) < ends;
-  if (mark && Date.parse(mark.until) > now && inTime(mark)) return { until: mark.until };
+  if (mark?.away && inTime(mark)) return { until: mark.until };
   return { choices: (mark || later).choices.filter(inTime), over: Boolean(mark && !mark.choices.length) };
 }
 
@@ -35,12 +50,12 @@ export function arrange(lists, now) {
   const aside = [];
   for (const { source, items, later } of lists) {
     for (const item of items || []) {
-      const entry = { key: `${source.id}:${source.key(item)}`, source, item, at: source.at(item) };
+      const entry = { key: `${source.id}:${source.key(item)}`, source, item, at: source.at(item), state: stateOf(item) };
       if (source.waits && !source.waits(item, now)) {
         running.push(entry);
         continue;
       }
-      entry.later = laterOf(later, entry, now);
+      entry.later = laterOf(later, entry);
       (entry.later?.until ? aside : waits).push(entry);
     }
   }
