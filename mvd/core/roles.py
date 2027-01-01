@@ -726,6 +726,7 @@ class Roles:
         self._check_holder(by, role.holder, until)
         with self._store.unit() as conn:
             entity = self._new_agent(name, by, Sort.AI if via is None else sort)
+            guard = self._permissions.guard(conn)
             assignment = Assignment(
                 "a_" + secrets.token_hex(8), role.id, entity.id, None, until, None
             )
@@ -737,6 +738,7 @@ class Roles:
             given.record(conn, assignment.id)
             if role_unused_days is not None:
                 self._stops_unused(conn, assignment.id, entity, until, role_unused_days)
+            guard()
             if via is None:
                 return entity, assignment, None
             if via == "url":
@@ -940,6 +942,7 @@ class Roles:
             for _, other in self.live_roles(who):
                 if other.id != role.id:
                     left += self._permissions.holder_grants(other.holder)
+            left += self._permissions.of_everybody(who.id)
             opened = self._permissions.loosened(strict, left)
             if not opened:
                 continue

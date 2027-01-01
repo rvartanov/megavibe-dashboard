@@ -31,7 +31,7 @@ from typing import Any
 
 from mvd.core import permissions as counting
 from mvd.core.actions import ActionRegistry
-from mvd.core.identity import Identities, Kind, Principal, direct_roles
+from mvd.core.identity import MACHINE, Identities, Kind, Principal, direct_roles
 from mvd.core.oauth import OAuth
 from mvd.core.permissions import Answer, Grant, HolderGrant, Mode, Permissions
 from mvd.core.storage import Store, utc_now
@@ -78,7 +78,9 @@ def places_of(
     found: dict[str, Places] = {}
     for action in actions:
         named = {EVERYWHERE, *limits}
-        covered = False
+        covered = action.everyone and any(
+            answer(action.name, place or None).mode is not None for place in named
+        )
         for grant in grants:
             if permissions.gives(grant, action):
                 covered = True
@@ -157,7 +159,7 @@ def rules(permissions: Permissions, actions: ActionRegistry) -> str:
     said = [
         counting.COUNTING,
         sorted([r.name, *r.patterns] for r in permissions.roles()),
-        sorted([a.name, a.risk.value, a.person_decides] for a in actions),
+        sorted([a.name, a.risk.value, a.person_decides, a.everyone] for a in actions),
     ]
     return hashlib.sha256(json.dumps(said).encode()).hexdigest()
 
@@ -203,6 +205,7 @@ def everybody(
         "migrated": migrated,
         "rules": rules(permissions, actions),
         "actions": sorted(a.name for a in actions),
+        "everyone": sorted(a.name for a in actions if a.everyone),
         "ways": now,
         "asleep": asleep,
     }
@@ -224,6 +227,8 @@ class Difference:
     new_action: bool = False
     # Only once whoever is paused, or a role that is off, is switched on again.
     asleep: bool = False
+    # Everybody may do it from the later list on: wider, and chosen (ADR 0028 decision 14).
+    everyone: bool = False
 
     @property
     def wider(self) -> bool:
@@ -243,7 +248,8 @@ def _checked(data: Any) -> dict[str, Ways]:
     try:
         if data["format"] != FORMAT or not isinstance(data["migrated"], bool):
             raise NotAList
-        if not all(isinstance(a, str) for a in [data["rules"], *data["actions"]]):
+        named = [data["rules"], *data["actions"], *data.get("everyone", [])]
+        if not all(isinstance(a, str) for a in named):
             raise NotAList
         now, asleep = data["ways"], data["asleep"]
         for some in (now, asleep[PEOPLE], *asleep.values()):
@@ -266,12 +272,18 @@ def differences(before: Any, after: Any) -> list[Difference]:
     if before["migrated"]:
         raise Migrated
     known = set(before["actions"])
+    everyone = set(after.get("everyone", [])) - set(before.get("everyone", []))
     found: dict[tuple[str, ...], Difference] = {}
     for when in dict.fromkeys(["", PEOPLE, *old, *new]):
         # A role that is on in one of the two lists, or not there, is counted there already.
         for d in between(old.get(when, old[PEOPLE]), new.get(when, new[PEOPLE]), known):
             key = (d.name, d.way, d.action, d.place, d.before, d.after)
-            found.setdefault(key, replace(d, asleep=when != ""))
+            chosen = (
+                d.action in everyone
+                and (d.before, d.after) == (NOT, Mode.FREE.value)
+                and not d.name.startswith(MACHINE)
+            )
+            found.setdefault(key, replace(d, asleep=when != "", everyone=chosen))
     return [found[key] for key in sorted(found)]
 
 

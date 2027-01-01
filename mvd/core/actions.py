@@ -56,10 +56,16 @@ class Action:
     # actions whose route checks the caller's own holdings (handing on rights, tokens):
     # those are asked for as requestable rights instead.
     proposable: bool = True
+    # Everybody may do it without a right (ADR 0028 decision 14): each person, AI and program that
+    # is on, but not the account of a machine. A right that asks first still asks first, and a key
+    # that is limited to other actions stays limited. The domain checks who takes part.
+    everyone: bool = False
 
     def __post_init__(self) -> None:
         if not ACTION_NAME.fullmatch(self.name):
             raise ValueError(f"action name must be domain.object.verb: {self.name!r}")
+        if self.everyone and (self.risk is Risk.RISKY or self.person_decides):
+            raise ValueError(f"not everybody can have {self.name!r}")
 
     @property
     def domain(self) -> str:
