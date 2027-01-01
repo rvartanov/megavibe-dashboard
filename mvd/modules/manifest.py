@@ -95,11 +95,27 @@ def _texts(value: Any, depth: int = 0) -> Iterator[str]:
             yield from _texts(inner, depth + 1)
 
 
+# Blank on a page although they count as a letter, a mark or a symbol.
+_BLANK: Final = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0000-\U000e0fff]"
+)
+_UNSEEN: Final = frozenset(("Cc", "Cf", "Co", "Cn", "Cs", "Zl", "Zp", "Zs", "Me"))
+
+
 def _plain(text: str) -> bool:
-    """Nothing a person does not see: an AI would read what nobody said yes to."""
-    return not any(
-        unicodedata.category(c) in ("Cc", "Cf", "Co", "Cn", "Cs") and c != "\n" for c in text
-    )
+    """Nothing a person does not see: an AI would read what nobody said yes to. An accent goes
+    on a letter, and a few at most."""
+    if _BLANK.search(text):
+        return False
+    marks = len(text)  # an accent at the start is on nothing
+    for c in text:
+        kind = unicodedata.category(c)
+        if kind in _UNSEEN and c not in " \n":
+            return False
+        marks = 0 if kind[0] == "L" else marks + 1 if kind[0] == "M" else len(text)
+        if kind[0] == "M" and marks > 4:
+            return False
+    return True
 
 
 def _text(value: object, what: str, limit: int) -> str:

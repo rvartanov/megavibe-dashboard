@@ -107,7 +107,7 @@ export async function showModules(ctx, box, me, said = "", seen = null) {
   on("[data-module-close]", "click", () => run(async () => null));
   on("form[data-module-yes]", "submit", (el, data) => {
     const raised = {};
-    for (const one of el.querySelectorAll("select[name=risk]")) if (one.value !== one.dataset.said) raised[one.dataset.action] = one.value;
+    for (const one of el.querySelectorAll("select[name=risk]")) raised[one.dataset.action] = one.value;
     const role = data.get("role").trim();
     run(() => send(ctx, API, "POST", { address: seen.address, sha256: seen.sha256, raised, ...(role ? { role } : {}) }), "modules.approved_now");
   });

@@ -172,6 +172,8 @@ def router(core: Core) -> APIRouter:
                 status.HTTP_409_CONFLICT,
                 {"code": "module_changed", "message": "the module says something else now: look"},
             )
+        # Its address gets who calls it, and turning the module off turns the service off.
+        require(core, who, SERVICES, service_scope(manifest.name))
         role = core.roles.role_by_name(body.role) if body.role else None
         if body.role and role is None:
             raise bad_request(ModuleError("unknown role"))
@@ -200,7 +202,9 @@ def router(core: Core) -> APIRouter:
             MANAGE,
             lambda: _said(run),
             scope=scope_of(manifest.name),
-            detail=f"approve sha256={manifest.digest[:16]} raised={len(body.raised)}",
+            detail=f"approve sha256={manifest.digest[:16]} address={address}"
+            f" role={role.id if role is not None else '-'}",
+            outcome_detail=lambda m: f"raised={len(m.raised)}",
         )
         return shown(made)
 
@@ -214,6 +218,7 @@ def router(core: Core) -> APIRouter:
             lambda: service.turn(one(name), False, by=who),
             scope=scope_of(name),
             detail="disable",
+            outcome_detail=lambda off: "" if off else "its role stays on",
         )
         return {**shown(one(name)), "role_off": role_too}
 
@@ -294,16 +299,15 @@ def router(core: Core) -> APIRouter:
         def run() -> None:
             with core.store.unit() as conn:
                 choices.put(conn, connection, wanted)
+                for place in changed[1:]:
+                    core.audit.append(who.actor, MANAGE, f"{place} {said(place)}", "ok")
 
-        for place in sorted(wanted ^ before)[:1]:
-            perform(
-                core,
-                who,
-                MANAGE,
-                run,
-                scope=place,
-                detail=f"choose connection={connection} places={len(wanted)} new={len(new)}",
-            )
+        def said(place: str) -> str:
+            return f"{'choose' if place in new else 'unchoose'} connection={connection}"
+
+        changed = sorted(wanted ^ before)
+        if changed:  # one entry for each, in one step
+            perform(core, who, MANAGE, run, scope=changed[0], detail=said(changed[0]))
         return {"places": sorted(wanted)}
 
     return api

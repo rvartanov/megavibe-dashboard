@@ -90,7 +90,7 @@ where the module was approved. Refuse the call unless all of this holds:
 | `mvd_body` | the SHA-256 in hex of the exact bytes of the body |
 | `jti`, the same as `mvd_call` | not seen before in the last minute |
 
-`sub` and `act.sub` are who calls, by an id that only this module sees; `mvd_role` is the role they
+`sub` and `act.sub` are who calls, by an id that only this module sees, with the name of the caller in `act.name`; `mvd_role` is the role they
 act in, if any. Never take a name from the body. The module still decides what this caller may do.
 
 ## What MVD keeps

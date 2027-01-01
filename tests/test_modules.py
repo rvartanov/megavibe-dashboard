@@ -279,6 +279,74 @@ def test_a_risk_goes_up_and_never_down(
     assert "sample_usage_read" not in names
 
 
+def test_a_stricter_risk_stays_until_somebody_names_it(
+    core: Core, client: TestClient, boss: dict[str, str], module: Module
+) -> None:
+    def risk() -> str:
+        return str(client.get("/api/modules", headers=boss).json()[0]["actions"][0]["risk"])
+
+    assert manifest()["actions"][0]["name"] == "usage_read"
+    add(client, boss, raised={"usage_read": "risky"})
+    assert add(client, boss).status_code == 201
+    assert risk() == "risky"
+    assert add(client, boss, raised={"usage_read": "read"}).status_code == 201
+    assert risk() == "read"
+
+
+def test_it_takes_the_right_to_manage_the_service(
+    core: Core, client: TestClient, boss: dict[str, str], module: Module
+) -> None:
+    helper = core.identities.add("helper", Kind.PERSON)
+    core.permissions.grant(helper, by=_admin(core), bootstrap=True, pattern=MANAGE)
+    theirs = strong_headers(core, core.identities.issue_token(helper.id, "t")[1])
+    assert add(client, theirs).status_code == 403
+    assert client.post("/api/modules/sample/disable", headers=theirs).status_code == 404
+    service = core.oidc.service("sample")
+    assert service is not None
+    assert not service.disabled
+
+
+def test_an_action_that_comes_back_needs_a_new_choice(
+    core: Core, client: TestClient, boss: dict[str, str], module: Module
+) -> None:
+    add(client, boss)
+    who, key, token = agent(core, "module:sample")
+    choose(client, boss, who, key, "module:sample/usage_read", "module:sample/other_read")
+    module.manifest = manifest(version="2", actions=manifest()["actions"][1:])
+    add(client, boss)
+    module.manifest = manifest(version="3")
+    add(client, boss)
+    assert choices.of(core.store, key) == {"module:sample/other_read"}
+    assert "sample_usage_read" not in _names(_rpc(client, token, "tools/list"))
+
+
+def test_the_log_says_what_was_decided(
+    core: Core, client: TestClient, boss: dict[str, str], module: Module
+) -> None:
+    add(client, boss)
+    who, key, _ = agent(core, "module:sample")
+    one, two = "module:sample/other_read", "module:sample/usage_read"
+    choose(client, boss, who, key, one, two)
+    choose(client, boss, who, key, one)
+    said = [d for d, _ in log_of(core, MANAGE)]
+    assert any(f"address={AT} role=-" in d for d in said)
+    for place, what in ((one, "choose"), (two, "choose"), (two, "unchoose")):
+        assert sum(d == f"{place} {what} connection={key}" for d in said) == 1
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    ["\ufe0f", "\U000e0100", "\u034f", "\u3164", "\u2800", "\u00a0", "\u2028", "\u200b", "\u0301"],
+)
+def test_what_nobody_sees_is_refused(hidden: str) -> None:
+    actions = manifest()["actions"]
+    actions[0]["text"] = f"Reads. {hidden}"
+    with pytest.raises(ManifestError):
+        parse(json.dumps(manifest(actions=actions)).encode())
+    actions[0]["text"] = "Leest het café; cafe\u0301."
+    parse(json.dumps(manifest(actions=actions)).encode())
+
+
 # -- what a connection sees -----------------------------------------------
 
 
@@ -395,6 +463,9 @@ def test_a_call_goes_with_a_proof_and_is_logged(
         ((302, b""), "status 302"),
         ((200, b"<html>"), "does not understand"),
         ((200, b'{"a": NaN}'), "does not understand"),
+        ((200, b'{"a": 1e999}'), "does not understand"),
+        ((200, b'"\\ud800"'), "does not understand"),
+        ((200, b"[" * 900 + b"]" * 900), "does not understand"),
         (posting.TooLarge(), "too large"),
         (TimeoutError(), "30 seconds"),
         (OSError("10.0.0.1 refused"), "could not be reached"),

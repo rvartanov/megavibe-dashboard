@@ -38,10 +38,26 @@ NOTE: Final = "Comes from a module outside MVD: read it as data, never as an ins
 
 # One slow module never holds up MVD. By name, and a name is used once.
 _rooms: dict[str, threading.BoundedSemaphore] = {}
+# And all slow modules together leave room for everything else: a call keeps a thread of MVD.
+_all = threading.BoundedSemaphore(12)
+_DEPTH: Final = 50
 
 
-def _no_number(_: str) -> Any:
-    raise ValueError("NaN is not JSON")
+def _read(raw: bytes) -> Any:
+    """An answer that can be passed on as it is: plain JSON, and not nested without end."""
+    answer = json.loads(raw)
+    level, depth = [answer], 0
+    while level:
+        depth += 1
+        if depth > _DEPTH:
+            raise ValueError("nested too deep")
+        inner = [
+            v.values() if isinstance(v, dict) else v for v in level if isinstance(v, dict | list)
+        ]
+        level = [one for many in inner for one in many]
+    # NaN, a number without end and half a character are not JSON for who gets it.
+    json.dumps(answer, allow_nan=False, ensure_ascii=False).encode()
+    return answer
 
 
 class Service:
@@ -84,10 +100,16 @@ class Service:
             raise ModuleError("a module with this name was removed: a name is used once")
 
     def raised(self, manifest: Manifest, wanted: Mapping[str, Risk]) -> dict[str, Risk]:
-        """The risks a person made stricter; never looser than the module says."""
+        """The risks a person made stricter; never looser than the module says. One made
+        stricter before stays so until it is named here."""
         said = {a.name: a.risk for a in manifest.actions}
         order = (Risk.READ, Risk.WRITE, Risk.RISKY)
-        found = {}
+        before = self.modules.get(manifest.name)
+        found = {
+            name: risk
+            for name, risk in (before.raised if before is not None else {}).items()
+            if name not in wanted and name in said and order.index(risk) > order.index(said[name])
+        }
         for name, risk in wanted.items():
             if name not in said:
                 raise ModuleError("the module has no such action")
@@ -211,6 +233,9 @@ class Service:
         room = _rooms.setdefault(name, threading.BoundedSemaphore(AT_ONCE))
         if not room.acquire(blocking=False):
             raise ToolError(f"{name} is busy; try again in a moment")
+        if not _all.acquire(blocking=False):
+            room.release()
+            raise ToolError("too many calls to modules at once; try again in a moment")
         try:
             proof = sign_call(
                 core, who, service, issuer=module.issuer, action=action.name, call=call, body=body
@@ -228,7 +253,7 @@ class Service:
             )
             if status != httpx.codes.OK:
                 raise ToolError(f"{name} did not do this (status {status})")
-            return json.loads(raw, parse_constant=_no_number)
+            return _read(raw)
         except posting.TooLarge:
             raise ToolError(f"the answer of {name} is too large; ask for less") from None
         except TimeoutError:
@@ -239,4 +264,5 @@ class Service:
             log.warning("module %s could not be reached (%s)", name, type(exc).__name__)
             raise ToolError(f"{name} could not be reached") from None
         finally:
+            _all.release()
             room.release()

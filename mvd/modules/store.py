@@ -126,6 +126,10 @@ class Modules:
             before = self.get(manifest.name, removed=True)
             if before is not None and before.removed_at is not None:
                 raise ModuleError("a module with this name was removed: a name is used once")
+            if before is not None:
+                # One that comes back later with other words needs a new choice.
+                for gone in {a.name for a in before.manifest.actions} - known:
+                    choices.forget(conn, scope_of(manifest.name, gone))
             conn.execute(
                 "INSERT INTO module (name, address, issuer, manifest, digest, raised, role,"
                 " approved_by, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
