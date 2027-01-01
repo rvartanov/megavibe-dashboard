@@ -45,7 +45,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from mvd.communication import muting
+from mvd.communication import missed, muting
 from mvd.core.identity import MACHINE, Kind, Principal
 from mvd.core.storage import Migration, Schema, Store, utc_now
 from mvd.core.taskport import TaskBridge, TaskPort, TaskPortError
@@ -212,6 +212,7 @@ SCHEMA = Schema(
                 " CHECK (grouped IN (0, 1) AND NOT (grouped = 1 AND private = 1))",
             ),
         ),
+        Migration(8, "messages that were not read in time", missed.TABLES),
     ),
 )
 
@@ -604,6 +605,11 @@ class Conversations:
             )
             return replace(conversation, members=members)
         return conversation
+
+    def whole(self, conversation_id: str) -> Conversation:
+        """As it is stored, for MVD itself: who may see it is for the caller to check."""
+        with self._store.reading() as conn:
+            return self._conversation(conn, conversation_id)
 
     def to_join(self, who: Principal) -> list[tuple[str, str, str]]:
         """``(id, scope, right)`` of the conversations ``who`` is in through a right, to oversee

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import functools
 import logging
 import os
 import re
@@ -790,6 +791,7 @@ PROPOSAL_ID = re.compile(r"pr_[0-9a-f]{24}")
 
 log = logging.getLogger(__name__)
 WAKE_INTERVAL = 20.0  # seconds between looks for wakes that are due
+MISSED_INTERVAL = 300.0  # and between looks for messages that were not read in time
 FILES_INTERVAL = 3600.0  # and between clean-ups of files
 SIGN_OUT_INTERVAL = 20.0  # seconds between looks for sign-ins that ended
 CONCIERGE_INTERVAL = 3.0  # seconds between looks for a message to the Concierge
@@ -804,7 +806,7 @@ def monitoring_rescue(core: Core) -> None:
 async def _send_wakes(core: Core) -> None:
     """Send due wakes while the server runs (ADR 0009 decision 5); ``mvd wake send`` does the
     same once from a timer. Claims are atomic, so both may run."""
-    swept = float("-inf")
+    swept = looked = float("-inf")
     while True:
         try:
             await anyio.to_thread.run_sync(wake_send, core)
@@ -825,6 +827,16 @@ async def _send_wakes(core: Core) -> None:
             await anyio.to_thread.run_sync(core.outbox.deliver_due)
         except Exception:  # a store hiccup must not stop the loop
             log.exception("sending mail to people failed")
+        try:
+            # Messages that were not read in time, where a person turned that on.
+            due = time.monotonic() - looked > MISSED_INTERVAL
+            if due:
+                looked = time.monotonic()
+            await anyio.to_thread.run_sync(
+                functools.partial(communication.look_for_missed, core, read_only=not due)
+            )
+        except Exception:  # a store hiccup must not stop the loop
+            log.exception("looking for missed messages failed")
         try:
             # Monitoring notices, only while its own scheduled run stands still.
             await anyio.to_thread.run_sync(monitoring_rescue, core)

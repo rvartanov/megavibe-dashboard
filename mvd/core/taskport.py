@@ -56,6 +56,19 @@ class TaskPort(Protocol):
     def message_held(self, message: str, principal: str) -> bool:
         """Whether the message's task is still this principal's; True without a task."""
 
+    def message_missed(
+        self, message: str, space: str, receiver: Principal, text: str
+    ) -> str | None:
+        """``receiver`` did not read a message in time: make the task to read it and tell them.
+        ``text`` is ours and says nothing of the message. Returns the task's id, or None when
+        they read no board it could be on, or there is no room on it."""
+
+    def missed_waits(self, receiver: Principal, task: str) -> bool:
+        """Whether that task is still open and still theirs."""
+
+    def missed_settled(self, receiver: Principal, task: str, *, read: bool) -> None:
+        """They read it, or it is not for them any more: closed, when it is open and theirs."""
+
     def entry_written(
         self, who: Principal, key: str, state: str, *, what: str, new_text: bool, page: str | None
     ) -> None:

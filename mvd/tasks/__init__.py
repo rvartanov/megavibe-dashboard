@@ -113,6 +113,11 @@ class UnknownOwner(TaskError):
     """Nobody by this name: only told to someone who may give a task an owner."""
 
 
+# The history of a task names who changed it; these MVD did itself, for who the task is for.
+OWN_CHANGES = ("missed", "missed_read", "missed_over")
+BY_MVD = {"id": "mvd", "name": "MVD"}
+
+
 class Service:
     """The domain's operations, each through ``perform`` (``Core.perform`` or the web
     variant that answers 403 and 202)."""
@@ -236,6 +241,8 @@ class Service:
         from a conversation holds none: a member sees the message's first line, anyone else
         only that it comes from a conversation (ADR 0015 decision 12)."""
         source = None if task.title else self.store.source(task.number)
+        if source is None and not task.title and (message := self.store.missed(task.number)):
+            source = ("message", message)
         if source is None:
             return task.title, None
         shown = self._core.links.show(who, *source)
@@ -288,7 +295,11 @@ class Service:
                 "labels": task.labels,
                 "links": task.links,
                 "created_at": task.created_at,
-                "created_by": {"id": task.created_by, "name": principal(task.created_by)},
+                "created_by": (
+                    BY_MVD
+                    if self.store.missed(task.number)
+                    else {"id": task.created_by, "name": principal(task.created_by)}
+                ),
                 "created_role": task.created_role,
                 "updated_at": task.updated_at,
                 "closed_at": task.closed_at,
@@ -410,6 +421,8 @@ class Service:
         read is left out: only that there was a version, who made it and when."""
         found = self.store.versions(task.number)
         for version in found:
+            if version["change"] in OWN_CHANGES:
+                version["author"], version["author_name"] = BY_MVD["id"], BY_MVD["name"]
             if not self._reads(who, version["task"]["board"]):
                 version["task"] = None
                 version["fields"] = []
