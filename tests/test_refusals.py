@@ -22,6 +22,9 @@ SOURCES = {
     "web_principals": {"HTTPException"},
     "web_oauth": {"HTTPException"},
     "web_oidc": {"HTTPException"},
+    "../modules/service": {"ModuleError"},
+    "../modules/store": {"ModuleError"},
+    "../modules/web": {"ModuleError"},
 }
 # A page never meets these: they are about a token or a program, not a person in a browser.
 NOT_ON_A_PAGE = re.compile(
