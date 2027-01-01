@@ -53,7 +53,7 @@ try {
   await risks.nth(1).selectOption("risky");
   await yes.getByRole("button", { name: "Approve" }).click();
   await part.getByText("Approved. Now choose").waitFor();
-  assert.deepEqual(sent.at(-1), ["POST", "", { address: module.address, sha256: module.sha256, raised: { limit_set: "risky" } }]);
+  assert.deepEqual(sent.at(-1), ["POST", "", { address: module.address, sha256: module.sha256, raised: { usage_read: "read", limit_set: "risky" } }]);
   if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/modules.png`, fullPage: true });
 
   // Which connection of an agent sees it: only what reads can be chosen.

@@ -60,7 +60,7 @@ At `https://<address>/.well-known/mvd-module.json`, at most 256 kB:
   characters, so keep `text` and `input` short: an AI reads them every time.
 - A field of `input` does not start with `mvd_`, and a `$ref` stays inside it. MVD refuses fields
   that `input` does not name; the module checks the rest.
-- Characters that nobody can see are refused, as is a field that is there twice.
+- Characters that nobody can see are refused, also the one that makes a symbol an emoji, as is a field that is there twice.
 - `secrets`, `search`, `workspace` and `wiki` are shown as asked for, and give nothing yet. `mcp` is refused for now.
 
 ## What a call looks like
