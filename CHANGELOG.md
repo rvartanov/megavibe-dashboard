@@ -1,8 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
-- An AI service can also be given the address of MVD without `/mcp`: signing in worked there already, and now its calls do too. A browser still gets the page. A proxy that passes on only some paths has to let `POST` and `DELETE` on `/` through as well (#427).
-- Een AI-dienst kan ook het adres van MVD zonder `/mcp` krijgen: aanmelden lukte daar al, nu werken de aanroepen ook. Een browser krijgt nog steeds de pagina. Een proxy die maar een paar paden doorlaat, moet ook `POST` en `DELETE` op `/` doorlaten (#427).
+- An AI service can also be given the address of MVD without `/mcp`: signing in worked there already, and now its calls do too. A browser still gets the page. A proxy that passes on only some paths has to let `POST` on `/` through as well (#427).
+- Een AI-dienst kan ook het adres van MVD zonder `/mcp` krijgen: aanmelden lukte daar al, nu werken de aanroepen ook. Een browser krijgt nog steeds de pagina. Een proxy die maar een paar paden doorlaat, moet ook `POST` op `/` doorlaten (#427).
 - Moving a secret or folder compares how long access lasts right by right. Every right that no other covers goes along, and the plan also tells of a right at the new place that only lasts longer when it is used now and then (#463).
 - Een geheim of map verplaatsen vergelijkt per recht hoelang de toegang duurt. Elk recht dat geen ander recht dekt, gaat mee, en het plan noemt ook een recht op de nieuwe plek dat alleen langer duurt als iemand het af en toe gebruikt (#463).
 - Who left a conversation gets no notice any more when the work on a request there is handed back. The log says who is in a new conversation of a group by taking part, apart from who oversees it.

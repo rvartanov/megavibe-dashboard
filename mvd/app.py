@@ -1003,7 +1003,8 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
         response = await call_next(request)
         # The policy of the page itself counts; every other answer keeps the microphone off.
         if (
-            request.url.path == "/"
+            request.method == "GET"
+            and request.url.path == "/"
             and response.status_code in (200, 304)
             and not public.on_public(request.scope)
             and await run_in_threadpool(microphone)

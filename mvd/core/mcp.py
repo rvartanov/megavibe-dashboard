@@ -1,4 +1,4 @@
-"""The MCP server at ``/mcp`` (ADR 0001 decision 6, ADR 0003 decision 9).
+"""The MCP server at ``/mcp`` and on the bare address (ADR 0001 decision 6, ADR 0003 decision 9).
 
 One server for every entity. The caller signs in with a bearer token, never a cookie, so a
 web page cannot ride on a browser's session. A token bound to an assignment acts as that
@@ -453,7 +453,10 @@ class McpServer:
                 )
                 return
             how = "mcp-url" if isinstance(secret, str) else "mcp-bearer" if header else "mcp-none"
-            audit_failed_auth(request, how)
+            # Any scanner sends something to the bare address: without a key that is no sign-in,
+            # and it must not use up the room in the log for those that are.
+            if header or scope["path"] != BARE_PATH:
+                audit_failed_auth(request, how)
             if header:
                 guards_of(request).failures.add(client_key(request))
             from mvd.core.web_oauth import challenge

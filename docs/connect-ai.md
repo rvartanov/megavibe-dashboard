@@ -339,7 +339,7 @@ mvd serve --origin https://mvd.example.test --origin https://agents.example.test
 
 On the public address the proxy opens only what a client needs:
 
-- `/mcp`, and `POST` and `DELETE` on `/` for who leaves `/mcp` out (the rest of `/` is the page, for people)
+- `/mcp`, and `POST` on `/` for who leaves `/mcp` out (the rest of `/` is the page, for people)
 - `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp`
 - `/.well-known/oauth-authorization-server`
 - `/oauth/authorize`, `/oauth/token`, `/oauth/register`, `/oauth/revoke`
@@ -393,7 +393,7 @@ curl -H "Authorization: Bearer $MVD_TOKEN" https://mvd.example.test/openapi.json
 ```
 
 The description lists what exists, not what you may do: every call is still checked against
-your own rights. On a public entrance a token reaches `/mcp` only, so there an agent uses the
+your own rights. On a public entrance a token reaches MCP only, so there an agent uses the
 MCP tools; a person who is signed in can open the description there.
 
 ## Without OAuth

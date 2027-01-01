@@ -11,7 +11,8 @@ When a client asks for access, a signed-in person picks the role the connection 
 That makes an agent entity and its assignment exactly as connecting with a token does
 (:meth:`mvd.core.roles.Roles.connect`), plus an OAuth grant. The client then only ever
 holds short-lived access tokens (15 minutes) and a refresh token that rotates at every
-use; a refresh token used twice ends the grant. Access tokens work only at ``/mcp``.
+use; a refresh token used twice ends the grant. Access tokens work only at
+``/mcp``, and at the bare address, which is the same server.
 Ending the assignment, disabling the role or the entity, or revoking the grant stops the
 connection at its next request.
 

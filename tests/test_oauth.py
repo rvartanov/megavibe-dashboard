@@ -264,6 +264,20 @@ def test_the_bare_address_still_opens_the_page_and_takes_no_session(
     assert client.post("/", json=call, headers=other).status_code == 403
 
 
+def test_a_scan_of_the_bare_address_leaves_the_log_to_failed_sign_ins(
+    core: Core, client: TestClient
+) -> None:
+    def refused() -> list[str]:
+        return [e.target for e in core.audit.entries() if e.action == "core.session.start"]
+
+    for _ in range(40):
+        assert client.post("/", json={}, headers=MCP_HEADERS).status_code == 401
+    assert refused() == []
+    wrong = {**MCP_HEADERS, "Authorization": "Bearer nothing"}
+    assert client.post("/", json={}, headers=wrong).status_code == 401
+    assert len(refused()) == 1
+
+
 def test_oauth_is_off_on_an_address_that_is_not_configured(core: Core) -> None:
     with TestClient(create_app(core), base_url="https://other.example.test") as other:
         assert other.get("/.well-known/oauth-authorization-server").status_code == 404
