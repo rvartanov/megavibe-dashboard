@@ -30,6 +30,7 @@ from mvd.core.connecting import (
     Singles,
     checked,
     connect_new,
+    said,
     way_in_mode,
 )
 from mvd.core.context import Core
@@ -470,6 +471,9 @@ def _reconnect(core: Core, who: Principal, request_id: str, body: OAuthDecision,
             sees = checked(core, body.places, choices.own_of(core.store, made))
             with core.store.unit() as conn:
                 choices.put_own(conn, made, sees)
+            core.audit.append(
+                who.actor, manage, f"principal:{agent.id} connection={made} {said(sees)}", "ok"
+            )
         return location, f"connection={made} ended={','.join(sorted(ended)) or 'none'}"
 
     try:

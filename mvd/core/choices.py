@@ -18,7 +18,7 @@ Two choices stand side by side, and each is made by whoever may:
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 
 from mvd.core.storage import Store, utc_now
 
@@ -81,27 +81,44 @@ def whole(places: frozenset[str], action: str) -> bool:
     return f"part:{action.partition('.')[0]}" in places
 
 
-def admits(places: frozenset[str], action: str, scope: str | None) -> bool:
+def admits(
+    places: frozenset[str],
+    action: str,
+    scope: str | None,
+    *,
+    changing: Collection[str] | None = None,
+) -> bool:
     """Whether a narrowed connection may ask for ``action`` there at all. Whether one tool of a
     part is chosen is for the MCP server, which knows the tool; this keeps the tools that are
-    chosen from reaching into another part. A module has its own check at every call."""
+    chosen from reaching into another part. ``changing``, for an action that changes something:
+    the tools that do; one that only reads does not open it for a tool of another part (a file
+    on a task, say). A module has its own check at every call."""
     if action == USE:
         return scope is not None and scope in places
-    return _touches(places, action)
+    return _touches(places, action, changing)
 
 
-def names(places: frozenset[str], action: str) -> bool:
+def names(places: frozenset[str], action: str, *, changing: Collection[str] | None = None) -> bool:
     """:func:`admits` on some object."""
     if action == USE:
         return any(p.startswith(("service:", "role:")) for p in places)
-    return _touches(places, action)
+    return _touches(places, action, changing)
 
 
-def _touches(places: frozenset[str], action: str) -> bool:
+def _touches(places: frozenset[str], action: str, changing: Collection[str] | None) -> bool:
     part = action.partition(".")[0]
     if part == "modules":
         return any(p.startswith(MODULE) for p in places)
-    return any(p == f"part:{part}" or p.startswith(f"part:{part}/") for p in places)
+    return f"part:{part}" in places or any(
+        p.startswith(f"part:{part}/") and (changing is None or p in changing) for p in places
+    )
+
+
+def common(one: frozenset[str] | None, other: frozenset[str] | None) -> frozenset[str] | None:
+    """What lies in both choices."""
+    if one is None or other is None:
+        return other if one is None else one
+    return frozenset({p for p in one if chosen(other, p)} | {p for p in other if chosen(one, p)})
 
 
 def put_modules(conn: sqlite3.Connection, connection: str, places: Iterable[str]) -> None:

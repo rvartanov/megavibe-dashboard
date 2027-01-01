@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mvd.app import build_core, create_app
-from mvd.core import mail, mcp, push
+from mvd.core import choices, mail, mcp, push
 from mvd.core import web as core_web
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
@@ -273,6 +273,20 @@ def test_a_person_who_can_no_longer_get_it_does_not(core: Core, smtp: Smtp, chan
     assert smtp.sent == []
     assert rows(core)[0]["state"] == "dropped"
     assert (rows(core)[0]["subject"], rows(core)[0]["body"], rows(core)[0]["link"]) == ("",) * 3
+
+
+@pytest.mark.parametrize(("places", "sent"), [(["part:tasks"], 0), (["part:core"], 1)])
+def test_what_was_taken_from_the_connection_stops_its_mail(
+    core: Core, smtp: Smtp, places: list[str], sent: int
+) -> None:
+    who, sender = person(core), agent(core, send="free")
+    key, token = core.identities.issue_token(sender.id, "t")
+    came_in = core.identities.authenticate(token)
+    assert came_in is not None
+    core.outbox.send(came_in, who, "Report", "It is ready.", "", now=NOON)
+    with core.store.unit() as conn:
+        choices.put_own(conn, key, places)
+    assert core.outbox.deliver_due(now=NOON) == sent
 
 
 # -- what a mail may contain --------------------------------------------------------------

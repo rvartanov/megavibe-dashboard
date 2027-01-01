@@ -135,6 +135,11 @@ def routes(api: APIRouter, core: Core) -> None:
                 raise bad_request(exc) from None
             with core.store.unit() as conn:
                 choices.put_own(conn, connection, after)
+                # A key it took the place of can work for another day: what was taken away here
+                # is gone there too, and it gets nothing.
+                for old in core.identities.replaced_by(connection):
+                    both = choices.common(choices.own_of(core.store, old), after)
+                    choices.put_own(conn, old, both)
             return after
 
         asked = None if body.places is None else frozenset(body.places)

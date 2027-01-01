@@ -51,6 +51,7 @@ from starlette.types import Receive, Scope, Send
 
 from mvd import __version__
 from mvd.core import choices, public
+from mvd.core.actions import Risk
 from mvd.core.approvals import ApprovalRequired, RequestContext, request_digest, serving
 from mvd.core.identity import Kind, Principal
 from mvd.core.oauth import OAuthError
@@ -194,6 +195,23 @@ def tools_of(core: Core) -> dict[str, Tool]:
 
 def _placed(tool: Tool, domain: str) -> Tool:
     return tool if tool.place else replace(tool, place=f"part:{domain}/{tool.name}")
+
+
+def changing_tools(core: Core) -> Callable[[], frozenset[str]]:
+    """The places of the tools that change something, for :attr:`Permissions.changing_tools`."""
+    kept: tuple[Any, frozenset[str]] | None = None
+
+    def changes(tool: Tool) -> bool:
+        risks = (core.actions.get(a).risk for a in (tool.action, *tool.also) if a is not None)
+        return not tool.read_only or any(r is not Risk.READ for r in risks)
+
+    def told() -> frozenset[str]:
+        nonlocal kept
+        if kept is None or kept[0] is not core.domains:
+            kept = (core.domains, frozenset(t.place for t in tools_of(core).values() if changes(t)))
+        return kept[1]
+
+    return told
 
 
 # Who it is and where its own requests stand, every connection can ask.

@@ -2462,6 +2462,7 @@ WHOAMI_GUIDE = (
 CHOSEN_GUIDE = (
     " A person chose what this connection sees: `chosen` names the parts. Your role may give more"
     " elsewhere; what is not chosen does not exist here, and only that person changes it."
+    " Its key works only over MCP, so it does not fetch a file at its address."
 )
 
 

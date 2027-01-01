@@ -147,7 +147,8 @@ A role says what an AI may do; a connection (a key, a secret address, the sign-i
 given less than that. A person chooses the parts of MVD, or single tools of a part. The choice never
 gives a right, and it holds at every call: a tool that was not chosen does not exist for that
 connection, and a chosen tool does not reach into another part. So `file_read` opens the files of a
-chosen part only, and `mvd_search` searches the parts that were chosen as a whole. `mvd_whoami` and
+chosen part only, a tool that only reads does not let another tool change that part, and
+`mvd_search` searches the parts that were chosen as a whole. `mvd_whoami` and
 `mvd_my_requests` are always there; the first names only what was chosen, the second only requests
 that a chosen tool made.
 
@@ -159,7 +160,9 @@ that a chosen tool made.
   already has stops when the service asks MVD about it.
 - A change works at the next call. An app can show its old list of tools for up to five minutes, or
   until you connect again there.
-- A renewed key sees the same, and so does a sign-in that takes the place of an older one.
+- A renewed key sees the same, and so does a sign-in that takes the place of an older one. The key it
+  replaces can work for another day, and loses what you take from the new one.
+- Work that waits (an order for a machine, a mail) stops when its part is taken away.
 - It is about this connection. What an AI asks the Concierge or another agent in a conversation is
   answered by the rights of who answers and who asks, not by this choice.
 

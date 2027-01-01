@@ -702,6 +702,14 @@ class OAuth:
                 ).fetchall():
                     before = before or str(old)
                     self._revoke_grant(conn, str(old))
+                if before is None:
+                    # The last one ended already: what it saw still holds for the next.
+                    last = conn.execute(
+                        "SELECT id FROM oauth_grant WHERE principal = ?"
+                        " ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                        (entity.id,),
+                    ).fetchone()
+                    before = str(last[0]) if last is not None else None
             conn.execute(
                 "INSERT INTO oauth_grant (id, client, principal, assignment, resource,"
                 " expires_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",

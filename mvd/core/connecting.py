@@ -165,6 +165,9 @@ def connect_new(
             ]
             with core.store.unit() as conn:
                 choices.put_own(conn, way, sees)
+            core.audit.append(
+                who.actor, MANAGE, f"principal:{entity.id} connection={way} {said(sees)}", "ok"
+            )
         return Made(entity, assignment, answer, tuple(more))
 
     line = f"connect name={name} via={via or 'oauth'} end={days} gets_end={gets_end}"

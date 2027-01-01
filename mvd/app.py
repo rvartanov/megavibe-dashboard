@@ -88,7 +88,7 @@ from mvd.core.last_method import WorkingMethods
 from mvd.core.links import Links
 from mvd.core.mcp import PATH as MCP_PATH
 from mvd.core.mcp import URL_PATH as MCP_URL_PATH
-from mvd.core.mcp import BareRoute, McpServer
+from mvd.core.mcp import BareRoute, McpServer, changing_tools
 from mvd.core.oauth import OAuth
 from mvd.core.oidc import OIDC
 from mvd.core.packages import Packages
@@ -405,6 +405,7 @@ def build_core(
         domains=tuple(domains),
         origins=allowed,
     )
+    perms.changing_tools = changing_tools(core)
     for domain in domains:
         if domain.secret_store is not None:
             # The vault keeps the secrets set on the Settings page (ADR 0011 decision 8).

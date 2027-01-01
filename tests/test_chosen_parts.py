@@ -385,3 +385,58 @@ def test_a_tool_that_runs_for_it_has_its_limit(
     narrow = core.identities.lookup(token)[1]  # type: ignore[index]
     answer = run_tool(core, narrow, tools_of(core)["monitoring_status"], {})
     assert answer.is_error
+
+
+def test_a_replaced_key_loses_what_its_successor_loses(
+    core: Core, client: TestClient, boss: dict[str, str]
+) -> None:
+    """It works for another day, and it is the same connection."""
+    _, key, token = _agent(core)
+    _choose(client, boss, key, "part:tasks", "part:docs")
+    made = client.post(f"/api/core/tokens/{key}/replace", json={"days": 9}, headers=boss).json()
+    new = core.identities.lookup(made["token"])[0]  # type: ignore[index]
+    _choose(client, boss, new, "part:tasks/task_list", "part:monitoring")
+    assert _list(client, token) == {"task_list"} | ALWAYS  # less, and nothing new
+    assert "monitoring_status" in _list(client, made["token"])
+
+
+def test_a_tool_that_reads_opens_no_change_for_another(
+    core: Core, client: TestClient, boss: dict[str, str]
+) -> None:
+    _, key, token = _agent(core)
+    _choose(client, boss, key, "part:tasks/task_list", "part:core/file_read")
+
+    def allowed(action: str) -> bool:
+        found = core.identities.lookup(token)
+        assert found is not None
+        return core.permissions.allowed(found[1], action, "board:x")
+
+    assert allowed("tasks.task.read")
+    assert not allowed("tasks.task.update")
+    _choose(client, boss, key, "part:tasks/task_list", "part:tasks/task_update")
+    assert allowed("tasks.task.update")
+
+
+def test_the_log_names_what_was_chosen(
+    core: Core, client: TestClient, boss: dict[str, str]
+) -> None:
+    body = {"name": "helper", "grants": [{"pattern": "tasks.*"}], "places": ["part:tasks"]}
+    made = client.post("/api/core/estate/connections", json=body, headers=boss)
+    assert made.status_code == 201
+    assert any(
+        e.action == "core.role.manage" and e.target.endswith("sees=1: part:tasks")
+        for e in core.audit.entries()
+    )
+
+
+def test_what_two_choices_share() -> None:
+    def of(*places: str) -> frozenset[str]:
+        return frozenset(places)
+
+    assert choices.common(None, None) is None
+    assert choices.common(None, of("part:a")) == of("part:a")
+    assert choices.common(of("part:a"), None) == of("part:a")
+    assert choices.common(of("part:a", "part:b/x"), of("part:a/y", "part:b")) == of(
+        "part:a/y", "part:b/x"
+    )
+    assert choices.common(of("part:a"), of("part:ab")) == of()

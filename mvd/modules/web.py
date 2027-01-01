@@ -316,6 +316,9 @@ def router(core: Core) -> APIRouter:
         def run() -> None:
             with core.store.unit() as conn:
                 choices.put_modules(conn, connection, wanted)
+                for old in core.identities.replaced_by(connection):  # it can work a day longer
+                    had = choices.modules_of(core.store, old)
+                    choices.put_modules(conn, old, choices.common(had, wanted) or ())
                 for place in changed[1:]:
                     core.audit.append(who.actor, MANAGE, f"{place} {said(place)}", "ok")
 

@@ -26,6 +26,7 @@ from mvd_agent.runner.service import describe
 from strong import strong_headers
 
 from mvd.app import build_core, create_app
+from mvd.core import choices
 from mvd.core.context import Core
 from mvd.core.events import Event
 from mvd.core.identity import Kind, Principal, Restriction
@@ -344,6 +345,28 @@ def test_a_full_queue_refuses(world: World) -> None:
 
 
 # -- the last moment ----------------------------------------------------------------------
+
+
+def test_what_was_taken_from_the_connection_stops_its_order_too(world: World) -> None:
+    """A person took this part of MVD from the connection that asked (ADR 0027 decision 34)."""
+    first = world.ask().json()["id"]
+    token = world.token["Authorization"].removeprefix("Bearer ")
+    key = world.core.identities.lookup(token)[0]  # type: ignore[index]
+
+    def see(places: list[str] | None) -> None:
+        with world.core.store.unit() as conn:
+            choices.put_own(conn, key, places)
+
+    see(["part:tasks"])
+    assert Orders(world.core).claim("server-a") == (None, [])
+    see(None)
+    assert world.follow(first)["code"] == "right_ended"
+    second = world.ask().json()["id"]
+    see(["part:system"])
+    offered, _ = Orders(world.core).claim("server-a")
+    assert offered is not None
+    see(None)
+    assert world.follow(second)["code"] is None
 
 
 def test_what_ended_after_the_ask_gives_no_order(world: World) -> None:

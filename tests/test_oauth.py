@@ -1372,6 +1372,10 @@ def test_an_app_sees_what_was_chosen_when_it_connected(core: Core, client: TestC
         return names(_exchange(client, code, verifier).json()["access_token"])
 
     assert reconnected() == first
+    # Also when the last one had ended before.
+    [last] = core.oauth.connections()
+    core.oauth.end_connection(last.id)
+    assert reconnected() == first
     assert "task_list" not in reconnected(places=["part:monitoring"])
     assert {"task_list", "monitoring_status"} <= reconnected(places=None)
     # And it is changed on the page of the agent.

@@ -1144,6 +1144,18 @@ class Identities:
             row = conn.execute("SELECT principal FROM token WHERE id = ?", (token_id,)).fetchone()
         return str(row[0]) if row else None
 
+    def replaced_by(self, token_id: str) -> list[str]:
+        """The keys that this one took the place of, directly or through another; they can work
+        for a while longer."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "WITH RECURSIVE line(id) AS (SELECT id FROM token WHERE replaced_by = ?"
+                " UNION SELECT t.id FROM token t JOIN line ON t.replaced_by = line.id)"
+                " SELECT id FROM line",
+                (token_id,),
+            ).fetchall()
+        return [str(r[0]) for r in rows]
+
     def revoke_with_successors(self, token_id: str) -> None:
         """Revoke a token and every one that took its place. For who knows a key by the id it
         first had, such as a service that brought it in."""
