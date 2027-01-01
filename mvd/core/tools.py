@@ -65,6 +65,9 @@ class Tool:
     # For a tool without one action of its own, or that is not for every kind of caller: whether
     # it is shown to a caller (it is still the handler that checks).
     shown: Callable[[Principal], bool] | None = None
+    # Other actions that reach it too: who may do one of them is shown it as well, such as a key
+    # that is limited to one. Which of them counts, the handler decides.
+    also: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.schema.get("type") != "object":

@@ -169,7 +169,8 @@ def visible(core: Core, who: Principal, tools: Mapping[str, Tool]) -> list[Tool]
     return [
         t
         for t in tools.values()
-        if (t.action is None or t.action in allowed) and (t.shown is None or t.shown(who))
+        if (t.action is None or not allowed.isdisjoint((t.action, *t.also)))
+        and (t.shown is None or t.shown(who))
     ]
 
 
