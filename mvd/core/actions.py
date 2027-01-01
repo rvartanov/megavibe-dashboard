@@ -94,7 +94,14 @@ class ActionRegistry:
         self._actions: dict[str, Action] = {}
 
     def register(self, actions: Iterable[Action], *, domain: str) -> None:
+        actions = tuple(actions)
+        named = {a.name: a for a in actions}
         for action in actions:
+            if action.given_by:
+                giver = named.get(action.given_by)
+                # Risky, or a wildcard would hand the right on after all.
+                if giver is None or giver.risk is not Risk.RISKY or giver.given_by:
+                    raise ValueError(f"{action.name}: {action.given_by} cannot give it")
             if action.domain != domain:
                 raise ValueError(f"{action.name} does not belong to domain {domain}")
             if action.name in RETIRED:

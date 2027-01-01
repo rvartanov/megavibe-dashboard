@@ -117,7 +117,8 @@ De eerste mogelijkheid is steeds het advies.
    op het bereik `module:<naam>/<actie>`. Eén recht dekt een hele module of één actie.
    - **Alleen een recht dat een module noemt telt hier.** Een recht zonder bereik, een jokerteken of de sjablonen kijker en beheerder
      geven niets. Anders had iedereen met een ruim kijkrecht elke nieuwe module meteen. Wie
-     `modules.module.manage` heeft, geeft deze rechten.
+     `modules.module.manage` heeft, geeft deze rechten, ook zonder ze zelf te hebben; wie er alleen een heeft, geeft het niet door.
+     Dat houdt beheren en gebruiken uit elkaar in de lijst, maar het is geen muur: een beheerder kan een agent een recht geven en die agent verbinden.
    - Het manifest noemt het risico; de beheerder kan het verhogen, nooit verlagen. Gaat het risico omhoog, dan dekt een oud recht voor het
      lagere de actie niet meer.
    - De standen vrij, melden en goedkeuren werken bij wijzigen. Kijken is in MVD altijd vrij, dus een actie die iets privés toont, zoals

@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from mvd.app import DOMAINS, build_core
-from mvd.core.actions import Action, Risk
+from mvd.core.actions import Action, ActionRegistry, Risk
 from mvd.core.context import Core, Forbidden
 from mvd.core.domain import Domain
 from mvd.core.identity import Kind, Principal
 from mvd.core.packages import Part
-from mvd.core.permissions import GrantError, Mode
+from mvd.core.permissions import GrantError, Mode, RoleTemplate
 
 LOOK, RUN, MANAGE = "sample.thing.read", "sample.thing.run", "sample.thing.manage"
 SAMPLE = Domain(
@@ -25,6 +27,7 @@ SAMPLE = Domain(
         Action(LOOK, Risk.READ, "x", given_by=MANAGE),
         Action(RUN, Risk.WRITE, "x", given_by=MANAGE),
     ),
+    roles=(RoleTemplate("sample-user", "x", (LOOK,)),),
     packages=(Part("sample", look=(LOOK,), work=(RUN,), by_name=(MANAGE,), places=("thing",)),),
 )
 
@@ -110,6 +113,58 @@ def test_a_right_to_manage_that_asks_first_gives_nothing_on(
         core.permissions.grant(agent, by=admin, pattern=LOOK, scope="thing:one")
 
 
+def test_the_strictest_right_to_manage_counts(
+    core: Core, admin: Principal, agent: Principal
+) -> None:
+    def give(**how: Any) -> None:
+        core.permissions.grant(agent, by=admin, pattern=RUN, scope="thing:one", **how)
+
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern=MANAGE, scope="thing:one")
+    strict = core.permissions.grant(
+        admin, by=admin, bootstrap=True, pattern=MANAGE, mode=Mode.APPROVE
+    )
+    with pytest.raises(GrantError, match="do not hold"):
+        give()
+    core.permissions.revoke(strict.id)
+    role = core.roles.create_role("helper", by=admin)
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern=MANAGE, mode=Mode.REPORT)
+    with pytest.raises(GrantError, match="looser"):
+        give()
+    give(mode=Mode.REPORT)
+    other = core.identities.add("other", Kind.PERSON)
+    core.permissions.grant(other, by=other, bootstrap=True, role="admin")
+    core.permissions.grant(other, by=other, bootstrap=True, pattern=MANAGE)
+    core.permissions.grant_holder(role.holder, by=other, pattern=MANAGE, mode=Mode.APPROVE)
+    core.roles.assign(role.id, by=other, principal=admin)
+    with pytest.raises(GrantError, match="do not hold"):
+        give(mode=Mode.REPORT)
+
+
+def test_who_only_has_it_does_not_hand_it_on(
+    core: Core, admin: Principal, agent: Principal
+) -> None:
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern=MANAGE)
+    user = core.identities.add("user", Kind.PERSON)
+    core.permissions.grant(user, by=admin, pattern=RUN, scope="thing:one")
+    assert _may(core, user, RUN)
+    with pytest.raises(GrantError, match="do not hold"):
+        core.permissions.grant(agent, by=user, pattern=RUN, scope="thing:one/a")
+
+
+def test_exceptions_and_an_end_bind_who_manages(
+    core: Core, admin: Principal, agent: Principal
+) -> None:
+    soon = (datetime.now(UTC) + timedelta(days=1)).isoformat(timespec="seconds")
+    core.permissions.grant(
+        admin, by=admin, bootstrap=True, pattern=MANAGE, excluded=["thing:one"], ends_at=soon
+    )
+    for scope, end in (("thing:one", soon), ("thing:two", None)):
+        with pytest.raises(GrantError):
+            core.permissions.grant(agent, by=admin, pattern=LOOK, scope=scope, ends_at=end)
+    core.permissions.grant(agent, by=admin, pattern=LOOK, scope="thing:two", ends_at=soon)
+    assert _may(core, agent, LOOK, "thing:two/a")
+
+
 def test_managing_is_not_using(core: Core, admin: Principal) -> None:
     core.permissions.grant(admin, by=admin, bootstrap=True, pattern=MANAGE)
     assert not _may(core, admin)
@@ -120,6 +175,25 @@ def test_a_package_on_one_thing_counts(core: Core, admin: Principal, agent: Prin
     core.permissions.grant(agent, by=admin, role="package:sample.look", scope="thing:one")
     assert _may(core, agent)
     assert not _may(core, agent, LOOK, "thing:two/a")
+    with pytest.raises(GrantError, match="names what it is for"):
+        core.permissions.grant(agent, by=admin, role="package:sample.look")
+
+
+def test_a_template_never_counts(core: Core, admin: Principal, agent: Principal) -> None:
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern=MANAGE)
+    core.permissions.grant(agent, by=admin, bootstrap=True, role="sample-user", scope="thing:one")
+    assert not _may(core, agent)
+
+
+@pytest.mark.parametrize("giver", ["sample.thing.none", LOOK, RUN, "other.thing.manage"])
+def test_it_is_given_by_a_risky_action_of_the_same_domain(giver: str) -> None:
+    actions = (
+        Action(MANAGE, Risk.RISKY, "x"),
+        Action(RUN, Risk.WRITE, "x"),
+        Action(LOOK, Risk.READ, "x", given_by=giver),
+    )
+    with pytest.raises(ValueError, match="cannot give it"):
+        ActionRegistry().register(actions, domain="sample")
 
 
 def test_an_action_for_everybody_is_not_given_by_name() -> None:

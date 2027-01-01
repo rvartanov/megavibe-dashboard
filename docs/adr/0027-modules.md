@@ -117,7 +117,8 @@ The first option of each is the advice.
    on the scope `module:<name>/<action>`. One grant covers a module or one action.
    - **Only a grant that names a module counts here.** A grant without a scope, a wildcard or the templates viewer and admin
      give nothing. Otherwise everyone with a wide right to look would have every new module at once. Whoever holds
-     `modules.module.manage` gives these grants.
+     `modules.module.manage` gives these grants, also without having them; whoever only has one does not hand it on.
+     That keeps managing and using apart in the list, but it is no wall: who manages can give an agent a right and connect that agent.
    - The manifest states the risk; the maintainer can raise it, never lower it. When the risk goes up, an old grant for the lower one
      no longer covers the action.
    - The modes free, report and approve work for changing. Looking is always free in MVD, so an action that shows private things, such as

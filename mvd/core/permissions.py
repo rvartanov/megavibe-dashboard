@@ -972,7 +972,8 @@ class Permissions:
             raise GrantError(f"pattern matches no action: {pattern}")
         if scope is not None and not self.scope_ok(scope):
             raise GrantError("invalid scope")
-        if scope is None and any(a.given_by and a.name == pattern for a in self._actions):
+        named = offer.actions if offer is not None else (pattern,)
+        if scope is None and any(a.given_by and a.name in named for a in self._actions):
             raise GrantError("this right names what it is for")
         if offer is not None:
             if scope is not None and scope.partition(":")[0] not in offer.places:
@@ -1027,7 +1028,7 @@ class Permissions:
             a.name
             for a in self._actions
             if a.risk is not Risk.READ and _covers(pattern, a.name, a.risk)
-        }
+        } | {a.given_by for a in self._actions if a.given_by and a.name == pattern}
         modes = []
         # What a role gives counts too: a stricter mode that comes with it binds the holder.
         for grant in self.effective_grants(holder):
@@ -1217,14 +1218,11 @@ class Permissions:
             except UnknownActionError:
                 return False
             if registered.given_by:
-                giver = self._actions.get(registered.given_by)
-                if any(
-                    _grant_holds_within(grant, scope, excluded)
-                    and grant.mode is not Mode.APPROVE
-                    and self.gives(grant, giver)
-                    for grant in own
-                ):
-                    return True
+                # Whoever manages these things gives it, also without having it; who only has it
+                # does not. A right to manage that asks first gives nothing on.
+                registered = self._actions.get(registered.given_by)
+                if scope is None or self._floor(holder, registered.name, scope) is Mode.APPROVE:
+                    return False
             return any(
                 _grant_holds_within(grant, scope, excluded) and self.gives(grant, registered)
                 for grant in own
@@ -1625,7 +1623,8 @@ class Permissions:
         """Whether a grant is for this action, at whatever place. An action that is given one
         thing at a time (``Action.given_by``) takes a right that names both it and the thing."""
         if action.given_by:
-            return grant.scope is not None and action.name in self._patterns(grant)
+            named = grant.actions if grant.pattern is None else (grant.pattern,)
+            return grant.scope is not None and action.name in named
         return any(_covers(p, action.name, action.risk) for p in self._patterns(grant))
 
     def patterns(self, grant: Grant | HolderGrant) -> tuple[str, ...]:
