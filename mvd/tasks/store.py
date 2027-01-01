@@ -183,6 +183,17 @@ SCHEMA = Schema(
             without=(("task", "owner_kind = 'group'"),),
             way_out=GROUPS_LEFT,
         ),
+        Migration(
+            5,
+            "tasks for a message that was not read",
+            (
+                # MVD made these itself (ADR 0023 decision 6), to read this message.
+                """CREATE TABLE task_missed (
+                    task    INTEGER PRIMARY KEY REFERENCES task(number),
+                    message TEXT NOT NULL
+                ) STRICT""",
+            ),
+        ),
     ),
 )
 
@@ -601,6 +612,14 @@ class Tasks:
             ).fetchone()
         return None if row is None else (str(row[0]), str(row[1]))
 
+    def missed(self, number: int) -> str | None:
+        """The message this task is there to read, when MVD made it for one that was missed."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT message FROM task_missed WHERE task = ?", (number,)
+            ).fetchone()
+        return None if row is None else str(row[0])
+
     def waiting_owner(self) -> str | None:
         """Who the entries of ``waiting`` wait on; None until the register was imported."""
         with self._store.reading() as conn:
@@ -616,8 +635,10 @@ class Tasks:
         fields: Mapping[str, Any],
         *,
         source: tuple[str, str] | None = None,
+        missed: str | None = None,
     ) -> Task:
-        """A new task at the bottom of ``todo``. ``fields`` were checked by the caller."""
+        """A new task at the bottom of ``todo``. ``fields`` were checked by the caller.
+        ``missed``: MVD makes it, for ``who`` to read this message."""
         with self._store.unit() as conn:
             self._room(conn, board)
             now = utc_now()
@@ -649,7 +670,11 @@ class Tasks:
                     "INSERT INTO task_source (kind, ref, task) VALUES (?, ?, ?)",
                     (*source, task.number),
                 )
-            self._record(conn, who, task, "created", [])
+            if missed is not None:
+                conn.execute(
+                    "INSERT INTO task_missed (task, message) VALUES (?, ?)", (task.number, missed)
+                )
+            self._record(conn, who, task, "created" if missed is None else "missed", [])
         return task
 
     def change(

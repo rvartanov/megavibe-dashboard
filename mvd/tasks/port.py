@@ -8,6 +8,7 @@ A task from a message holds no word of it: its title is empty here and shown per
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -16,7 +17,7 @@ from mvd.core.context import Core
 from mvd.core.identity import Principal
 from mvd.core.taskport import MESSAGE, WAITING, TaskPortError, TaskTurn
 from mvd.tasks import pings
-from mvd.tasks.store import ESTATE, MAX_TITLE, Conflict, Task, TaskError, Tasks, board_scope
+from mvd.tasks.store import ESTATE, MAX_TITLE, Conflict, Full, Task, TaskError, Tasks, board_scope
 
 CLOSED = {"done": "done", "refused": "refused", "retired": "dropped"}
 
@@ -72,9 +73,11 @@ def changed(core: Core, who: Principal, before: Task | None, after: Task) -> Non
 
 
 @contextmanager
-def _errors() -> Iterator[None]:
+def _errors(*but: type[TaskError]) -> Iterator[None]:
     try:
         yield
+    except but:
+        raise
     except TaskError as exc:
         raise TaskPortError(str(exc)) from None
 
@@ -109,30 +112,29 @@ class Port:
         return (task.owner_kind, task.owner) == ("principal", principal)
 
     def message_missed(
-        self, sender: Principal, message: str, space: str, receiver: str, text: str
+        self, message: str, space: str, receiver: Principal, text: str
     ) -> str | None:
-        owner = self._core.identities.get(receiver)
-        boards = dict.fromkeys((board_for(self._store, space), ESTATE))
-        board = next(
-            (
-                b
-                for b in boards
-                if owner and owner.active and pings.reads(self._core, owner, board_scope(b))
-            ),
-            None,
-        )
-        if board is None:
-            return None
-        with _errors(), self._core.store.unit():
-            fields = {**new_fields(receiver, (MESSAGE, message)), "text": text}
-            made = self._store.add(sender, board, fields)
-            changed(self._core, sender, None, made)
-        return made.id
+        fields = {**new_fields(receiver.id, (MESSAGE, message)), "text": text}
+        for board in dict.fromkeys((board_for(self._store, space), ESTATE)):
+            if not pings.reads(self._core, receiver, board_scope(board)):
+                continue
+            with contextlib.suppress(Full), _errors(Full), self._core.store.unit():
+                made = self._store.add(receiver, board, fields, missed=message)
+                pings.ping(self._core, made, "push.event.task", f"v{made.version}")
+                return made.id
+        return None
 
-    def missed_settled(self, receiver: Principal, task: str) -> None:
+    def missed_waits(self, receiver: Principal, task: str) -> bool:
         now = self._store.get(int(task.removeprefix("T-")))
-        if now.status != "done" and (now.owner_kind, now.owner) == ("principal", receiver.id):
-            self._put(receiver, now, _status("done"))
+        return now.status != "done" and (now.owner_kind, now.owner) == ("principal", receiver.id)
+
+    def missed_settled(self, receiver: Principal, task: str, *, read: bool) -> None:
+        if self.missed_waits(receiver, task):
+            now = self._store.get(int(task.removeprefix("T-")))
+            fields = _status("done" if read else "retired")
+            with _errors(), self._core.store.unit():
+                name = "missed_read" if read else "missed_over"
+                changed(self._core, receiver, now, self._store.change(receiver, now, fields, name))
 
     def entry_written(
         self, who: Principal, key: str, state: str, *, what: str, new_text: bool, page: str | None
@@ -169,6 +171,9 @@ class Port:
         for task in self._store.find(boards, owners=owners):
             source = self._store.source(task.number)
             if task.status == "done" or (source is not None and source[0] == MESSAGE):
+                continue
+            # To read something, and made by nobody: no work for an AI of MVD itself.
+            if self._store.missed(task.number) is not None:
                 continue
             changes = self._store.changes(task.number)
             put = [(at, author) for at, author, _, status in changes if status]

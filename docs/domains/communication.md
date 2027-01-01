@@ -57,8 +57,9 @@ Participants are principals; the hub's domains are **spaces**. Everything works 
   after 4, 24 or 72 hours ("Missed messages" in the conversation; everyone in it sees that it is
   on). Who is named with @ in a message from then on and has not read it in time gets one open task
   for that conversation, on the board of its space or else `estate`. The task links to the message
-  and holds no word of it, and closes once it is read. Who reads no such board gets no task: then
-  there is a [case](concierge.md). A missed message that holds what looks like a key or a token
+  and holds no word of it, and closes once it is read. MVD is shown as its
+  maker, and its own AI does not work on it. Who reads no such board, or when there is no room on it,
+  gets no task: then there is a [case](concierge.md). A missed message that holds what looks like a key or a token
   is a case too, without the text. A muted or stopped sender, a task and a request do not count.
   MVD only looks at who was named and what was read; it does nothing that a message says. What it
   handed on is in the audit log as `communication.message.missed`. Not for private conversations.

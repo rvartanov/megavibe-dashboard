@@ -951,14 +951,14 @@ def listen(cases: Cases, subscribe: Any) -> None:
                 MISSED,
                 f"conversation:{conversation}",
                 key="case.signal.message_missed",
-                data={"names": event.data.get("names")},
+                data={k: event.data.get(k) for k in ("names", "since")},
                 reopen=False,  # told every round, like a date
             )
 
     def missed_checked(event: Event) -> None:
         still = event.data.get("open")
         if isinstance(still, list):
-            for subject in cases.open_subjects(MISSED):
+            for subject in cases.quiet_subjects(MISSED):
                 if subject.removeprefix("conversation:") not in still:
                     cases.clear(MISSED, subject, key="case.signal.message_read")
 
@@ -970,7 +970,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
                 WRITTEN_KEY,
                 f"conversation:{conversation}",
                 key="case.signal.message_secret",
-                data={},
+                data={"message": event.data.get("message")},
             )
 
     subscribe("communication.message.missed", message_missed)

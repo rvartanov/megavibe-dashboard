@@ -606,6 +606,11 @@ class Conversations:
             return replace(conversation, members=members)
         return conversation
 
+    def whole(self, conversation_id: str) -> Conversation:
+        """As it is stored, for MVD itself: who may see it is for the caller to check."""
+        with self._store.reading() as conn:
+            return self._conversation(conn, conversation_id)
+
     def to_join(self, who: Principal) -> list[tuple[str, str, str]]:
         """``(id, scope, right)`` of the conversations ``who`` is in through a right, to oversee
         or as one of the group, and not yet by name. A private conversation is never among

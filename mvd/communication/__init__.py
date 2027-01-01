@@ -21,6 +21,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, status
@@ -315,6 +316,14 @@ class Service:
         ):
             return {"may_mark": False, "readers": []}
         return {"may_mark": True, "readers": self._new_readers(conversation)}
+
+    def present(self, conversation_id: str) -> frozenset[str]:
+        """Who is in a conversation now: by invitation, or through a right they still have."""
+        found = self.store.whole(conversation_id)
+        named = {m.principal for m in found.members if not m.oversees}
+        if all(not m.oversees for m in found.members):
+            return frozenset(named)
+        return frozenset(named | set(self._by_right(found.scope, found.grouped)))
 
     def missed(self, who: Principal, conversation_id: str) -> dict[str, Any]:
         """Whether what is missed here becomes a task, after how many hours, and who may say so."""
@@ -1940,6 +1949,16 @@ PACKAGES = (
         ),
     ),
 )
+
+
+def look_for_missed(core: Core, *, read_only: bool = False, now: datetime | None = None) -> int:
+    """The server's round for messages that were not read in time. ``read_only``: only end what
+    was read since, which costs next to nothing."""
+    present = Service(core, core.perform).present
+    if read_only:
+        missed.end_read(core, present)
+        return 0
+    return missed.look(core, present, now)
 
 
 DOMAIN = Domain(

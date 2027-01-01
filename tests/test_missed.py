@@ -12,11 +12,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mvd.app import build_core, create_app
-from mvd.communication import missed
-from mvd.communication.conversations import MANAGE, READ, TASK_ASSIGN, WRITE, Conversations
+from mvd.communication import Service as Conversation
+from mvd.communication import look_for_missed, missed, muting
+from mvd.communication.conversations import MANAGE, OVERSEE, READ, TASK_ASSIGN, WRITE, Conversations
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.sessions import COOKIE
+from mvd.tasks import Service
+from mvd.tasks import store as task_store
+from mvd.tasks.port import new_fields
 from mvd.tasks.store import Tasks
 
 MVD = "https://mvd.example.test"
@@ -53,7 +57,7 @@ class World:
         return self.chats.post(self.writer, chat, f"@{to} {text}", **more).id
 
     def later(self, hours: float = 5) -> int:
-        return missed.look(self.core, datetime.now(UTC) + timedelta(hours=hours))
+        return look_for_missed(self.core, now=datetime.now(UTC) + timedelta(hours=hours))
 
     def tasks(self) -> list[Any]:
         store = Tasks(self.core.store)
@@ -67,6 +71,11 @@ class World:
                 "SELECT subject, closed_at IS NULL FROM concierge_case WHERE kind = ?", (kind,)
             ).fetchall()
         return [(str(r[0]), bool(r[1])) for r in rows]
+
+    def calm(self) -> None:
+        """As if the last news of every case was a while ago."""
+        with self.core.store.unit() as conn:
+            conn.execute("UPDATE concierge_case_entry SET at = '2026-01-01T00:00:00.000000+00:00'")
 
     def browser(self, who: Principal) -> TestClient:
         token = self.core.identities.issue_token(who.id, "page")[1]
@@ -129,12 +138,92 @@ def test_a_task_that_was_closed_or_given_away_is_left_alone(world: World) -> Non
     assert world.tasks()[0].status == "todo"
 
 
+@pytest.mark.parametrize("how", ["closed", "given away"])
+def test_what_is_missed_after_that_gets_a_task_of_its_own(world: World, how: str) -> None:
+    world.on()
+    world.post()
+    world.later()
+    store, (task,) = Tasks(world.core.store), world.tasks()
+    done = {"status": "done", "outcome": "done", "note": "", "waiting_on": ""}
+    fields = done if how == "closed" else {"owner": world.admin.id}
+    store.change(world.reader, task, fields, "updated")
+    assert world.later() == 0
+    world.post("And the pond")
+    assert world.later() == 1
+    assert [(t.owner, t.status) for t in world.tasks()][1:] == [(world.reader.id, "todo")]
+
+
+def test_mvd_made_it_and_no_ai_of_its_own_works_on_it(world: World) -> None:
+    world.on()
+    world.post()
+    world.later()
+    service, (task,) = Service(world.core, world.core.perform), world.tasks()
+    assert service.show(world.reader, task)["created_by"]["name"] == "MVD"
+    port = world.core.tasks.port
+    assert port is not None
+    Tasks(world.core.store).comment(world.admin, task, "Look at this")
+    assert port.turns(world.reader) == []
+    world.chats.mark_read(world.reader, world.chat, None)
+    look_for_missed(world.core, read_only=True)
+    history = service.versions(world.reader, world.tasks()[0])
+    assert [(v["change"], v["author_name"]) for v in history] == [
+        ("missed_read", "MVD"),
+        ("missed", "MVD"),
+    ]
+
+
+def test_what_is_passed_over_holds_nobody_else_up(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(missed, "MOST", 2)
+    world.on()
+    loud = world.add("agent-e")
+    world.chats.add_member(world.admin, world.chat, loud.name)
+    for n in range(4):
+        chat = world.chats.visible(loud, world.chat)
+        world.chats.post(loud, chat, f"@agent-b number {n} {'x' * n}", repeats=True)
+    muting.mute(world.core.store, world.reader.id, loud.id, True)
+    world.post()
+    assert world.later() == 1
+
+
+def test_who_lost_the_right_to_oversee_gets_nothing(world: World) -> None:
+    watcher = world.add("agent-w", "tasks.*")
+    right = world.core.permissions.grant(
+        watcher, by=world.admin, bootstrap=True, pattern=OVERSEE, scope="conversation:general"
+    )
+    chats = Conversation(world.core, world.core.perform)
+    chats.conversations(watcher)
+    world.chats = chats.store
+    world.on()
+    world.post(to="agent-w")
+    world.later()
+    assert [t.owner for t in world.tasks()] == [watcher.id]
+    world.post("And the pond", to="agent-w")
+    world.core.permissions.revoke(right.id)
+    world.later()
+    assert [(t.status, t.outcome) for t in world.tasks()] == [("done", "dropped")]
+
+
+def test_a_round_looks_only_at_what_was_not_read(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.on()
+    asked: list[str] = []
+    with world.core.store.unit() as conn:
+        conn.set_trace_callback(asked.append)
+        missed._due(world.core.store, datetime.now(UTC))
+        conn.set_trace_callback(None)
+        (query,) = [q for q in asked if "comm_watch" in q]
+        plan = [str(r[3]) for r in conn.execute("EXPLAIN QUERY PLAN " + query)]
+    assert not [line for line in plan if line.startswith("SCAN") and "n VIRTUAL" not in line][1:]
+    assert any("comm_message_by_conversation (conversation=? AND seq>?)" in p for p in plan), plan
+
+
 def test_who_sees_the_task_sees_only_what_they_may(world: World) -> None:
     world.on()
     world.post()
     world.later()
-    from mvd.tasks import Service
-
     outsider = world.add("agent-c", "tasks.*")
     service, (task,) = Service(world.core, world.core.perform), world.tasks()
     assert "garden" in service.show(world.reader, task)["title"]
@@ -154,8 +243,46 @@ def test_who_reads_no_board_gets_a_case_instead(world: World) -> None:
     world.later(60)
     assert len(world.cases("communication.missed")) == 1
     world.chats.mark_read(other, world.chat, None)
+    world.calm()
     world.later()
     assert world.cases("communication.missed") == [(subject, False)]
+
+
+def test_a_case_closed_by_hand_comes_back_for_what_is_missed_later(world: World) -> None:
+    other = world.add("agent-d")
+    world.chats.add_member(world.admin, world.chat, other.name)
+    world.on()
+    world.post(to="agent-d")
+    world.later()
+    with world.core.store.unit() as conn:
+        conn.execute("UPDATE concierge_case SET closed_at = '2027-01-01', closed_by = 'person:x'")
+    world.later()
+    assert [is_open for _, is_open in world.cases("communication.missed")] == [False]
+    world.chats.mark_read(other, world.chat, None)
+    world.post("And the pond", to="agent-d")
+    world.later()
+    assert [is_open for _, is_open in world.cases("communication.missed")] == [False, True]
+
+
+def test_a_full_board_gives_way_to_the_next_and_then_to_a_case(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = Tasks(world.core.store)
+    store.add_board(world.admin, "garden", "Garden", {})
+    chat = world.chats.start(world.admin, "Two", members=["agent-a", "agent-b"], space="garden").id
+    world.chat = chat
+    world.on()
+    monkeypatch.setattr(task_store, "MAX_OPEN", 1)
+    other = {**new_fields(world.admin.id, None, "Dig")}
+    store.add(world.admin, "garden", other)
+    world.post()
+    world.later()
+    assert [t.board for t in world.tasks()] == ["garden", "estate"]
+    store.change(world.reader, world.tasks()[1], {"owner": world.admin.id}, "updated")
+    world.post("And the pond")
+    world.later()
+    assert len(world.tasks()) == 2
+    assert world.cases("communication.missed") == [(f"conversation:{chat}", True)]
 
 
 def test_a_key_in_a_missed_message_is_a_case_without_the_key(world: World) -> None:
@@ -173,8 +300,6 @@ def test_a_key_in_a_missed_message_is_a_case_without_the_key(world: World) -> No
 
 @pytest.mark.parametrize("why", ["muted", "stopped", "left", "off", "task", "not named"])
 def test_what_is_not_missed(world: World, why: str) -> None:
-    from mvd.communication import muting
-
     world.on()
     store = world.core.store
     if why == "task":
@@ -208,7 +333,7 @@ def test_who_leaves_ends_it(world: World) -> None:
     world.later()
     world.chats.leave(world.reader, world.chat)
     world.later()
-    assert world.tasks()[0].status == "done"
+    assert (world.tasks()[0].status, world.tasks()[0].outcome) == ("done", "dropped")
 
 
 def test_only_a_person_who_manages_members_turns_it_on(world: World) -> None:
