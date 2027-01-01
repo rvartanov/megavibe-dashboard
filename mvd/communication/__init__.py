@@ -26,6 +26,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from fastapi import Request as HttpRequest
 from pydantic import BaseModel, Field, StrictBool, StrictInt
 
+from mvd.communication import muting
 from mvd.communication.conversations import (
     CREATE,
     MANAGE,
@@ -55,6 +56,7 @@ from mvd.communication.conversations import (
     Message,
     NotFound,
     OldPage,
+    Stopped,
     TooMany,
     check_space,
     hub_keys,
@@ -112,7 +114,7 @@ from mvd.core.search import Source
 from mvd.core.sessions import COOKIE
 from mvd.core.taskport import MESSAGE
 from mvd.core.tools import Tool, ToolError
-from mvd.core.web import CallerDep
+from mvd.core.web import CallerDep, person_strong
 from mvd.core.web import perform as web_perform
 from mvd.core.web_files import attaching, files_schema, tool_errors
 
@@ -148,6 +150,7 @@ ROLES = (
 
 Perform = Callable[..., Any]
 FILE_KIND = "message"
+STOP = "core.principal.manage"  # who may pause an account may also only stop it writing
 log = logging.getLogger(__name__)
 
 
@@ -428,6 +431,38 @@ class Service:
         if not isinstance(upto, int) or isinstance(upto, bool):
             raise ConversationError("up_to is a whole number, 0 or more")
         self.store.mark_seen(who, self.readable(who), upto)
+
+    def muted(self, who: Principal) -> dict[str, Any]:
+        """Whom the caller muted; and for who may stop a sender, who is stopped."""
+        muted, stopped = muting.lists(self._core.store, who.id)
+        may_stop = self._core.permissions.allowed(who, STOP)
+        return {"muted": muted, "stopped": stopped if may_stop else [], "may_stop": may_stop}
+
+    def mute(self, who: Principal, ref: object, on: bool) -> None:
+        """The caller's own choice, so it needs no more than writing: a key that only reads
+        changes nothing. It is in the audit log, as an AI can so go deaf to who directs it."""
+        self._require_some(who, WRITE)
+        sender = self.store.sender(ref)
+        if sender == who.id:
+            raise ConversationError("nobody mutes themselves")
+        with self._core.store.unit():
+            muting.mute(self._core.store, who.id, sender, on)
+            change = "muted" if on else "heard again"
+            self._core.audit.append(who.actor, WRITE, f"principal:{sender} {change}", "ok")
+
+    def stop(self, who: Principal, ref: object, on: bool) -> None:
+        """Nobody hears a sender any more, or everybody again."""
+        self._require_some(who, READ)
+        sender = self.store.sender(ref)
+        if sender == who.id:
+            raise ConversationError("nobody stops themselves")
+        self._perform(
+            who,
+            STOP,
+            lambda: muting.stop(self._core.store, sender, on, who.actor),
+            scope=f"principal:{sender}",
+            detail=f"conversations={'stopped' if on else 'open'}",
+        )
 
     def attention(self, who: Principal) -> dict[str, Any]:
         self._require_some(who, READ)
@@ -857,6 +892,10 @@ class HandBack(BaseModel):
     reason: str = Field(min_length=1, max_length=MAX_NOTE)
 
 
+class Switch(BaseModel):
+    on: StrictBool
+
+
 class UpTo(BaseModel):
     up_to: int | None = Field(default=None, ge=0)
 
@@ -873,6 +912,10 @@ def _errors() -> Iterator[None]:
         ) from None
     except Conflict as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    except Stopped as exc:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, {"code": "stopped", "message": str(exc)}
+        ) from None
     except ConversationError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
 
@@ -1077,6 +1120,24 @@ def router(core: Core) -> APIRouter:
             service.mark_seen(who, body.up_to if body.up_to is not None else 0)
         return {"ok": True}
 
+    @api.get("/muted")
+    def muted(who: CallerDep) -> dict[str, Any]:
+        return service.muted(who)
+
+    @api.put("/muted/{sender}")
+    def mute(sender: str, body: Switch, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            service.mute(who, sender, body.on)
+        return service.muted(who)
+
+    @api.put("/stopped/{sender}")
+    def stop(sender: str, body: Switch, who: CallerDep, http: HttpRequest) -> dict[str, Any]:
+        if not body.on:  # as for an account: stopping stays quick, giving it back does not
+            person_strong(http, who, STOP, f"principal:{sender} conversations=open"[:200])
+        with _errors():
+            service.stop(who, sender, body.on)
+        return service.muted(who)
+
     @api.get("/attention")
     def attention(who: CallerDep) -> dict[str, Any]:
         return service.attention(who)
@@ -1198,6 +1259,13 @@ def tools(core: Core) -> list[Tool]:
         upto = args.get("up_to")
         call(lambda: service.mark_seen(who, upto))
         return {"ok": True}
+
+    def mute(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        on = args.get("on", True)
+        if not isinstance(on, bool):
+            raise ToolError("on is true or false")
+        call(lambda: service.mute(who, _string(args, "participant"), on))
+        return {"muted": service.muted(who)["muted"]}
 
     def attention(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         return service.attention(who)
@@ -1368,6 +1436,15 @@ def tools(core: Core) -> list[Tool]:
             mark_seen,
             action=READ,
             schema=schema({"up_to": {"type": "integer", "minimum": 0}}, ["up_to"]),
+        ),
+        Tool(
+            "hub_mute",
+            "Stop hearing from a participant: its messages stay readable but no longer wake you"
+            " or wait for you; tasks and requests still do. on=false undoes it.",
+            mute,
+            action=WRITE,
+            read_only=False,
+            schema=schema({"participant": text, "on": {"type": "boolean"}}, ["participant"]),
         ),
         Tool(
             "hub_attention",

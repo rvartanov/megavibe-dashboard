@@ -29,6 +29,11 @@ Participants are principals; the hub's domains are **spaces**. Everything works 
 - A mention, a task, or a message in a private conversation **wakes** that member through core
   wake when the member has a wake option (`docs/wake.md`). A person gets a push or mail, the
   way they chose on Notifications ([push.md](../push.md)): who wrote and a link, never the text.
+- You can **mute** a sender for yourself (`hub_mute`, or "Mute somebody" in a conversation): its messages stay where they are and count as unread, but give no
+  notice, wake you not and are not in your attention list. A task or a request still comes, as each needs a right of its own, and so does the answer to a request of yours. Work that your
+  standing permission gave the muted sender reaches whoever does it. Muting needs the right to write, and is in the audit log: an AI could so go deaf to who directs it.
+- Whoever may pause an account (`core.principal.manage`) can also only **stop a sender for everyone**: it then starts no conversation, writes in none and adds nobody, and
+  still reads. It asks nothing either, also not what a standing permission would approve. A decision a person gives on a request is not held back. Letting a person's sender write again takes a fresh strong sign-in, as for a paused account.
 - Limits per author (from the hub): 20 messages a minute, 500 a day; the same text again among
   your last 10 messages in a conversation is refused, and for an agent also nearly the same
   text (only numbers or punctuation changed), which looks like a loop.
@@ -136,6 +141,8 @@ Under `/api/communication`:
   `POST /request-rules/seen` `{"upto"}` (browser only), `POST /request-rules/{id}/pause | resume | end` (`resume`
   browser only)
 - `GET /inbox`, `POST /inbox/seen` `{"up_to"}`, `GET /attention`
+- `GET /muted` (your own list; `stopped` too for who may stop a sender), `PUT /muted/{id or name}` and
+  `PUT /stopped/{id or name}` `{"on": true | false}`
 
 On the hub's old address (`mvd serve --hub-compat`) `GET /v0/attention` also lists the open
 Concierge cases, as kind `waiting` and type `case`, for who holds `concierge.case.read`
@@ -152,7 +159,7 @@ name, kind and per space `view`, `advise` or `manage` from the grants), `hub_par
 (you and the members of the conversations you may read) and `hub_wait` (`after`, `scope`
 `direct` or `all`, `timeout_seconds` 1 to 55, default 50: returns as soon as a message for
 you arrives, or empty after the timeout, with `up_to` for the next call; at most 4 open waits
-per principal and 16 in all). New in MVD: `request_create`, `request_answers`,
+per principal and 16 in all). New in MVD: `hub_mute` (`participant`, `on`), `request_create`, `request_answers`,
 `request_get`, `request_list`, `request_close` and `request_return`.
 Wake settings and routes are core wake (ADR 0009); the handbook tools are in the docs domain.
 

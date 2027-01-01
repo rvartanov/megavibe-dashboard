@@ -42,6 +42,8 @@ function errorText(ctx, error) {
   if (aboutFile) return aboutFile;
   if (error?.status === 429) return ctx.t("communication.error.too_many");
   if (error?.status === 404) return ctx.t("communication.error.not_found");
+  if (error?.detail?.code === "stopped") return ctx.t("communication.error.stopped");
+  if (error?.detail?.code === "strong_sign_in") return ctx.t("error.strong_sign_in");
   if (error?.status === 403) return ctx.t("communication.error.forbidden");
   if (error?.status === 202) return ctx.t("communication.error.waits");
   if (error?.status === 400 || error?.status === 409) return ctx.t("communication.error.refused");
@@ -54,6 +56,22 @@ const quietIcon = (ctx, name, label) =>
 // Who is in a conversation; one that is there because it oversees the space says so.
 const memberNames = (ctx, members) =>
   members.map((m) => (m.oversees ? ctx.t("communication.member.oversees", { name: m.name }) : m.name)).join(", ");
+
+// Whom I do not want to hear, and for who may pause an account, whom nobody hears.
+function quietPart(ctx, members, me, quiet) {
+  const { t } = ctx;
+  const others = members.filter((m) => m.id !== me);
+  if (!others.length) return "";
+  const has = (list, m) => list.some((x) => x.id === m.id);
+  const button = (m, what, on) => {
+    const key = `communication.${what === "muted" ? "mute" : "stop"}.${on ? "do" : "undo"}`;
+    return `<button class="ds-btn" type="button" data-quiet="${what}" data-who="${esc(m.id)}" data-on="${on}" data-name="${esc(m.name)}" aria-label="${esc(t(`${key}_named`, { name: m.name }))}">${esc(t(key))}</button>`;
+  };
+  const rows = others.map((m) => `<li class="mvd-route"><span class="mvd-route__body"><strong>${esc(m.name)}</strong></span>
+    <span class="mvd-route__actions">${button(m, "muted", !has(quiet.muted, m))}${quiet.may_stop ? button(m, "stopped", !has(quiet.stopped, m)) : ""}</span></li>`);
+  return `<details class="mvd-mon-more"><summary>${esc(t("communication.mute.title"))}</summary>
+    <p class="ds-muted">${esc(t("communication.mute.hint"))}${quiet.may_stop ? ` ${esc(t("communication.stop.hint"))}` : ""}</p><ul class="mvd-role__list">${rows.join("")}</ul></details>`;
+}
 
 function conversationRow(ctx, c) {
   const state = c.waiting > 0
@@ -160,11 +178,12 @@ let open = null;
 async function showConversation(ctx, id, again = false) {
   const { main, t, json } = ctx;
   const before = beforeFromHash();
-  const [me, read, items, limits] = await Promise.all([
+  const [me, read, items, limits, quiet] = await Promise.all([
     json("/api/core/me"),
     json(`${API}/conversations/${encodeURIComponent(id)}?limit=${PAGE}&before=${before || NEWEST}`),
     attentionItems(json),
     loadLimits(ctx),
+    json(`${API}/muted`),
   ]);
   if (!onView(id)) return;
   const { conversation, messages } = read;
@@ -209,7 +228,7 @@ async function showConversation(ctx, id, again = false) {
       <span class="ds-hint" id="conv-reply-hint">${esc(t("communication.reply_hint"))}</span></label>
       ${filePicker(ctx, limits)}
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("communication.send"))}</button></div>
-    </form>${addForm ? addPanel({ id: "conv-member", label: t("communication.member.add"), quiet: true, body: addForm }) : ""}`;
+    </form>${addForm ? addPanel({ id: "conv-member", label: t("communication.member.add"), quiet: true, body: addForm }) : ""}${quietPart(ctx, conversation.members, me.id, quiet)}`;
   bindAddPanels(main);
   for (const run of main.querySelectorAll("[data-run]")) run.open = opened.has(run.dataset.run);
   // Open on what waits on me, so it is in view without scrolling.
@@ -260,6 +279,11 @@ async function showConversation(ctx, id, again = false) {
     if (!member) return;
     act(event.target, () => json(`${API}/conversations/${encodeURIComponent(id)}/members`, { method: "POST", body: JSON.stringify({ member }) }), t("communication.member.added"));
   });
+  for (const button of main.querySelectorAll("[data-quiet]")) {
+    const { quiet: what, who, on, name } = button.dataset;
+    const said = `communication.${what === "muted" ? "mute" : "stop"}.${on === "true" ? "done" : "undone"}`;
+    button.addEventListener("click", () => act(button, () => json(`${API}/${what}/${encodeURIComponent(who)}`, { method: "PUT", body: JSON.stringify({ on: on === "true" }) }), t(said, { name })));
+  }
   const bindDone = (root) => {
     for (const button of root.querySelectorAll("[data-done]")) {
       button.addEventListener("click", () => act(button, () => json(`${API}/messages/${encodeURIComponent(button.dataset.done)}/status`, { method: "POST", body: JSON.stringify({ status: "done" }) }), t("communication.task.marked_done")));

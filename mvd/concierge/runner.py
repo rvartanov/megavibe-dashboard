@@ -290,6 +290,7 @@ STAYS: Mapping[str, str] = {
     "hb_review": IN_NAME,
     "hub_attention_act": IN_NAME,
     "hub_invite": IN_NAME,
+    "hub_mute": IN_NAME,
     "hub_post": IN_NAME,
     "hub_start": IN_NAME,
     "hub_task_status": IN_NAME,

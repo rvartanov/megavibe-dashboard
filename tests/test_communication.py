@@ -444,6 +444,7 @@ def test_the_hub_tools_keep_their_names_and_shapes(core: Core, admin: Principal)
         "hub_task_status",
         "hub_inbox",
         "hub_mark_seen",
+        "hub_mute",
         "hub_attention",
         "hub_attention_act",
         "hub_me",
