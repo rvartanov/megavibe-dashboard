@@ -3,7 +3,8 @@ never a copy of GitHub's own screens).
 
 It looks at three things, only reading:
 
-- the default branch: the last finished run of each active workflow on a push;
+- the default branch: the last finished run of each active workflow that runs on a push. A run
+  that somebody started by hand there counts too;
 - open pull requests that stay behind: untouched for a day while a check fails or the branch
   conflicts, or untouched for ``stale_days``. One that somebody is working on is left alone;
 - open secret alerts and open dependency alerts, as yes or no. Which ones is only for who may
@@ -179,23 +180,34 @@ class _Look:
 
     def workflows(self) -> dict[str, int]:
         """How many workflows ever finished on a push to the default branch, and how many of
-        them failed the last time. A run that is going, was cancelled or skipped, says
-        nothing: the one before it counts."""
+        them failed the last time, on a push or started by hand. A run that is going, was
+        cancelled or skipped, says nothing: the one before it counts. What only ever runs by
+        hand is a chore and no build of the branch, so it stays out."""
         branch = quote(self._read("")["default_branch"], safe="")
         counts = {"finished": 0, "failing": 0}
         for workflow in self._read("/actions/workflows?per_page=100")["workflows"]:
             if workflow["state"] != "active":
                 continue
-            runs = self._read(
-                f"/actions/workflows/{int(workflow['id'])}/runs"
-                f"?branch={branch}&event=push&status=completed&per_page=30"
-            )["workflow_runs"]
-            for run in runs:  # newest first
-                if run["conclusion"] in FAILING | WORKING:
-                    counts["finished"] += 1
-                    counts["failing"] += run["conclusion"] in FAILING
-                    break
+            number = int(workflow["id"])
+            pushed = self._last_run(number, branch, "push")
+            if pushed is None:
+                continue
+            by_hand = self._last_run(number, branch, "workflow_dispatch")
+            _, conclusion = max(pushed, by_hand or pushed)
+            counts["finished"] += 1
+            counts["failing"] += conclusion in FAILING
         return counts
+
+    def _last_run(self, workflow: int, branch: str, event: str) -> tuple[datetime, str] | None:
+        """When the last run that says something began, and how it ended."""
+        runs = self._read(
+            f"/actions/workflows/{workflow}/runs"
+            f"?branch={branch}&event={event}&status=completed&per_page=30"
+        )["workflow_runs"]
+        for run in runs:  # newest first
+            if run["conclusion"] in FAILING | WORKING:
+                return datetime.fromisoformat(run["created_at"]), run["conclusion"]
+        return None
 
     def pull_requests(self, stale_days: int) -> dict[str, int]:
         """The open pull requests that stay behind, each counted once."""
