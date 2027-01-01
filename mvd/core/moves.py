@@ -371,10 +371,7 @@ def _needed(rights: Sequence[tuple[Mode, _Span]]) -> list[tuple[Mode, _Span]]:
 
 def _kept_back(rights: Sequence[tuple[Mode, _Span]], mode: Mode, span: _Span) -> bool:
     """Whether one as strict as ``mode`` stands as long as ``span`` can, whoever uses what."""
-    return any(
-        not stricter(mode, m) and one.rule is None and not ends.outlasts(span.most, one.now)
-        for m, one in rights
-    )
+    return any(not stricter(mode, m) and not ends.outlasts(span.most, one.now) for m, one in rights)
 
 
 def _later(
