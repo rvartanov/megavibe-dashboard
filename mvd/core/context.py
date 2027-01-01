@@ -34,6 +34,7 @@ from mvd.core.files import Files
 from mvd.core.given import Way, giving
 from mvd.core.home_devices import HomeDevices
 from mvd.core.identity import Identities, Kind, Principal, Restriction
+from mvd.core.later import Later
 from mvd.core.links import Links
 from mvd.core.machine_checks import MachineChecks
 from mvd.core.oauth import GRANT_PREFIX, OAuth
@@ -112,6 +113,7 @@ class Core:
     wakes: Wakes
     standing: StandingOrders
     push: Push
+    later: Later
     outbox: Outbox
     settings: Settings
     links: Links
