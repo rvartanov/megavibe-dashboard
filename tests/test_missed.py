@@ -216,7 +216,8 @@ def test_a_round_looks_only_at_what_was_not_read(
         conn.set_trace_callback(None)
         (query,) = [q for q in asked if "comm_watch" in q]
         plan = [str(r[3]) for r in conn.execute("EXPLAIN QUERY PLAN " + query)]
-    assert not [line for line in plan if line.startswith("SCAN") and "n VIRTUAL" not in line][1:]
+    whole = [p for p in plan if p.startswith("SCAN") and "VIRTUAL TABLE" not in p]
+    assert len(whole) <= 1, plan
     assert any("comm_message_by_conversation (conversation=? AND seq>?)" in p for p in plan), plan
 
 
