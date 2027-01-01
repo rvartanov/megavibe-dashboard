@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- The list of tools an AI gets from MVD is about a third shorter: what the fields of an approval, a proposal and an instruction are for is said once, when it connects and in `mvd_whoami`, and no longer at every tool. The fields work as before (ADR 0027 decision 40).
+- De lijst met tools die een AI van MVD krijgt is ongeveer een derde korter: waar de velden van een goedkeuring, een voorstel en een opdracht voor zijn, staat er één keer, bij het verbinden en in `mvd_whoami`, en niet meer bij elke tool. De velden werken als voorheen (ADR 0027 besluit 40).
 - An AI service can also be given the address of MVD without `/mcp`: signing in worked there already, and now its calls do too. A browser still gets the page. A proxy that passes on only some paths has to let `POST` on `/` through as well (#427).
 - Een AI-dienst kan ook het adres van MVD zonder `/mcp` krijgen: aanmelden lukte daar al, nu werken de aanroepen ook. Een browser krijgt nog steeds de pagina. Een proxy die maar een paar paden doorlaat, moet ook `POST` op `/` doorlaten (#427).
 - Moving a secret or folder compares how long access lasts right by right. Every right that no other covers goes along, and the plan also tells of a right at the new place that only lasts longer when it is used now and then (#463).
