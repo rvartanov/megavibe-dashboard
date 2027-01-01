@@ -676,6 +676,8 @@ ENDING = "core.ending"
 TOKEN = "core.token"  # noqa: S105 (a case kind, not a secret)
 DATE = "docs.date"
 DROPBOX = "files.dropbox"
+MISSED = "communication.missed"
+WRITTEN_KEY = "communication.secret"
 VAULT_READS = "security.vault_reads"
 VAULT_REMOVED = "security.vault_removed"
 
@@ -942,6 +944,38 @@ def listen(cases: Cases, subscribe: Any) -> None:
                 if subject.removeprefix("dropbox:") not in still:
                     cases.clear(DROPBOX, subject, key="case.signal.dropbox_fetched")
 
+    def message_missed(event: Event) -> None:
+        conversation = event.data.get("conversation")
+        if isinstance(conversation, str):
+            cases.signal(
+                MISSED,
+                f"conversation:{conversation}",
+                key="case.signal.message_missed",
+                data={"names": event.data.get("names")},
+                reopen=False,  # told every round, like a date
+            )
+
+    def missed_checked(event: Event) -> None:
+        still = event.data.get("open")
+        if isinstance(still, list):
+            for subject in cases.open_subjects(MISSED):
+                if subject.removeprefix("conversation:") not in still:
+                    cases.clear(MISSED, subject, key="case.signal.message_read")
+
+    # No clear: only who replaces the key knows that it was done.
+    def message_secret(event: Event) -> None:
+        conversation = event.data.get("conversation")
+        if isinstance(conversation, str):
+            cases.signal(
+                WRITTEN_KEY,
+                f"conversation:{conversation}",
+                key="case.signal.message_secret",
+                data={},
+            )
+
+    subscribe("communication.message.missed", message_missed)
+    subscribe("communication.missed.checked", missed_checked)
+    subscribe("communication.message.secret", message_secret)
     subscribe("files.dropbox.waiting", dropbox_waiting)
     subscribe("files.dropboxes.checked", dropboxes_checked)
     subscribe("docs.date.due", date_due)

@@ -27,7 +27,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from fastapi import Request as HttpRequest
 from pydantic import BaseModel, Field, StrictBool, StrictInt
 
-from mvd.communication import muting
+from mvd.communication import missed, muting
 from mvd.communication.conversations import (
     CREATE,
     GROUP,
@@ -315,6 +315,32 @@ class Service:
         ):
             return {"may_mark": False, "readers": []}
         return {"may_mark": True, "readers": self._new_readers(conversation)}
+
+    def missed(self, who: Principal, conversation_id: str) -> dict[str, Any]:
+        """Whether what is missed here becomes a task, after how many hours, and who may say so."""
+        self._join(who)
+        conversation = self.store.visible(who, conversation_id)
+        self._require_some(who, READ)
+        may = who.kind is Kind.PERSON and not conversation.private
+        return {
+            "hours": missed.hours_of(self._core.store, conversation.id),
+            "choices": list(missed.HOURS),
+            "may": may and self._core.permissions.allowed(who, MANAGE, conversation.scope),
+        }
+
+    def watch_missed(self, who: Principal, conversation_id: str, hours: int | None) -> None:
+        conversation = self.store.visible(who, conversation_id)
+        if hours is not None and hours not in missed.HOURS:
+            raise ConversationError("choose one of the numbers of hours")
+        if conversation.private:
+            raise ConversationError("in a private conversation every message is for the other")
+        self._perform(
+            who,
+            MANAGE,
+            lambda: missed.watch(self._core.store, conversation.id, hours, who.actor),
+            scope=conversation.scope,
+            detail=f"conversation={conversation.id} missed={hours or 'off'}",
+        )
 
     def _new_readers(self, conversation: Conversation) -> list[str]:
         names = {p.id: p.name for p in self._core.identities.all()}
@@ -1039,6 +1065,10 @@ class Switch(BaseModel):
     on: StrictBool
 
 
+class Watch(BaseModel):
+    hours: StrictInt | None
+
+
 class Mark(BaseModel):
     on: StrictBool
     # Who would then read it, as shown before.
@@ -1179,6 +1209,17 @@ def router(core: Core) -> APIRouter:
         with _errors():
             person_strong(request, who, GIVES, f"conversation={conversation_id}")
             return {"conversation": service.mark(who, conversation_id, body.on, body.readers)}
+
+    @api.get("/conversations/{conversation_id}/missed")
+    def missed_state(conversation_id: str, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            return service.missed(who, conversation_id)
+
+    # A browser session: only a person turns it on.
+    @api.put("/conversations/{conversation_id}/missed", status_code=204)
+    def missed_set(conversation_id: str, body: Watch, who: BrowserDep) -> None:
+        with _errors():
+            service.watch_missed(who, conversation_id, body.hours)
 
     @api.delete("/conversations/{conversation_id}/members/me", status_code=204)
     def leave(conversation_id: str, who: CallerDep) -> None:

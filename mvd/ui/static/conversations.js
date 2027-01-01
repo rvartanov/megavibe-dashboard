@@ -199,11 +199,23 @@ const pickers = new WeakMap();
 // The conversation on the page: { list, refresh(json) }.
 let open = null;
 
+// What somebody misses here becomes a task for them: said to everyone, set by who may.
+function missedPart(ctx, missed) {
+  const { t } = ctx;
+  const now = missed.hours ? t("communication.missed.is", { count: missed.hours }) : "";
+  if (!missed.may) return now ? `<p class="ds-muted">${esc(now)}</p>` : "";
+  const option = (value, text) => `<option value="${value}"${value === (missed.hours || 0) ? " selected" : ""}>${esc(text)}</option>`;
+  return `<details class="mvd-mon-more"><summary>${esc(t("communication.missed.title"))}</summary>
+    <form class="mvd-route-form" data-missed><p>${esc(now || t("communication.missed.text"))}</p>
+    <label class="ds-field"><span class="ds-label">${esc(t("communication.missed.title"))}</span><select class="ds-select" name="hours">${option(0, t("communication.missed.off"))}${missed.choices.map((h) => option(h, t("communication.missed.hours", { count: h }))).join("")}</select></label>
+    <div class="mvd-form-actions"><button class="ds-btn" type="submit">${esc(t("access.save"))}</button></div></form></details>`;
+}
+
 async function showConversation(ctx, id, again = false) {
   const { main, t, json } = ctx;
   const before = beforeFromHash();
   const reading = json(`${API}/conversations/${encodeURIComponent(id)}?limit=${PAGE}&before=${before || NEWEST}`);
-  const [me, read, items, limits, quiet, group] = await Promise.all([
+  const [me, read, items, limits, quiet, group, missed] = await Promise.all([
     json("/api/core/me"),
     reading,
     attentionItems(json),
@@ -211,6 +223,7 @@ async function showConversation(ctx, id, again = false) {
     json(`${API}/muted`),
     // After it: reading puts who takes part by a right in the conversation, once.
     reading.then(() => json(`${API}/conversations/${encodeURIComponent(id)}/group`)),
+    reading.then(() => json(`${API}/conversations/${encodeURIComponent(id)}/missed`)),
   ]);
   if (!onView(id)) return;
   const { conversation, messages } = read;
@@ -259,7 +272,7 @@ async function showConversation(ctx, id, again = false) {
       ${filePicker(ctx, limits)}
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("communication.send"))}</button></div>
     </form>${addForm ? addPanel({ id: "conv-member", label: t("communication.member.add"), quiet: true, body: addForm }) : ""}${quietPart(ctx, conversation.members, me.id, quiet)}
-    ${groupPart(ctx, conversation, group)}
+    ${groupPart(ctx, conversation, group)}${missedPart(ctx, missed)}
     ${byRight ? "" : `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-leave>${esc(t("communication.leave"))}</button></div>
     <p class="ds-muted">${esc(t(conversation.private ? "communication.leave.hint_private" : "communication.leave.hint"))}</p>`}`;
   bindAddPanels(main);
@@ -342,6 +355,11 @@ async function showConversation(ctx, id, again = false) {
     const said = `communication.${what === "muted" ? "mute" : "stop"}.${on === "true" ? "done" : "undone"}`;
     button.addEventListener("click", () => act(button, () => json(`${API}/${what}/${encodeURIComponent(who)}`, { method: "PUT", body: JSON.stringify({ on: on === "true" }) }), t(said, { name })));
   }
+  const late = main.querySelector("form[data-missed]");
+  late?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    act(late, () => json(`${API}/conversations/${encodeURIComponent(id)}/missed`, { method: "PUT", body: JSON.stringify({ hours: Number(late.elements.hours.value) || null }) }), t("communication.missed.saved"));
+  });
   const bindDone = (root) => {
     for (const button of root.querySelectorAll("[data-done]")) {
       button.addEventListener("click", () => act(button, () => json(`${API}/messages/${encodeURIComponent(button.dataset.done)}/status`, { method: "POST", body: JSON.stringify({ status: "done" }) }), t("communication.task.marked_done")));

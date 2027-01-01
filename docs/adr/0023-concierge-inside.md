@@ -61,6 +61,10 @@ instructions to the model only make it useful; no safety rests on them.
    approvals, and the raw output of machine orders. It cannot use a person's own sign-in means and cannot decide an approval. A
    reading tool is offered only when the code names it, and a test fails for a new one that nobody
    decided about.
+   MVD itself may hand on a message that was not read in time, as a task for who was named in it, in
+   a conversation where a person turned that on. No model takes part: it looks at who was named and
+   what was read, and a fixed pattern looks for a key or a token. The task holds no word of the message, and
+   nothing the message says is carried out.
 7. **What does reach the provider.** The person's conversation with the Concierge, their name, and
    what the tools give back: pages and proposals for them, registers, named values, tasks, cases,
    checks, incidents, routes, certificates, visitors as totals, services, roles, who has an account,

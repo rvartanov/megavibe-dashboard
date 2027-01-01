@@ -53,6 +53,15 @@ Participants are principals; the hub's domains are **spaces**. Everything works 
   standing permission gave the muted sender reaches whoever does it. Muting needs the right to write, and is in the audit log: an AI could so go deaf to who directs it.
 - Whoever may pause an account (`core.principal.manage`) can also only **stop a sender for everyone**: it then starts no conversation, writes in none and adds nobody, and
   still reads. It asks nothing either, also not what a standing permission would approve. A decision a person gives on a request is not held back. Letting a person's sender write again takes a fresh strong sign-in, as for a paused account.
+- **Missed messages** are off until a person who manages members turns them on for a conversation,
+  after 4, 24 or 72 hours ("Missed messages" in the conversation; everyone in it sees that it is
+  on). Who is named with @ in a message from then on and has not read it in time gets one open task
+  for that conversation, on the board of its space or else `estate`. The task links to the message
+  and holds no word of it, and closes once it is read. Who reads no such board gets no task: then
+  there is a [case](concierge.md). A missed message that holds what looks like a key or a token
+  is a case too, without the text. A muted or stopped sender, a task and a request do not count.
+  MVD only looks at who was named and what was read; it does nothing that a message says. What it
+  handed on is in the audit log as `communication.message.missed`. Not for private conversations.
 - Limits per author (from the hub): 20 messages a minute, 500 a day, and as many times starting a
   conversation or inviting; the same text again among
   your last 10 messages in a conversation is refused, and for an agent also nearly the same
@@ -159,6 +168,9 @@ Under `/api/communication`:
 - `PUT /conversations/{id}/group` (`on`, and `readers` as the previous one gave them; 409 when they
   changed): one of its group, or by invitation again (a person who may give rights, in a fresh
   browser session)
+- `GET /conversations/{id}/missed`: after how many hours a missed message becomes a task (`null`:
+  off), and whether the caller may change it; `PUT` the same with `{"hours": 4 | 24 | 72 | null}` (a
+  person who manages members, browser only)
 - `GET /conversations/{id}?after=&limit=`, `POST /conversations/{id}/messages`
   `{"text", "kind"?, "reply_to"?, "assignee"?, "mentions"?}`
 - `POST /conversations/{id}/members` `{"member"}`, `POST /conversations/{id}/read`

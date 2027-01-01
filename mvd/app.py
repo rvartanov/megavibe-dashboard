@@ -44,6 +44,7 @@ from mvd import (
 from mvd import files as files_domain
 from mvd.communication import hub_compat as communication_hub_compat
 from mvd.communication import hub_import as communication_hub
+from mvd.communication import missed as communication_missed
 from mvd.communication.conversations import Conversations
 from mvd.concierge import ai as concierge_ai_module
 from mvd.concierge import cases as concierge_cases
@@ -825,6 +826,11 @@ async def _send_wakes(core: Core) -> None:
             await anyio.to_thread.run_sync(core.outbox.deliver_due)
         except Exception:  # a store hiccup must not stop the loop
             log.exception("sending mail to people failed")
+        try:
+            # Messages that were not read in time, where a person turned that on.
+            await anyio.to_thread.run_sync(communication_missed.look, core)
+        except Exception:  # a store hiccup must not stop the loop
+            log.exception("looking for missed messages failed")
         try:
             # Monitoring notices, only while its own scheduled run stands still.
             await anyio.to_thread.run_sync(monitoring_rescue, core)

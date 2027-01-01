@@ -10,6 +10,8 @@ from __future__ import annotations
 import ipaddress
 import re
 
+from mvd.core.secret_text import SECRETS
+
 _EXAMPLE_DOMAINS = (
     "example.com",
     "example.org",
@@ -19,14 +21,7 @@ _EXAMPLE_DOMAINS = (
 )
 
 _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("a private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
-    # Every MVD credential prefix (mvd_, OAuth mvda_/mvdr_/mvdc_, OIDC mvdo*_/mvdss_/...)
-    # and the hub's.
-    ("a token", re.compile(r"\b(?:mvd[a-z]{0,4}|oidr|hub)_[A-Za-z0-9_-]{20,}")),
-    (
-        "an API key",
-        re.compile(r"\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})"),
-    ),
+    *SECRETS,
     # From the fixed part, not from the name before it: see ``_EMAIL``.
     ("a tailnet name", re.compile(r"(?<=[a-z0-9-])\.ts\.net\b", re.IGNORECASE)),
     ("an IP address", re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")),

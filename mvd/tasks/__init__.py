@@ -113,6 +113,11 @@ class UnknownOwner(TaskError):
     """Nobody by this name: only told to someone who may give a task an owner."""
 
 
+def _about(task: Task) -> tuple[str, str] | None:
+    """The message a task without a title and a source is about: one that was not read."""
+    return next((("message", str(k["ref"])) for k in task.links if k["kind"] == "message"), None)
+
+
 class Service:
     """The domain's operations, each through ``perform`` (``Core.perform`` or the web
     variant that answers 403 and 202)."""
@@ -235,7 +240,7 @@ class Service:
         """A task's title, and the i18n key it stands for when it is not a title. A task
         from a conversation holds none: a member sees the message's first line, anyone else
         only that it comes from a conversation (ADR 0015 decision 12)."""
-        source = None if task.title else self.store.source(task.number)
+        source = None if task.title else self.store.source(task.number) or _about(task)
         if source is None:
             return task.title, None
         shown = self._core.links.show(who, *source)

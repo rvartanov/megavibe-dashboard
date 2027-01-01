@@ -62,6 +62,10 @@ code. De instructies aan het model maken het alleen nuttig; geen beveiliging rus
    goedkeuringen, en de ruwe uitvoer van opdrachten op machines. Hij kan de eigen aanmeldmiddelen van een persoon niet gebruiken en
    geen goedkeuring geven. Een leestool krijgt hij alleen als de code die noemt, en een test faalt
    bij een nieuwe waar niemand over besloot.
+   MVD zelf mag een bericht dat niet op tijd is gelezen doorgeven, als taak voor wie erin werd
+   genoemd, in een gesprek waar een persoon dat heeft aangezet. Daar komt geen model aan te pas: het
+   kijkt wie is genoemd en wat is gelezen, en een vast patroon zoekt naar een sleutel. In de taak staat niets uit het
+   bericht, en wat in het bericht staat wordt niet uitgevoerd.
 7. **Wat wel bij de aanbieder komt.** Het gesprek van de persoon met de Concierge, de naam van die
    persoon, en wat de tools teruggeven: pagina's en voorstellen daarvoor, registers, vaste waarden,
    taken, zaken, controles, incidenten, routes, certificaten, bezoekers als totalen, diensten, rollen, wie

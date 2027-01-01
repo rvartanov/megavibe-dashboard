@@ -16,7 +16,7 @@ from mvd.core.context import Core
 from mvd.core.identity import Principal
 from mvd.core.taskport import MESSAGE, WAITING, TaskPortError, TaskTurn
 from mvd.tasks import pings
-from mvd.tasks.store import ESTATE, MAX_TITLE, Conflict, Task, TaskError, Tasks
+from mvd.tasks.store import ESTATE, MAX_TITLE, Conflict, Task, TaskError, Tasks, board_scope
 
 CLOSED = {"done": "done", "refused": "refused", "retired": "dropped"}
 
@@ -107,6 +107,32 @@ class Port:
             return True
         task = self._store.get(number)
         return (task.owner_kind, task.owner) == ("principal", principal)
+
+    def message_missed(
+        self, sender: Principal, message: str, space: str, receiver: str, text: str
+    ) -> str | None:
+        owner = self._core.identities.get(receiver)
+        boards = dict.fromkeys((board_for(self._store, space), ESTATE))
+        board = next(
+            (
+                b
+                for b in boards
+                if owner and owner.active and pings.reads(self._core, owner, board_scope(b))
+            ),
+            None,
+        )
+        if board is None:
+            return None
+        with _errors(), self._core.store.unit():
+            fields = {**new_fields(receiver, (MESSAGE, message)), "text": text}
+            made = self._store.add(sender, board, fields)
+            changed(self._core, sender, None, made)
+        return made.id
+
+    def missed_settled(self, receiver: Principal, task: str) -> None:
+        now = self._store.get(int(task.removeprefix("T-")))
+        if now.status != "done" and (now.owner_kind, now.owner) == ("principal", receiver.id):
+            self._put(receiver, now, _status("done"))
 
     def entry_written(
         self, who: Principal, key: str, state: str, *, what: str, new_text: bool, page: str | None
