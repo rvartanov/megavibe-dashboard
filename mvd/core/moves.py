@@ -229,6 +229,9 @@ def carry(
         was, was_adding, rules = _all_grants(perms), _adding(perms), _rules(conn)
         until = _ends(perms, was, old, actions, rules)
         until_adding = _ends(perms, was_adding, old, actions, rules)
+        today = datetime.now(UTC)  # once: a second later a right with the same rule seems longer
+        unused = _unused(perms, was, old, actions, rules, today)
+        unused_adding = _unused(perms, was_adding, old, actions, rules, today)
         tokens = _tokens(conn)
         # A right on the object itself goes along with it.
         kept = 0
@@ -240,7 +243,14 @@ def carry(
         kept_out: tuple[str, ...] = ()
         if keep_out:
             kept_out = _keep_out(
-                perms, conn, new, actions, rules, (before, until), (adding, until_adding)
+                perms,
+                conn,
+                new,
+                actions,
+                rules,
+                today,
+                (before, until, unused),
+                (adding, until_adding, unused_adding),
             )
         now = _reach(perms, _adding(perms), new, actions)
         there = _ends(perms, _adding(perms), new, actions, _rules(conn), now)
@@ -350,6 +360,28 @@ def _ends(
     return found
 
 
+def _unused(
+    perms: Permissions,
+    everybody: Mapping[str, Sequence[Grant | HolderGrant]],
+    scope: str,
+    actions: Sequence[str],
+    rules: Rules,
+    today: datetime,
+) -> dict[tuple[str, str], str | None]:
+    """``(holder, action)`` with when the last right for it at ``scope`` stops if nobody uses
+    any. Another one than use can keep for longest."""
+    found: dict[tuple[str, str], str | None] = {}
+    for holder, grants in everybody.items():
+        for action in actions:
+            for grant in grants:
+                if perms.grants_mode([grant], action, scope) is None:
+                    continue
+                end, key = _span(grant, rules).unused(today), (holder, action)
+                if key not in found or ends.outlasts(end, found[key]):
+                    found[key] = end
+    return found
+
+
 def _later(
     perms: Permissions,
     was: tuple[Mapping[str, Sequence[Grant | HolderGrant]], Rules],
@@ -447,8 +479,9 @@ def _keep_out(
     new: str,
     actions: Sequence[str],
     rules: Rules,
-    before: tuple[Reach, Until],
-    adding: tuple[Reach, Until],
+    today: datetime,
+    before: tuple[Reach, Until, Mapping[tuple[str, str], str | None]],
+    adding: tuple[Reach, Until, Mapping[tuple[str, str], str | None]],
 ) -> tuple[str, ...]:
     """An exception for the object in every grant that would hand out more than before, or for
     longer. What the same grant gave rightly comes back as a grant on the object alone."""
@@ -456,12 +489,14 @@ def _keep_out(
     adds = {grant.id for grants in _adding(perms).values() for grant in grants}
     for holder, grants in _all_grants(perms).items():
         for grant in grants:
-            held, until = adding if grant.id in adds else before
+            held, until, unused = adding if grant.id in adds else before
             had, last = held.get(holder, {}), _span(grant, rules)
             gives = [a for a in actions if perms.grants_mode([grant], a, new)]
             if not any(
                 a not in had
                 or last.outlasts(was := until.get((holder, a), FOREVER))
+                # Longer when nobody uses it, though use could keep the other one for longer.
+                or ends.outlasts(last.unused(today), unused[holder, a])
                 # Freer than what held it back there and can stop for not being used.
                 or (was.rule is not None and stricter(had[a], grant.mode))
                 for a in gives
