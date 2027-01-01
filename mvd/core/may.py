@@ -145,15 +145,21 @@ def of_role(core: Core, role: Role) -> dict[str, Any]:
 
     def answers(action: str, place: str | None) -> Answer:
         found = held(action, place)
-        return NO if found.mode is None else Answer(found.mode)
+        # Not what everybody may do without the role.
+        return Answer(found.mode) if found.because else NO
 
     refused: dict[tuple[str, str | None], dict[str, Any]] = {}
     answer = _really(core, acting, answers, refused) if role.active else answers
     rights = rights_list.places_of(core.permissions, core.actions, grants, answers)
     _named(core, grants, rights)
     parts = packages.Packages.collect(core.domains)
-    lines = packages.lines(parts, core.actions, rights, answer, _through(core))
-    return {"lines": lines, "refused": list(refused.values())}
+    # What everybody may do anyway does not keep a role from a level, nor counts as its own.
+    own = [a.name for a in core.actions if not a.everyone]
+    lines = packages.lines(parts, core.actions, rights, answer, _through(core), own)
+    return {
+        "lines": [{**one, "everyone": False} for one in lines],
+        "refused": list(refused.values()),
+    }
 
 
 def reach(core: Core, place: str) -> list[dict[str, Any]] | None:

@@ -162,7 +162,7 @@ def test_a_role_that_is_off_or_past_through_a_group(core: Core) -> None:
     assert plan["group", "group-a"].lines == ({"member": "agent-a"}, {"role": "is-off"})
 
 
-def test_who_talks_in_one_place_or_asks_first_gains_too(core: Core) -> None:
+def test_who_talks_in_one_place_gains_too_and_who_asks_first_does_not(core: Core) -> None:
     admin = _admin(core)
     for name, rest in (
         ("agent-a", {}),
@@ -172,7 +172,7 @@ def test_who_talks_in_one_place_or_asks_first_gains_too(core: Core) -> None:
         who = core.identities.add(name, Kind.AGENT)
         core.permissions.grant(who, by=admin, pattern="communication.*", **rest)
         core.identities.issue_token(who.id, "key")
-    assert {n for k, n in _plan(core) if k == "talks" and n != "person-a"} == {"agent-b", "agent-c"}
+    assert {n for k, n in _plan(core) if k == "talks" and n != "person-a"} == {"agent-b"}
 
 
 def test_what_sleeps_and_what_a_yes_would_open(core: Core) -> None:

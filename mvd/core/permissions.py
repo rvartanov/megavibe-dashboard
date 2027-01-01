@@ -53,6 +53,7 @@ from mvd.core.actions import (
     pattern_matches,
 )
 from mvd.core.identity import (
+    MACHINE,
     Kind,
     Principal,
     Restriction,
@@ -373,7 +374,7 @@ NO = Answer(None)
 
 # Raise this with every change to how rights are counted (what :meth:`Permissions.answers` says for
 # the same grants): ``mvd rights compare`` then knows that two lists were made by other rules.
-COUNTING = 2
+COUNTING = 3
 
 
 class GrantError(ValueError):
@@ -530,8 +531,13 @@ class Permissions:
     # -- packages -----------------------------------------------------------
 
     def add_packages(self, offers: Mapping[str, Offer]) -> None:
-        """What a right can be given as, by ``package:<part>.<level>``."""
-        for name, offer in offers.items():
+        """What a right can be given as, by ``package:<part>.<level>``. What everybody may do is not
+        in one, and a package of only that is not there."""
+        for name, whole in offers.items():
+            own = tuple(a for a in whole.actions if not self._actions.get(a).everyone)
+            if not own:
+                continue
+            offer = replace(whole, actions=own)
             for action in offer.actions:
                 if self._actions.get(action).risk is Risk.RISKY:
                     raise ValueError(f"{action} is risky and never comes along with {name}")
@@ -1352,6 +1358,21 @@ class Permissions:
             for a in self._actions
         )
 
+    def of_everybody(self, principal_id: str) -> list[Grant]:
+        """What somebody may do without a right, as free rights that never end: only to compare
+        with (:meth:`loosened`), since a right that asks first holds this back too."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT name FROM principal WHERE id = ?", (principal_id,)
+            ).fetchone()
+        if row is None:
+            return []
+        return [
+            Grant(f"everybody:{a.name}", principal_id, None, a.name, None, Mode.FREE)
+            for a in self._actions
+            if _for_all(str(row[0]), a)
+        ]
+
     # -- what ends and holds something back (ADR 0028 decision 32) ------------------
 
     def guard(self, conn: sqlite3.Connection) -> Callable[[], None]:
@@ -1391,12 +1412,13 @@ class Permissions:
         for (who,) in some:
             has = self._with_ends(conn, str(who))
             most = self._with_ends(conn, str(who), most=True)
+            talks = [(g, None) for g in self.of_everybody(str(who))]
             for strict, end in has.values():
                 if end is None or strict.mode is Mode.FREE:
                     continue
                 found |= {
                     (str(who), strict.id, other.id): end
-                    for other, last in most.values()
+                    for other, last in (*most.values(), *talks)
                     if ends.outlasts(last, end) and self._holds_back(strict, other)
                 }
         return found
@@ -1507,7 +1529,9 @@ class Permissions:
             if held is None:
                 held = self.effective_grants(principal)
             because = covering(held, registered, scope)
-            mode = _mode(principal, registered, because)
+            mode = _mode(
+                principal, registered, because, everyone=_for_all(principal.name, registered)
+            )
             if mode is None:
                 return NO
             if registered.risk is not Risk.READ and mode is not Mode.APPROVE:
@@ -1626,11 +1650,12 @@ class Permissions:
         template = self._roles.get(grant.role or "")
         return template.patterns if template else ()
 
-    def allowed_actions(self, principal: Principal) -> list[str]:
-        """Every action name the principal may do on some object."""
+    def allowed_actions(self, principal: Principal, *, given: bool = False) -> list[str]:
+        """Every action name the principal may do on some object; ``given``: only by a right, not
+        what everybody may do."""
         if principal.within is not None:
-            other = set(self.allowed_actions(principal.within))
-            own = self.allowed_actions(replace(principal, within=None))
+            other = set(self.allowed_actions(principal.within, given=given))
+            own = self.allowed_actions(replace(principal, within=None), given=given)
             return [a for a in own if a in other]
         if not principal.active:
             return []
@@ -1639,7 +1664,10 @@ class Permissions:
         return [
             a.name
             for a in self._actions
-            if any(_covers(p, a.name, a.risk) for p in patterns)
+            if (
+                (not given and _for_all(principal.name, a))
+                or any(_covers(p, a.name, a.risk) for p in patterns)
+            )
             and (limit is None or any(_covers(p, a.name, a.risk) for p in limit.patterns))
         ]
 
@@ -1650,13 +1678,23 @@ def by_itself(because: Iterable[Grant | HolderGrant]) -> bool:
     return any(isinstance(g, Grant) or g.holder.kind == "group" for g in because)
 
 
+def _for_all(name: str, registered: Action) -> bool:
+    """Whether who has this name may do it without any right (ADR 0028 decision 14)."""
+    return registered.everyone and not name.startswith(MACHINE)
+
+
 def _mode(
-    principal: Principal, registered: Action, because: tuple[Grant | HolderGrant, ...]
+    principal: Principal,
+    registered: Action,
+    because: tuple[Grant | HolderGrant, ...],
+    *,
+    everyone: bool = False,
 ) -> Mode | None:
-    """The mode in which ``principal`` may do an action that these grants cover."""
-    if not because:
+    """The mode in which ``principal`` may do an action that these grants cover, or that
+    ``everyone`` may do."""
+    if not because and not everyone:
         return None
-    found = strictest(g.mode for g in because)
+    found = strictest(g.mode for g in because) if because else Mode.FREE
     if principal.standing is not None:
         # A standing order: only its actions (and the reads it needs), each change
         # reported afterwards; the order is the person's decision, so it never waits

@@ -123,8 +123,10 @@ def lines(
     rights: Mapping[str, Places],
     answer: Callable[[str, str | None], Answer],
     through: Callable[[Grant | HolderGrant], dict[str, Any]],
+    among: Iterable[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """One line per part and place: the level, every action with its mode, and through what.
+    """One line per part and place: the level (of the actions ``among``, or of all), every action
+    with its mode, and through what.
 
     ``rights`` is what :func:`mvd.core.rights_list.of` says; a place inside another one has a line
     of its own only when something differs there."""
@@ -144,7 +146,7 @@ def lines(
             told[place] = modes
             if modes == before:
                 continue
-            line = _line(packages, actions, part, place, answers, through)
+            line = _line(packages, actions, part, place, answers, through, among)
             # Where less is allowed than around it, also when that is nothing.
             line["inside"] = around or None if before else None
             line["except"] = bool(before) and not modes
@@ -198,6 +200,8 @@ def _line(
             for a, mode in modes.items()
         ],
         "through": _told(through(g) for g in because.values()),
+        # Something in it needs no right: everybody may do it (decision 14).
+        "everyone": any(one.mode is not None and not one.because for one in answers.values()),
     }
 
 

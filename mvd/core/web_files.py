@@ -196,7 +196,7 @@ def routes(api: APIRouter, core: Core) -> None:
 
     @api.get("/files/limits")
     def limits(who: CallerDep) -> dict[str, Any]:
-        return {"enabled": core.files.enabled, **core.files.limits()}
+        return {"enabled": core.files.enabled and core.files.may_start(who), **core.files.limits()}
 
     @api.get("/files/{file_id}")
     def download(file_id: str, who: CallerDep) -> Response:

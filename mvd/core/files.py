@@ -502,8 +502,9 @@ class Files:
     # -- uploading --------------------------------------------------------
 
     def may_start(self, who: Principal) -> bool:
-        """Whether ``who`` may add a file to anything at all."""
-        allowed = set(self._permissions.allowed_actions(who))
+        """Whether ``who`` may add a file to anything at all. That everybody may write in their
+        conversations is not enough: storing files here takes a right."""
+        allowed = set(self._permissions.allowed_actions(who, given=True))
         return any(a in allowed for host in self._hosts.values() for a in host.add)
 
     def upload(self, who: Principal, name: str, declared: int = 0) -> Upload:

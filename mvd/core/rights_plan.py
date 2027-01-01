@@ -363,12 +363,17 @@ def _groups(all_: _All) -> Iterator[Item]:
 
 def _talking(all_: _All, talks: Collection[str]) -> Iterator[Item]:
     """Decision 14: everybody can talk with everybody, except a machine."""
-    everywhere = {rights_list.EVERYWHERE: Mode.FREE.value}
     for who in all_.everyone:
         keys = _keys(all_, who)
         if who.name.startswith(MACHINE):
             continue
         # A key that is limited to some actions stays limited.
         free = [way for way in keys if way[3].restriction is None]
-        if any(all_.rights[way[0]].get(action) != everywhere for way in free for action in talks):
+        # What asks first keeps asking first.
+        if any(
+            all_.rights[way[0]].get(action, {}).get(rights_list.EVERYWHERE, rights_list.NOT)
+            == rights_list.NOT
+            for way in free
+            for action in talks
+        ):
             yield Item(5, "talks", who.name)
