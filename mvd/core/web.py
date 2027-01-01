@@ -354,10 +354,12 @@ def caller(request: Request) -> Principal:
         # The API would be a way around what was chosen for it (ADR 0027 decision 34). It may
         # switch itself off; its end and its renewal are read from the key itself. A file that is
         # too large for an answer of ``file_read`` it fetches at the address in that answer.
+        # Never for somebody else: a standing order would leave the choice behind.
         asked = (request.method, request.url.path)
         file = asked[0] == "GET" and FILE_AT.fullmatch(asked[1]) is not None
-        if asked != ("DELETE", f"/api/core/tokens/{principal.token}") and not (
-            file and choices.chosen(principal.chosen, FILE_READ)
+        if STANDING_HEADER in request.headers or not (
+            asked == ("DELETE", f"/api/core/tokens/{principal.token}")
+            or (file and choices.chosen(principal.chosen, FILE_READ))
         ):
             core.audit.append(
                 principal.actor, "core.token.use", f"path={request.url.path[:200]}", "denied"

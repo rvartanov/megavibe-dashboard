@@ -31,6 +31,7 @@ from mvd.core.identity import Kind, Principal
 from mvd.core.mcp import ALWAYS, McpServer, _caller, instructed, run_tool, tools_of
 from mvd.core.permissions import Mode
 from mvd.core.sessions import SessionError
+from mvd.core.standing import HEADER as STANDING_HEADER
 
 __all__ = ["client", "core", "key"]
 ALL = ("tasks.*", "docs.*", "monitoring.*", "communication.*", "core.principal.read")
@@ -482,6 +483,8 @@ def test_a_large_file_is_fetched_with_file_read_only(tmp_path: Path, key: Path) 
             see("part:tasks", "part:core/file_read")
             assert client.get(url, headers=mine).content == b"\0made up"
             assert client.delete(url, headers=mine).status_code == 403
+            stands = client.get(url, headers={**mine, STANDING_HEADER: "maintainer"})
+            assert stands.json()["detail"]["code"] == "only_over_mcp"
             assert client.get("/api/core/files/limits", headers=mine).status_code == 403
     finally:
         core.store.close()
