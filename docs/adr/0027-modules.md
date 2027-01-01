@@ -349,9 +349,9 @@ reads that list in every conversation.
 | ADR 0013, A | The two front doors of a public entrance | Module actions are off there until turned on per module |
 
 **RelaySynergy (#53).** The design note and the migration plan that #53 asks for are in [ADR 0022](0022-voice.md):
-speech came to MVD, the voice screen did not, and RelaySynergy stays a separate product. This ADR keeps that. What is left is
-`mvd-speech`, step 4 there. That is a part of MVD in a process of its own, not a module. If live calls are wanted after all,
-RelaySynergy can join as a module like any other tool; #53 can then be narrowed to `mvd-speech`.
+speech came to MVD, the voice screen did not, and RelaySynergy stays a separate product. This ADR keeps that. Step 4
+there, `mvd-speech`, is not built, so #53 is closed. If live calls are wanted after all, RelaySynergy can join as a module
+like any other tool.
 
 ## Rights: what the first module needs
 

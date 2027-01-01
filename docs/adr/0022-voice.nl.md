@@ -1,6 +1,8 @@
 # ADR 0022: Spraak in MVD: wat er overkomt van RelaySynergy
 
-- Status: aanvaard door de beheerder, 22-12-2026. Stap 1 tot en met 3, 5 en 6 zijn gebouwd ([ai](../domains/ai.md))
+- Status: aanvaard door de beheerder, 22-12-2026. Stap 1 tot en met 3, 5 en 6 zijn gebouwd ([ai](../domains/ai.md)).
+  Stap 4, eigen spraakmodellen (`mvd-speech`, besluit 4), wordt niet gebouwd: spraak naar tekst
+  blijft bij de dienst van buiten (beheerder, 01-01-2027)
 - Issue: #53
 - Bouwt voort op: [ADR 0002](0002-connections.nl.md), [ADR 0004](0004-concierge.nl.md),
   [ADR 0008](0008-focus.nl.md), [ADR 0011](0011-one-product.nl.md)
@@ -121,7 +123,7 @@ Elke stap is een eigen kleine pull request die veilig gemerged kan worden zonder
    microfoonheader die de instelling volgt. Onafhankelijke controle: dit gebruikt een sleutel en
    er gaat geluid de server uit.
 3. In de pagina: de microfoonknop bij de Concierge en voorlezen met een stem op het apparaat.
-4. `mvd-speech` met faster-whisper, de systemd-unit en een regel in de lijst voor het inrichten;
+4. Wordt niet gebouwd, zie de status hierboven: `mvd-speech` met faster-whisper, de systemd-unit en een regel in de lijst voor het inrichten;
    daarna Piper. Meet eerst welk formaat model de server aankan. Bij een kleine server kan de
    uitkomst zijn dat lokale spraak ergens anders draait; dat vraagt een eigen besluit.
 5. Voorlezen met ElevenLabs. Onafhankelijke controle: er gaat persoonlijke tekst de server uit.
