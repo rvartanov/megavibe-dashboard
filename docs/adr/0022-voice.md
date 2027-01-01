@@ -1,6 +1,8 @@
 # ADR 0022: Voice in MVD: what comes over from RelaySynergy
 
-- Status: accepted by the maintainer, 22-12-2026. Steps 1 to 3, 5 and 6 are built ([ai](../domains/ai.md))
+- Status: accepted by the maintainer, 22-12-2026. Steps 1 to 3, 5 and 6 are built ([ai](../domains/ai.md)).
+  Step 4, local speech models (`mvd-speech`, decision 4), is not built: speech to text stays with
+  the outside provider (maintainer, 01-01-2027)
 - Issue: #53
 - Builds on: [ADR 0002](0002-connections.md), [ADR 0004](0004-concierge.md),
   [ADR 0008](0008-focus.md), [ADR 0011](0011-one-product.md)
@@ -113,7 +115,7 @@ Each step is its own small pull request that can be merged safely without the ne
    leaves the server.
 3. In the page: the microphone button at the Concierge and reading aloud with a voice on the
    device.
-4. `mvd-speech` with faster-whisper, its systemd unit and a line in the setup checklist; then
+4. Not built, see the status above: `mvd-speech` with faster-whisper, its systemd unit and a line in the setup checklist; then
    Piper. First measure which model size the server can carry; on a small server the outcome can
    be that local speech runs elsewhere, which needs its own decision.
 5. Reading aloud with ElevenLabs. Independent review: private text leaves the server. Not with

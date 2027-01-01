@@ -349,9 +349,9 @@ leest die lijst in elk gesprek.
 | ADR 0013, A | De twee voordeuren van een openbare ingang | Acties van modules staan daar uit tot ze per module aangaan |
 
 **RelaySynergy (#53).** De ontwerpnotitie en het verhuisplan die #53 vraagt staan in [ADR 0022](0022-voice.nl.md): spraak kwam naar
-MVD, het spraakscherm niet, en RelaySynergy blijft een apart product. Dat blijft zo. Wat overblijft is `mvd-speech`, stap 4
-daar. Dat is een deel van MVD in een eigen proces, geen module. Zijn live gesprekken later toch gewenst, dan kan
-RelaySynergy meedoen als module, net als elke andere tool; #53 kan dan kleiner worden tot `mvd-speech`.
+MVD, het spraakscherm niet, en RelaySynergy blijft een apart product. Dat blijft zo. Stap 4 daar,
+`mvd-speech`, wordt niet gebouwd, dus #53 is dicht. Zijn live gesprekken later toch gewenst, dan kan RelaySynergy meedoen
+als module, net als elke andere tool.
 
 ## Rechten: wat de eerste module nodig heeft
 
