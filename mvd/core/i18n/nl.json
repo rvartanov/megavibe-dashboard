@@ -2490,6 +2490,7 @@
   "refusal.machine_talks": "Dit is het account van een machine. Die doet in geen enkel gesprek mee.",
   "refusal.machine_unused": "Wat bij een machine of bij MVD zelf hoort, stopt nooit omdat het niet gebruikt wordt.",
   "refusal.name_for_machines": "een naam die met machine. begint, is alleen voor een machine die MVD beheert. Kies een andere naam.",
+  "refusal.names_what": "dit recht geef je voor één ding met name: kies waarvoor het geldt.",
   "refusal.no_briefing": "de rol {name} heeft geen instructie.",
   "refusal.no_key_to_renew": "deze verbinding heeft geen werkende sleutel meer. Verbind opnieuw.",
   "refusal.no_name_left": "er is geen vrije naam meer zoals {name}. Kies een andere.",

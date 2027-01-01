@@ -68,6 +68,7 @@ const SENTENCES = [
   ["give either a role or an action pattern", "role_or_action"],
   ["pattern matches no action: {name}", "no_such_action"],
   ["invalid scope", "invalid_scope"],
+  ["this right names what it is for", "names_what"],
   ["exceptions are a list of scopes", "exceptions_list"],
   ["at most {count} exceptions in one grant", "exceptions_many"],
   ["invalid scope in the exceptions", "exceptions_scope"],

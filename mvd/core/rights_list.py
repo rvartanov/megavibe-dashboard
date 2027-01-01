@@ -159,7 +159,10 @@ def rules(permissions: Permissions, actions: ActionRegistry) -> str:
     said = [
         counting.COUNTING,
         sorted([r.name, *r.patterns] for r in permissions.roles()),
-        sorted([a.name, a.risk.value, a.person_decides, a.everyone] for a in actions),
+        sorted(
+            [a.name, a.risk.value, a.person_decides, a.everyone, *filter(None, [a.given_by])]
+            for a in actions
+        ),
     ]
     return hashlib.sha256(json.dumps(said).encode()).hexdigest()
 
