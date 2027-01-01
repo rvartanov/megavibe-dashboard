@@ -1028,7 +1028,11 @@ class Permissions:
             a.name
             for a in self._actions
             if a.risk is not Risk.READ and _covers(pattern, a.name, a.risk)
-        } | {a.given_by for a in self._actions if a.given_by and a.name == pattern}
+        } | {
+            a.given_by
+            for a in self._actions
+            if a.given_by and a.risk is not Risk.READ and a.name == pattern
+        }
         modes = []
         # What a role gives counts too: a stricter mode that comes with it binds the holder.
         for grant in self.effective_grants(holder):

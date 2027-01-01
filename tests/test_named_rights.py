@@ -131,6 +131,7 @@ def test_the_strictest_right_to_manage_counts(
     with pytest.raises(GrantError, match="looser"):
         give()
     give(mode=Mode.REPORT)
+    core.permissions.grant(agent, by=admin, pattern=LOOK, scope="thing:one")  # a read has no mode
     other = core.identities.add("other", Kind.PERSON)
     core.permissions.grant(other, by=other, bootstrap=True, role="admin")
     core.permissions.grant(other, by=other, bootstrap=True, pattern=MANAGE)
