@@ -369,7 +369,8 @@ class Service:
                     f"conversation={c.id}",
                     *(
                         f"{'by-group' if m.by_group else 'overseer'}={m.principal}"
-                        for m in c.members
+                        # As it is read: that tells who takes part from who only oversees.
+                        for m in self.store.visible(who, c.id).members
                         if m.oversees
                     ),
                 ]

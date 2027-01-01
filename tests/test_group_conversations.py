@@ -283,9 +283,12 @@ def test_the_log_says_by_which_right_somebody_is_in_a_new_conversation(
 ) -> None:
     a, a_token = _someone(core, admin, "agent-a", ())
     b, _ = _someone(core, admin, "person-b", (), kind=Kind.PERSON)
+    c, _ = _someone(core, admin, "agent-c", ())
     _takes_part(core, admin, a)
     _takes_part(core, admin, b)
+    core.permissions.grant(c, by=admin, bootstrap=True, pattern=OVERSEE, scope=OPS)
     _start(client, a_token, space="ops", group=True)
     target = [e.target for e in core.audit.entries() if e.action == CREATE][-1]
     assert f"by-group={b.id}" in target
-    assert "overseer=" not in target
+    assert f"overseer={c.id}" in target
+    assert f"by-group={c.id}" not in target
