@@ -30,6 +30,7 @@ from mvd.security import github
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 TOKEN = "ghs_synthetic-watch-token"
 SHA = "a" * 40
+HAND = "workflow_dispatch"
 REGISTRY = """
 [[system]]
 id = "repo-app"
@@ -44,8 +45,9 @@ repository = "Acme/App"
 """
 
 
-def run_of(workflow: int, conclusion: str, day: int) -> dict[str, Any]:
+def run_of(workflow: int, conclusion: str, day: int, event: str = "push") -> dict[str, Any]:
     return {
+        "event": event,
         "workflow_id": workflow,
         "conclusion": conclusion,
         "created_at": f"2026-12-{day:02d}T12:00:00Z",
@@ -74,8 +76,8 @@ class FakeGithub:
     seen: list[tuple[str, str]] = field(default_factory=list)
     queries: dict[str, dict[str, str]] = field(default_factory=dict)
 
-    def finished(self, workflow: int) -> list[dict[str, Any]]:
-        return [r for r in self.runs if r["workflow_id"] == workflow]
+    def finished(self, workflow: int, event: str | None) -> list[dict[str, Any]]:
+        return [r for r in self.runs if (r["workflow_id"], r["event"]) == (workflow, event)]
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -105,11 +107,12 @@ class FakeGithub:
         if below in self.broken:
             code, body = self.broken[below]
             return httpx.Response(code, json=body)
+        event = request.url.params.get("event")
         code, answer = {
             "": (200, {"default_branch": "main"}),
             "/actions/workflows": (200, {"workflows": self.workflows}),
-            "/actions/workflows/1/runs": (200, {"workflow_runs": self.finished(1)}),
-            "/actions/workflows/2/runs": (200, {"workflow_runs": self.finished(2)}),
+            "/actions/workflows/1/runs": (200, {"workflow_runs": self.finished(1, event)}),
+            "/actions/workflows/2/runs": (200, {"workflow_runs": self.finished(2, event)}),
             "/pulls": (200, self.pulls),
             f"/commits/{SHA}/check-runs": (
                 200,
@@ -199,6 +202,35 @@ def test_the_last_finished_run_of_each_active_workflow_decides(
     hub.runs = [run_of(2, "failure", 3), run_of(1, "success", 2)]
     hub.workflows[1]["state"] = "disabled_manually"
     assert look(core, tmp_path).status is Status.HEALTHY
+
+
+@pytest.mark.parametrize(
+    ("runs", "status"),
+    [
+        ([("success", 5, HAND), ("failure", 3, "push")], Status.HEALTHY),
+        ([("failure", 5, HAND), ("success", 3, "push")], Status.FAILED),
+        # The newest one decides, whichever kind it is.
+        ([("success", 3, HAND), ("failure", 5, "push")], Status.FAILED),
+        ([("failure", 3, HAND), ("success", 5, "push")], Status.HEALTHY),
+        # A cancelled one says nothing: the one before it counts, of either kind.
+        ([("cancelled", 5, HAND), ("failure", 3, "push")], Status.FAILED),
+        ([("cancelled", 5, HAND), ("success", 4, HAND), ("failure", 3, "push")], Status.HEALTHY),
+        # A schedule and a pull request stay out, and so does what only runs by hand.
+        ([("success", 5, "schedule"), ("failure", 3, "push")], Status.FAILED),
+        ([("failure", 5, "pull_request"), ("success", 3, "push")], Status.HEALTHY),
+        ([("failure", 5, HAND)], Status.HEALTHY),
+    ],
+)
+def test_a_run_started_by_hand_counts_for_what_runs_on_a_push(
+    core: Core,
+    hub: FakeGithub,
+    tmp_path: Path,
+    runs: list[tuple[str, int, str]],
+    status: Status,
+) -> None:
+    hub.runs = [run_of(1, conclusion, day, event) for conclusion, day, event in runs]
+    assert look(core, tmp_path).status is status
+    assert hub.queries["/actions/workflows/1/runs"]["branch"] == "main"
 
 
 def test_only_a_pull_request_that_is_left_alone_counts(

@@ -309,11 +309,13 @@ repository = "acme/app"
 
 | Status | When |
 |---|---|
-| failed | the last finished run of an active GitHub Actions workflow on a push to the default branch failed, or a secret alert is open |
+| failed | the last finished run on the default branch of an active GitHub Actions workflow failed, on a push or started by hand, or a secret alert is open |
 | degraded | a dependency alert is open, or a pull request stays behind: untouched for a day with a failing check or a conflict, or untouched for `stale_days` |
 | unknown | GitHub or the App gave no answer; the text says what to do |
 
-A run that is going, was cancelled or was skipped does not count; the one before it does. The default
+A run that is going, was cancelled or was skipped does not count; the one before it does. Of a workflow that runs
+on a push, a run started by hand counts as well, so a good one ends the problem. A workflow that only ever
+ran by hand stays out on purpose, and so do runs on a schedule. The default
 branch counts GitHub Actions only; a pull request counts every check run, but not a build that
 reports the older commit status. Of the pull requests
 untouched for a day, the twenty that waited longest are looked at in one run; the line says how many were not.
