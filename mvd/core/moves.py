@@ -250,12 +250,10 @@ def carry(
                 (before, spans),
                 (adding, spans_adding),
             )
-        now = _reach(perms, _adding(perms), new, actions)
         there = _spans(perms, _adding(perms), new, actions, _rules(conn))
-        kept += _give_missing(conn, adding, now, new, by, spans_adding, there, adds=True)
-        now = reach(perms, new, actions)
+        kept += _give_missing(conn, new, by, spans_adding, there, adds=True)
         there = _spans(perms, _all_grants(perms), new, actions, _rules(conn))
-        kept += _give_missing(conn, before, now, new, by, spans, there, adds=False)
+        kept += _give_missing(conn, new, by, spans, there, adds=False)
         kept += _keep_tokens(perms, conn, tokens, old, new, actions)
         after = reach(perms, new, actions)
         changes = _changes(before, after)
@@ -356,13 +354,27 @@ def _spans(
     return found
 
 
-def _needed(spans: Sequence[_Span]) -> list[_Span]:
-    """Those that no other one covers."""
-    found: list[_Span] = []
-    for one in spans:
-        if not any(other.still_covers(one) for other in found):
-            found = [*(other for other in found if not one.still_covers(other)), one]
+def _holds(rights: Sequence[tuple[Mode, _Span]], mode: Mode, span: _Span) -> bool:
+    """Whether one of ``rights`` lasts at least as long in every case and is as strict or stricter:
+    the strictest that stands decides, so ``mode`` for ``span`` adds nothing to it."""
+    return any(not stricter(mode, m) and one.still_covers(span) for m, one in rights)
+
+
+def _needed(rights: Sequence[tuple[Mode, _Span]]) -> list[tuple[Mode, _Span]]:
+    """Those that add something to the others."""
+    found: list[tuple[Mode, _Span]] = []
+    for one in rights:
+        if not _holds(found, *one):
+            found = [*(other for other in found if not _holds([one], *other)), one]
     return found
+
+
+def _kept_back(rights: Sequence[tuple[Mode, _Span]], mode: Mode, span: _Span) -> bool:
+    """Whether one as strict as ``mode`` stands as long as ``span`` can, whoever uses what."""
+    return any(
+        not stricter(mode, m) and one.rule is None and not ends.outlasts(span.most, one.now)
+        for m, one in rights
+    )
 
 
 def _later(
@@ -417,12 +429,23 @@ def _later(
                     break
             else:
                 # Used now and then, one can outlast all the others: then it is right by right.
-                own = [_span(g, was[1]) for g in had if perms.grants_mode([g], action, old)]
+                own, new_ones = (
+                    [
+                        (mode, _span(g, rules))
+                        for g in some
+                        if (mode := perms.grants_mode([g], action, scope)) is not None
+                    ]
+                    for some, rules, scope in ((had, was[1], old), (grants, now[1], new))
+                )
                 longer = [
                     mode
-                    for g in grants
-                    if (mode := perms.grants_mode([g], action, new)) is not None
-                    and not any(one.covers(_span(g, now[1]), today) for one in own)
+                    for mode, span in new_ones
+                    if not any(
+                        one.covers(span, today)
+                        # A stricter one has to hold it back there as long, used or not.
+                        and (not stricter(m, mode) or _kept_back(new_ones, m, span))
+                        for m, one in own
+                    )
                 ]
                 if longer:
                     found.append(Change(holder, action, None, strictest(longer)))
@@ -430,28 +453,17 @@ def _later(
 
 
 def _give_missing(
-    conn: sqlite3.Connection,
-    before: Reach,
-    now: Reach,
-    new: str,
-    by: str,
-    spans: Spans,
-    there: Spans,
-    *,
-    adds: bool,
+    conn: sqlite3.Connection, new: str, by: str, spans: Spans, there: Spans, *, adds: bool
 ) -> int:
     """What a holder had (``spans``) and does not have at ``new``, or looser, or for a shorter time
-    in some case (``there``), as a right on it alone: one for each that no other covers."""
+    in some case (``there``), as a right on it alone: one for each that adds something, in its own
+    mode, so that what comes free when a stricter one ends does so there too."""
     count = 0
-    for holder, held in before.items():
-        for action, mode in held.items():
-            key, at_new = (holder, action), now.get(holder, {}).get(action)
-            same = at_new is not None and not stricter(mode, at_new)
-            has = [span for m, span in there.get(key, ()) if same and m is at_new]
-            for span in _needed([span for _, span in spans[key]]):
-                if not any(one.still_covers(span) for one in has):
-                    _give(conn, holder, action, new, mode, by, span, adds=adds)
-                    count += 1
+    for (holder, action), rights in spans.items():
+        for mode, span in _needed(rights):
+            if not _holds(there.get((holder, action), ()), mode, span):
+                _give(conn, holder, action, new, mode, by, span, adds=adds)
+                count += 1
     return count
 
 
@@ -494,7 +506,8 @@ def _keep_out(
                 or (
                     stricter(had[a], grant.mode)
                     and any(
-                        one.rule is not None for one in _needed([o for _, o in spans[holder, a]])
+                        one.rule is not None and stricter(m, grant.mode)
+                        for m, one in _needed(spans[holder, a])
                     )
                 )
                 for a in gives
