@@ -445,6 +445,9 @@ def test_no_file_means_no_tools(core: Core, monkeypatch: pytest.MonkeyPatch) -> 
 class _Http(http.server.BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         self.rfile.read(int(self.headers["Content-Length"]))
+        self.do_GET()
+
+    def do_GET(self) -> None:
         if self.path == "/moved":
             self.send_response(302)
             self.send_header("Location", "/")
@@ -468,6 +471,10 @@ def test_a_real_post_is_read_up_to_its_limit_and_follows_nothing() -> None:
         with pytest.raises(posting.TooLarge):
             posting.post_read(base + "/", limit=999, **read)
         assert posting.post_read(base + "/moved", limit=1000, **read) == (302, b"")
+        assert posting.get_read(base + "/", seconds=5, limit=1000) == (200, b"x" * 1000)
+        with pytest.raises(posting.TooLarge):
+            posting.get_read(base + "/", seconds=5, limit=999)
+        assert posting.get_read(base + "/moved", seconds=5, limit=1000) == (302, b"")
     finally:
         server.shutdown()
         server.server_close()

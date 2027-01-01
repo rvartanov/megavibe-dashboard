@@ -75,3 +75,14 @@ def test_it_goes_with_the_agent(core: Core) -> None:
     with core.store.unit() as conn:
         removal._clear(conn, agent.id, _admin(core))
     assert choices.of(core.store, key) == frozenset()
+
+
+def test_the_rights_on_a_place_that_is_gone_end(core: Core) -> None:
+    admin = _admin(core)
+    agent = core.identities.add("agent-z", Kind.AGENT)
+    for scope in ("service:one", "service:one/a", "service:onemore"):
+        core.permissions.grant(
+            agent, by=admin, bootstrap=True, pattern="core.service.use", scope=scope
+        )
+    assert core.permissions.drop_place("service:one") == 2
+    assert [g.scope for g in core.permissions.grants(agent)] == ["service:onemore"]
