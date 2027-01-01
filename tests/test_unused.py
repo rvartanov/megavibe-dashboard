@@ -523,6 +523,65 @@ def test_a_move_keeps_both_what_use_keeps_and_what_lasts_without(
     assert sorted((_left(core, g.id), g.mode) for g in there) == [(7, mode), (30, mode)]
 
 
+def _three(core: Core, admin: Principal, agent: Principal, place: str, which: str = "abc") -> None:
+    """(a) 7 days without use, (b) until day 30, (c) 20 days without use, at most until day 60: who
+    uses it every 15 days has it until day 60 by the last one alone."""
+    may = core.permissions
+
+    def day(after: int) -> str:
+        return (datetime.now(UTC) + timedelta(days=after)).isoformat()
+
+    scope = f"vault:{place}"
+    if "a" in which:
+        _right(core, admin, agent, 7, pattern=SECRET, scope=scope)
+    if "b" in which:
+        may.grant(agent, by=admin, pattern=SECRET, scope=scope, ends_at=day(30))
+    if "c" in which:
+        _right(core, admin, agent, 20, pattern=SECRET, scope=scope, ends_at=day(60))
+
+
+def test_a_move_takes_every_right_along_that_no_other_covers(
+    core: Core, admin: Principal, agent: Principal
+) -> None:
+    may = core.permissions
+    may.grant(admin, by=admin, bootstrap=True, pattern=SECRET)
+    _three(core, admin, agent, "demo")
+    assert _carry(core).changes == ()
+    there = [g for g in may.grants(agent) if g.scope == NEW]
+    assert sorted(_left(core, g.id) for g in there) == [7, 20, 30]
+
+
+def test_a_move_tells_of_a_right_that_lasts_longer_when_used_now_and_then(
+    core: Core, admin: Principal, agent: Principal
+) -> None:
+    may = core.permissions
+    may.grant(admin, by=admin, bootstrap=True, pattern=SECRET)
+    _three(core, admin, agent, "demo", "ab")
+    _three(core, admin, agent, "shared", "c")
+    with pytest.raises(moves.Widens) as stopped:
+        _carry(core)
+    assert [(c.before, c.after) for c in stopped.value.changes] == [(None, Mode.FREE)]
+    done = _carry(core, keep_out=True)
+    assert (done.changes, len(done.kept_out)) == ((), 1)
+    there = [g for g in may.grants(agent) if g.scope == NEW]
+    assert sorted(_left(core, g.id) for g in there) == [7, 30]
+
+
+def test_a_move_counts_the_days_that_nobody_used_it(
+    core: Core, admin: Principal, agent: Principal
+) -> None:
+    """One more day without use here, and another right for three: both go along."""
+    may = core.permissions
+    may.grant(admin, by=admin, bootstrap=True, pattern=SECRET)
+    unused = _right(core, admin, agent, 7, pattern=SECRET, scope="vault:demo")
+    _wait(core, unused.id, 6)
+    last = (datetime.now(UTC) + timedelta(days=3)).isoformat()
+    may.grant(agent, by=admin, pattern=SECRET, scope="vault:demo", ends_at=last)
+    assert _carry(core).changes == ()
+    there = [g for g in may.grants(agent) if g.scope == NEW]
+    assert sorted(_left(core, g.id) for g in there) == [1, 3]
+
+
 def test_what_goes_on_by_use_does_so_after_a_move(
     core: Core, admin: Principal, agent: Principal
 ) -> None:

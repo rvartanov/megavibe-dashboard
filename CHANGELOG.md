@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Moving a secret or folder compares how long access lasts right by right. Every right that no other covers goes along, and the plan also tells of a right at the new place that only lasts longer when it is used now and then (#463).
+- Een geheim of map verplaatsen vergelijkt per recht hoelang de toegang duurt. Elk recht dat geen ander recht dekt, gaat mee, en het plan noemt ook een recht op de nieuwe plek dat alleen langer duurt als iemand het af en toe gebruikt (#463).
 - Who left a conversation gets no notice any more when the work on a request there is handed back. The log says who is in a new conversation of a group by taking part, apart from who oversees it.
 - Wie een gesprek verliet, krijgt geen melding meer als het werk aan een verzoek daar wordt teruggegeven. Het logboek zegt wie in een nieuw groepsgesprek zit omdat die meedoet, apart van wie er toezicht op houdt.
 - Moving a secret or folder with "Move and keep them out" now also works for somebody whose access stops when unused here, and lasts until a later day there. MVD refused such a move.
