@@ -27,7 +27,7 @@ Het meeste van beide zit al in MVD. Dit ontwerp voegt daarom regels toe, en geen
 1. **Het recht is het bestaande**: `security.secret.read`, op het bereik van één item
    (`vault:<map>/%2F<merk>`), nooit op een map. Het is riskant, dus een jokerteken geeft het niet. Alleen de
    beheerder geeft het, sleutel voor sleutel. De module ziet de namen van andere items niet.
-2. **Een eigen rol en een eigen token.** De rol heeft alleen die rechten en wordt genoemd bij het goedkeuren van de
+2. **Een eigen rol en een eigen token.** De rol heeft alleen die rechten, en het zien van de naam van die items, en wordt genoemd bij het goedkeuren van de
    module, zodat uitzetten van de module hem stopt. Een agent vervult de rol; zijn token staat in een bestand dat alleen de
    gebruiker van de module kan lezen. MVD opent een week voor het einde van het token een zaak.
 3. **De module vraagt met wat er is**: `POST /api/security/secrets/read`. Een mens kiest in de module
@@ -64,7 +64,7 @@ Alleen lezen. Een aanmelding waarvan de sleutel bij gebruik verandert, en de aan
 10. **Weinig mails horen daarbij.** Twee slechte metingen openen een probleem en twee goede sluiten het; de stille uren gelden; met
     "Eerst de Concierge en de agents" horen mensen het alleen als niemand het op tijd oppakte of als zij iets moeten
     doen, en een probleem dat daarvoor al over is, geeft geen mail.
-11. **Een bekend probleem blijft stil** zolang iemand ermee bezig is: een notitie die dat zegt, of een taak die wacht met een datum, hooguit 14
+11. **Een bekend probleem blijft stil**, met diezelfde instelling aan, zolang iemand ermee bezig is: een notitie die dat zegt, of een taak die wacht met een datum, hooguit 14
     dagen. Anders komt er één herinnering per dag.
 12. **Eén probleem tegelijk.** Een tweede onderdeel dat alleen waarschuwt komt bij het probleem, zonder nieuwe melding. Wordt het
     erger, van `warn` naar `fail`, dan komt er wel een. Blijkt dat te grof, dan kan een module per onderdeel rapporteren aan een `push`-controle met

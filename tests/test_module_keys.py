@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from strong import strong_headers
 from test_agent_tokens import _admin, _service
 from test_modules import Module, add, module
-from test_security_places import API, ITEM, READ, read, settings, vault
+from test_security_places import API, ITEM, LIST, READ, read, settings, vault
 
 from mvd import security
 from mvd.app import DOMAINS, build_core, create_app
@@ -71,11 +71,13 @@ def key(core: Core) -> tuple[str, dict[str, str]]:
 
 
 def give(core: Core, client: TestClient, boss: dict[str, str], scope: str) -> str:
+    """What "Let a role reach this" on the page of the item gives; the id of the read right."""
     role = core.roles.role_by_name(ROLE)
     assert role is not None
-    body = {"pattern": READ, "scope": scope}
-    made = client.post(f"/api/core/estate/roles/{role.id}/grants", json=body, headers=boss)
-    assert made.status_code == 201, made.text
+    for pattern in (LIST, READ):
+        body = {"pattern": pattern, "scope": scope}
+        made = client.post(f"/api/core/estate/roles/{role.id}/grants", json=body, headers=boss)
+        assert made.status_code == 201, made.text
     return str(made.json()["id"])
 
 
@@ -97,10 +99,12 @@ def test_one_key_from_the_yes_to_the_end_of_the_right(
     grant = give(core, client, boss, scope)
     answer = read(client, auth)
     assert (answer.status_code, answer.json()) == (200, {"value": "made-up-1"})
-    # Only this one: not the next item, no list, and no telling whether an item is there.
+    # Only this one: not the next item, its name, or whether an item is there.
     assert status(client, auth, OTHER) == 403
     assert status(client, auth, {"folder": ITEM["folder"], "name": "not-there"}) == 403
-    assert client.get(f"{API}/folders/{ITEM['folder']}/items", headers=auth).status_code == 403
+    listed = client.get(f"{API}/folders/{ITEM['folder']}/items", headers=auth)
+    assert ITEM["name"] in listed.text
+    assert OTHER["name"] not in listed.text
     # Another value is there at the next read.
     vault.put(ITEM["folder"], ITEM["name"], "made-up-2")
     assert read(client, auth).json() == {"value": "made-up-2"}

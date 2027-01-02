@@ -27,7 +27,7 @@ Most of both is in MVD already, so this design adds rules and no new right, tabl
 1. **The right is the one that is there**: `security.secret.read`, on the scope of one item
    (`vault:<folder>/%2F<mark>`), never on a folder. It is risky, so a wildcard does not give it. Only the
    maintainer gives it, key by key. The module does not see the names of other items.
-2. **A role and a token of its own.** The role holds only those rights and is named when the module is
+2. **A role and a token of its own.** The role holds only those rights, and seeing the name of those items, and is named when the module is
    approved, so turning the module off stops it. An agent fills the role; its token is in a file that only the
    user of the module can read. MVD opens a case a week before the token ends.
 3. **The module asks with what exists**: `POST /api/security/secrets/read`. A person chooses in the module
@@ -64,7 +64,7 @@ Only reading. A sign-in whose key changes with use, and the sign-in of a subscri
 10. **Few mails come with it.** Two bad runs open a problem and two good ones close it; quiet hours hold; with
     "The Concierge and the agents first" people hear of it only when nobody took it up in time or when they have to do
     something, and a problem that is over before that is no mail.
-11. **A known problem stays quiet** while somebody is on it: a note that says so, or a task that waits with a date, at most 14
+11. **A known problem stays quiet**, with that same setting on, while somebody is on it: a note that says so, or a task that waits with a date, at most 14
     days. Otherwise there is one reminder a day.
 12. **One problem at a time.** A second part that only warns is added to the problem without a new notice. When it gets
     worse, from `warn` to `fail`, there is one. If that proves too coarse, a module can report per part to a `push` check with
