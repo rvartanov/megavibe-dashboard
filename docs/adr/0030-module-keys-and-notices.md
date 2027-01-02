@@ -1,9 +1,9 @@
 # ADR 0030: Keys from the vault and notices for a module
 
-- Status: proposed, 01-01-2027. Nothing is built or given; the choices are below
+- Status: accepted, 02-01-2027, with the advice of all five choices. The side of MVD needs no code; the work is at the end
 - Builds on: [ADR 0027](0027-modules.md) parts D and E, [ADR 0012](0012-vault-by-role.md),
   [ADR 0028](0028-who-roles-connections.md), [monitoring](../domains/monitoring.md), [push](../push.md)
-- Would change: ADR 0027 decisions 22 and 23 (below)
+- Changes: ADR 0027 choice 5 and decisions 22 and 23 (below)
 - Nederlands: [0030-module-keys-and-notices.nl.md](0030-module-keys-and-notices.nl.md)
 
 ## Context
@@ -77,9 +77,9 @@ Only reading. A sign-in whose key changes with use, and the sign-in of a subscri
 ## What changes in ADR 0027
 
 - Decision 22: after a 401 the module keeps its keys for 24 hours and not until it restarts.
-- Decision 23: the sealed copy, advised there for a gateway, waits until a restart without MVD has proved to be a problem.
+- Choice 5 and decision 23: the sealed copy, advised there for a gateway, waits until a restart without MVD has proved to be a problem.
 
-## Work, after a yes
+## Work
 
 - **MVD**: no code. A page for builders with the table of decision 7 and the steps for the role; a test that follows one key from
   the yes to the end of the right.

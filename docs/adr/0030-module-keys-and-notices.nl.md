@@ -1,9 +1,9 @@
 # ADR 0030: Sleutels uit de kluis en meldingen voor een module
 
-- Status: voorgesteld, 01-01-2027. Er is niets gebouwd of uitgedeeld; de keuzes staan hieronder
+- Status: aangenomen, 02-01-2027, met bij alle vijf keuzes het advies. Aan de kant van MVD is geen code nodig; het werk staat onderaan
 - Bouwt voort op: [ADR 0027](0027-modules.nl.md) deel D en E, [ADR 0012](0012-vault-by-role.nl.md),
   [ADR 0028](0028-who-roles-connections.nl.md), [bewaking](../domains/monitoring.md), [push](../push.nl.md)
-- Zou wijzigen: ADR 0027 besluit 22 en 23 (hieronder)
+- Wijzigt: ADR 0027 keuze 5 en besluit 22 en 23 (hieronder)
 - English: [0030-module-keys-and-notices.md](0030-module-keys-and-notices.md)
 
 ## Aanleiding
@@ -77,9 +77,9 @@ Alleen lezen. Een aanmelding waarvan de sleutel bij gebruik verandert, en de aan
 ## Wat er in ADR 0027 verandert
 
 - Besluit 22: na een 401 houdt de module zijn sleutels 24 uur en niet tot hij herstart.
-- Besluit 23: de verzegelde kopie, daar aangeraden voor een gateway, wacht tot een herstart zonder MVD echt een probleem blijkt.
+- Keuze 5 en besluit 23: de verzegelde kopie, daar aangeraden voor een gateway, wacht tot een herstart zonder MVD echt een probleem blijkt.
 
-## Werk, na een ja
+## Werk
 
 - **MVD**: geen code. Een pagina voor bouwers met de tabel van besluit 7 en de stappen voor de rol; een test die één sleutel volgt van
   het ja tot het einde van het recht.

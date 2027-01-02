@@ -6,7 +6,8 @@
   [ADR 0007](0007-agent-identity.nl.md) (korte tokens), [ADR 0012](0012-vault-by-role.nl.md) (kluis per rol),
   [ADR 0020](0020-files.nl.md) (bestanden), [ADR 0024](0024-vault-after-restart.nl.md) (een dichte kluis)
 - Wijzigt: ADR 0002, 0007, 0008, 0013 en 0018, zie [Wat er in eerdere besluiten verandert](#wat-er-in-eerdere-besluiten-verandert)
-- Gewijzigd door: [ADR 0028](0028-who-roles-connections.nl.md), besluit 34: een sleutel die zichzelf vernieuwt houdt zijn einde
+- Gewijzigd door: [ADR 0028](0028-who-roles-connections.nl.md), besluit 34: een sleutel die zichzelf vernieuwt houdt zijn einde;
+  [ADR 0030](0030-module-keys-and-notices.nl.md): hoe lang een module een geheim houdt (besluit 22), en voorlopig geen verzegelde kopie (keuze 5, besluit 23)
 - English: [0027-modules.md](0027-modules.md)
 
 ## Aanleiding
@@ -173,12 +174,12 @@ De eerste mogelijkheid is steeds het advies.
     | Na een lek of verwijderen | vervangen bij de aanbieder | vervangen bij de aanbieder |
 
     Er is dus dezelfde ja voor nodig, per geheim op naam, en de pagina van de module noemt wat je moet vervangen als hij weggaat.
-22. **Hoe lang.** De module leest bij de start en daarna elk uur; vaker zou het eigen alarm van de kluis voor veel lezen laten afgaan.
+22. **Hoe lang** (gewijzigd door [ADR 0030](0030-module-keys-and-notices.nl.md): na een 401 houdt de module zijn waarden 24 uur, niet tot hij herstart). De module leest bij de start en daarna elk uur; vaker zou het eigen alarm van de kluis voor veel lezen laten afgaan.
     - Zegt MVD dat het recht weg is (403) of het item weg is (404), dan vergeet de module die waarde meteen.
     - Bij al het andere (token verlopen, te vaak gelezen, kluis dicht, geen antwoord) houdt hij wat in het geheugen staat tot hij herstart, en meldt zijn
       gezondheid `warning`. Een verlopen token mag een gateway niet stilzetten.
     - Contract 1 leest alleen. Een login waarvan de sleutel bij elk gebruik verandert kan zo nog niet in de kluis.
-23. **Een verzegelde kopie, per geheim en standaard uit.** Met `"without_mvd": "sealed"` en de ja van de beheerder houdt de module een kopie,
+23. **Een verzegelde kopie, per geheim en standaard uit** (voorlopig niet, ook niet voor een gateway: [ADR 0030](0030-module-keys-and-notices.nl.md)). Met `"without_mvd": "sealed"` en de ja van de beheerder houdt de module een kopie,
     versleuteld met AES-256-GCM. De sleutel daarvan is een systemd-credential van die machine, verzegeld door de TPM waar die er is, en staat
     niet in de back-up. De kopie wordt alleen gebruikt als MVD onbereikbaar of de kluis dicht is, is hooguit 7 dagen oud en verdwijnt bij een 403 of 404.
     Hij beschermt bij een gestolen back-up, niet bij een gestolen machine (ADR 0024). **Voor een gateway is het advies een verzegelde kopie**: anders zet een
