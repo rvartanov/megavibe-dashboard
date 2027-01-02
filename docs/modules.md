@@ -64,6 +64,7 @@ At `https://<address>/.well-known/mvd-module.json`, at most 256 kB:
   that `input` does not name; the module checks the rest.
 - Characters that nobody can see are refused, also the one that makes a symbol an emoji, as is a field that is there twice.
 - `secrets`, `search`, `workspace` and `wiki` are shown as asked for, and give nothing yet. `mcp` is refused for now.
+  A key from the vault does not go through the manifest: see [below](#a-key-from-the-vault).
 
 ## What a call looks like
 
@@ -94,6 +95,80 @@ where the module was approved. Refuse the call unless all of this holds:
 
 `sub` and `act.sub` are who calls, by an id that only this module sees, with the name of the caller in `act.name`; `mvd_role` is the role they
 act in, if any. Never take a name from the body. The module still decides what this caller may do.
+
+## A key from the vault
+
+A module can use a key that is kept in the vault of MVD ([ADR 0030](adr/0030-module-keys-and-notices.md)). It reads that one
+item with a role of its own, each time by asking MVD. It only reads: a sign-in whose key changes with use stays in the module.
+
+**Who manages MVD sets it up:**
+
+1. Make a role for the module, without rights, and name it under "Role of the module itself" when you approve the module. Turning
+   the module off then stops this role too.
+2. Add the module as a program that fills this role, and put its key in a file that only the user of the module can read.
+   This key has an end. MVD opens a case a week before; extend it on the page of the program.
+3. Open the item in the vault and choose "Let a role reach this", only to read. Do this for each key by itself, never for a folder.
+   The module then reaches that item and sees no other name.
+4. Tell the module which item belongs to which connection: the folder and the name.
+
+**The module asks** at its start and then every hour, spread out, and only for what is in use:
+
+```
+POST https://mvd.example.test/api/security/secrets/read
+Authorization: Bearer <the key of the module>
+Content-Type: application/json
+
+{"folder":"demo","name":"example-service"}
+```
+
+The answer is `{"value": "..."}`. What to do with each answer:
+
+| Answer | What it means | What the module does |
+| --- | --- | --- |
+| 200 | the value | uses it |
+| 403, 404 | the right or the item is gone | forgets this value at once |
+| 401 | its own key ended or was revoked, or the module was turned off | warns, goes on, and forgets every value when this lasts 24 hours |
+| 429 | too many reads | keeps what it has, warns, and waits as long as `Retry-After` says |
+| 5xx, no answer | MVD is away or the vault is closed | keeps what it has and warns |
+
+- **Only in memory.** The value is never on disk, in a log, in an error text or in a backup of the module.
+- **After a restart without an answer** only the connections with a key from the vault wait. The rest works, and the health of the module says so.
+- **Another value is another key**, maybe of another account. Compare it yourself and check the connection again.
+- **The value never decides where it goes.** The address of a provider is set in the module, not read from the item.
+- **At most 20 keys.** A new reader that passes 500 reads in 24 hours sets off the [alarm of the vault](domains/security.md#limit-and-alert-on-reading-values).
+
+The log of MVD has each read and each refusal: the role, the time, the folder and the mark of the item, never the name or the value.
+
+**In a hurry**, turning the module off is not enough: it keeps what it has in memory for up to 24 hours. Take away the right on the
+item (the module forgets it at its next read, within an hour), or replace the key at the provider. Only the last one helps against a program that does not keep to these rules.
+
+## Telling people that something is wrong
+
+A module sends no messages through MVD. It says how it is at `GET /health`, without a sign-in, in the
+[shape of our own apps](domains/monitoring.md#the-health-answer-of-our-own-apps), and who manages MVD adds one check
+to the [file of monitoring](domains/monitoring.md):
+
+```toml
+[[system]]
+id = "modulea"
+kind = "service"
+name = "Module A"
+
+[[check]]
+id = "modulea.health"
+system = "modulea"
+type = "http"
+url = "https://modulea.example.test/health"
+health = true
+```
+
+- **Use a few parts with fixed names**, such as `store` and `connections`, and fixed sentences. Everybody can read the answer: no
+  names of people, accounts or keys, no addresses and no error texts.
+- **`warn`** when it works but something needs attention, **`fail`** only when it does not do its work.
+- MVD decides when people hear of it: after two bad runs, with the quiet hours, and not while somebody is on it. A second part that
+  only warns gives no new notice while the first problem is open.
+- **Not twice.** A person who wants this through MVD turns the module's own messages about faults off.
+- **The module itself keeps telling** about its security (a changed passkey, password or link to MVD) and about its own keys that end soon. Those have to arrive when MVD is away as well.
 
 ## What MVD keeps
 
