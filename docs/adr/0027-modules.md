@@ -6,7 +6,8 @@
   [ADR 0007](0007-agent-identity.md) (short tokens), [ADR 0012](0012-vault-by-role.md) (vault by role),
   [ADR 0020](0020-files.md) (files), [ADR 0024](0024-vault-after-restart.md) (a closed vault)
 - Changes: ADR 0002, 0007, 0008, 0013 and 0018, see [What changes in earlier decisions](#what-changes-in-earlier-decisions)
-- Changed by: [ADR 0028](0028-who-roles-connections.md), decision 34: a key that renews itself keeps its end
+- Changed by: [ADR 0028](0028-who-roles-connections.md), decision 34: a key that renews itself keeps its end;
+  [ADR 0030](0030-module-keys-and-notices.md): how long a module keeps a secret (decision 22), and no sealed copy for now (choice 5, decision 23)
 - Nederlands: [0027-modules.nl.md](0027-modules.nl.md)
 
 ## Context
@@ -173,12 +174,12 @@ The first option of each is the advice.
     | After a leak or removal | replace it at the provider | replace it at the provider |
 
     So it takes the same yes, by name of the secret, and the page of the module lists what to replace when it goes.
-22. **How long.** The module reads at start and then every hour; more often would set off the vault's own alarm for many reads.
+22. **How long** (changed by [ADR 0030](0030-module-keys-and-notices.md): after a 401 the module keeps its values for 24 hours, not until it restarts). The module reads at start and then every hour; more often would set off the vault's own alarm for many reads.
     - MVD says the right is gone (403) or the item is gone (404): the module forgets that value at once.
     - Anything else (token expired, too many reads, vault closed, no answer): it keeps what is in memory until it restarts, and its health
       says `warning`. An expired token must not stop a gateway.
     - Contract 1 only reads. A sign-in whose key changes at each use cannot be kept in the vault this way yet.
-23. **A sealed copy, per secret and off by default.** With `"without_mvd": "sealed"` and the maintainer's yes, the module keeps
+23. **A sealed copy, per secret and off by default** (not for now, also not for a gateway: [ADR 0030](0030-module-keys-and-notices.md)). With `"without_mvd": "sealed"` and the maintainer's yes, the module keeps
     a copy encrypted with AES-256-GCM. Its key is a systemd credential of that machine, sealed by the TPM where there is one, and
     not in the backup. The copy is used only when MVD cannot be reached or the vault is closed, is at most 7 days old, and goes on a 403 or 404.
     It protects a stolen backup, not a stolen machine (ADR 0024). **For a gateway the advice is a sealed copy**: otherwise a restart while
